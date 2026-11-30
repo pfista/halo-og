@@ -182,11 +182,15 @@ jobs:
       - name: Install the toolchain
         shell: pwsh
         run: |
-          $PSDefaultParameterValues['Invoke-WebRequest:MaximumRetryCount'] = 5
-          $PSDefaultParameterValues['Invoke-WebRequest:RetryIntervalSec'] = 2
-          Invoke-WebRequest -OutFile ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
+          # (curl, since PowerShell's own retry cannot resend a request that
+          # GitHub redirected)
+          function Fetch($file, $url) {
+            curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o $file $url
+            if ($LASTEXITCODE) { throw "Could not download $url" }
+          }
+          Fetch ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
           Expand-Archive ninja.zip -DestinationPath "$env:RUNNER_TEMP\tools"
-          Invoke-WebRequest -OutFile ccache.zip https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-windows-x86_64.zip
+          Fetch ccache.zip https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-windows-x86_64.zip
           Expand-Archive ccache.zip -DestinationPath $env:RUNNER_TEMP
           Copy-Item "$env:RUNNER_TEMP\ccache-4.10.2-windows-x86_64\ccache.exe" "$env:RUNNER_TEMP\tools"
           Remove-Item ninja.zip, ccache.zip
