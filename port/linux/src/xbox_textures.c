@@ -684,6 +684,31 @@ enum xgpu_texture_copy_status xgpu_texture_volume_mip_copy(DWORD format_word, DW
 }
 
 /* ---------- GL texture upload/cache */
+unsigned char *xgpu_texture_level0_rgba(DWORD format_word, DWORD size_word, const void *source,
+	unsigned long source_bytes, unsigned long *width, unsigned long *height)
+{
+	struct xgpu_texture_mip_layout layout;
+	unsigned char *pixels;
+
+	if (!width || !height ||
+		xgpu_texture_mip_layout(format_word, size_word, 0, 0, _xgpu_texture_copy_rgba, &layout) != _xgpu_texture_copy_ok ||
+		layout.format != _xgpu_texture_copy_rgba8 || layout.faces != 1)
+		return NULL;
+	pixels = malloc(layout.output_size);
+	if (!pixels)
+		return NULL;
+	if (xgpu_texture_mip_copy(format_word, size_word, source, source_bytes, NULL, 0, 0, 0, _xgpu_texture_copy_rgba,
+			pixels, layout.output_size, &layout) != _xgpu_texture_copy_ok ||
+		layout.output_row_pitch != layout.width * 4)
+	{
+		free(pixels);
+		return NULL;
+	}
+	*width = layout.width;
+	*height = layout.height;
+	return pixels;
+}
+
 #ifndef HALO_MACOS_NATIVE_METAL
 #ifdef HALO_ANDROID
 #include "xbox_dxt.h"
@@ -1019,6 +1044,15 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 		entry->generation = 0;
 		entry->override = -1;
 		glGenTextures(1, &entry->texture);
+#ifndef HALO_ANDROID
+		/* bound once, so that the name is a texture even if nothing is ever
+		uploaded to it (memory outside the contiguous window): the desktop
+		renderer binds a draw's textures with glBindTextures, which refuses a
+		name that was never bound and leaves the unit's last texture there.
+		Binding it to a unit by itself, as before, made it an empty texture. */
+		glBindTexture(entry->target, entry->texture);
+		xgpu_gl_state_invalidate();
+#endif
 		entry->next = *bucket;
 		*bucket = entry;
 	}
@@ -1043,7 +1077,20 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 				entry->description.height, entry->description.levels > 1 ?
 				xgpu_texture_level_offset(&entry->description, 1) : xgpu_texture_face_size(&entry->description));
 			if (entry->override >= 0 && !hud_hires_override_texture(entry->override, &levels))
-				entry->override = -1;
+			{
+				/* (one made with the bitmap's own art, the first time: hud_hires.h) */
+				unsigned long original_width, original_height;
+				unsigned char *original = hud_hires_override_needs_original(entry->override) &&
+					platform_is_contiguous((void *)entry->address) &&
+					platform_is_contiguous((void *)(entry->address + entry->size - 1)) ?
+					xgpu_texture_level0_rgba(entry->format_word, entry->size_word, (const void *)entry->address,
+						entry->size, &original_width, &original_height) : NULL;
+
+				if (!original || !hud_hires_override_texture_over(entry->override, original, original_width,
+					original_height, &levels))
+					entry->override = -1;
+				free(original);
+			}
 		}
 		if (entry->override < 0 && platform_is_contiguous((void *)entry->address) &&
 			platform_is_contiguous((void *)(entry->address + entry->size - 1)))
@@ -1081,8 +1128,31 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 
 void xgpu_texture_cache_begin_frame(void)
 {
+	static unsigned long asset_quality_seen;
+	unsigned long asset_quality_changes = asset_quality_begin_frame();
 	unsigned long index;
 
+	/* An accepted Asset Quality is drawn from the next frame: each bitmap
+	that has a high-res texture is found again as if its pixels had been
+	written (its own pixels may never have been uploaded: the texture stood
+	for them). The textures themselves are kept. Adapted from OpenCE b9e393c00. */
+	if (asset_quality_changes != asset_quality_seen)
+	{
+		asset_quality_seen = asset_quality_changes;
+		for (index = 0; index < TEXTURE_BUCKET_COUNT; index++)
+		{
+			struct texture_entry *entry;
+
+			for (entry = texture_buckets[index]; entry; entry = entry->next)
+			{
+				if (hud_hires_bitmap_at(entry->address, entry->description.width, entry->description.height))
+					entry->generation = 0;
+			}
+		}
+		/* (a recent lookup does not look at the generation) */
+		memset(recent_textures, 0, sizeof(recent_textures));
+		xgpu_gl_state_invalidate();
+	}
 	texture_frame++;
 	if (texture_frame % 600)
 		return;

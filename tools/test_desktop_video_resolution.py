@@ -256,9 +256,11 @@ int main(void) {
 #if defined(HALO_MACOS)
     const short choices[]={0,480,720,1080,1440,2160};
     assert(device_settings_page_counts[_ds_video]==7 && device_settings_page_counts[_ds_timer]==7);
-    assert(strstr(captions[_ds_video_help],"Relaunch for asset quality"));
+    assert(strstr(captions[_ds_video_help],"Relaunch for anti-aliasing"));
+    assert(!strstr(captions[_ds_video_help],"asset"));
     assert(!strstr(captions[_ds_video_help],"resolution"));
-    assert(strstr(help[_device_setting_asset_quality],"Relaunch"));
+    assert(strstr(help[_device_setting_asset_quality],"Applies when accepted."));
+    assert(!strstr(help[_device_setting_asset_quality],"Relaunch"));
     assert(strstr(help[_device_setting_anti_aliasing],"Relaunch"));
 #else
     const short choices[]={-1,0,480,720,1080,1440,2160};

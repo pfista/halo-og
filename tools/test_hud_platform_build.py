@@ -69,10 +69,13 @@ class HudPlatformBuildTests(unittest.TestCase):
     def test_each_target_embeds_all_authored_sheets_fonts_and_links_shared_renderers(self):
         assets = json.loads((ROOT / "port/assets/hud/layout.json").read_text())["assets"]
         titles = json.loads((ROOT / "port/assets/titles/titles.json").read_text())["assets"]
+        buttons = json.loads((ROOT / "port/assets/buttons/buttons.json").read_text())["assets"]
+        # (A sheet the game enlarges from the map's own art has no picture to embed.)
         expected_inputs = {"tools/embed_assets.py", "port/assets/hud/layout.json",
-            "port/assets/titles/titles.json", "port/assets/fonts/fonts.json",
-            *("port/assets/hud/" + asset["name"] + ".png" for asset in assets),
+            "port/assets/titles/titles.json", "port/assets/buttons/buttons.json", "port/assets/fonts/fonts.json",
+            *("port/assets/hud/" + asset["name"] + ".png" for asset in assets if "enlarge" not in asset),
             *("port/assets/titles/" + asset["name"] + ".png" for asset in titles),
+            *("port/assets/buttons/" + asset["name"] + ".png" for asset in buttons),
             "port/assets/fonts/OGMenuLarge.ttf", "port/assets/fonts/OGMenuSmall.ttf",
             "port/assets/fonts/OGMessage.ttf", "port/assets/fonts/OGConsole.ttf"}
         for target in ("linux", "windows", "android", "ios", "macos", "macos-metal"):
@@ -118,6 +121,8 @@ class HudPlatformBuildTests(unittest.TestCase):
                     self.assertIn(Path("port/assets/hud/layout.json"), inputs)
                     self.assertIn(Path("port/assets/titles"), inputs)
                     self.assertIn(Path("port/assets/titles/titles.json"), inputs)
+                    self.assertIn(Path("port/assets/buttons"), inputs)
+                    self.assertIn(Path("port/assets/buttons/buttons.json"), inputs)
                     self.assertIn(Path("port/assets/fonts"), inputs)
                     self.assertIn(Path("port/assets/fonts/fonts.json"), inputs)
         finally:

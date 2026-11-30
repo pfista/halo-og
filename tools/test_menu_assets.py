@@ -70,6 +70,33 @@ class MenuAssetManifestTests(unittest.TestCase):
                                  (asset["width"], asset["height"], asset["format"]))
                 self.assertEqual(zlib.crc32(bitmap["pixels"][:level0_size(bitmap)]), asset["crc"])
 
+    def test_local_xbox_maps_match_every_hud_and_button_bitmap_crc_and_dimensions(self):
+        # The game draws a texture only for pixels with the CRC its list records, so a wrong CRC
+        # silently leaves the Xbox art in place. The maps are the oracle; they are not in the repository.
+        try:
+            from tools.hud_assets import FORMATS, XboxMap, level0_size
+            from tools.primary_checkout import PRIMARY
+        except ImportError:
+            self.skipTest("Pillow and NumPy are needed to read the source Xbox maps")
+        maps = [PRIMARY / "assets/maps" / name for name in ("bloodgulch.map", "ui.map")]
+        if not all(path.is_file() for path in maps):
+            self.skipTest("Original English Xbox maps are needed for the source bitmap oracle")
+        maps = [XboxMap(path) for path in maps]
+        for listing in ("port/assets/hud/layout.json", "port/assets/buttons/buttons.json"):
+            for asset in json.loads((ROOT / listing).read_text())["assets"]:
+                with self.subTest(asset=asset["name"]):
+                    source = next(xbox_map for xbox_map in maps if ("bitm", asset["tag"]) in xbox_map.tags)
+                    bitmap = source.bitmap_group(asset["tag"])["bitmaps"][asset["bitmap"]]
+                    self.assertEqual((bitmap["width"], bitmap["height"], FORMATS[bitmap["format"]]),
+                                     (asset["width"], asset["height"], asset["format"]))
+                    self.assertEqual(zlib.crc32(bitmap["pixels"][:level0_size(bitmap)]), asset["crc"])
+                    # A drawing for some sprites names cells inside its bitmap, none overlapping.
+                    cells = [sprite["cell"] for sprite in asset.get("sprites", [])]
+                    for index, (left, top, right, bottom) in enumerate(cells):
+                        self.assertTrue(0 <= left < right <= asset["width"] and 0 <= top < bottom <= asset["height"])
+                        for other in cells[:index]:
+                            self.assertTrue(right <= other[0] or other[2] <= left or bottom <= other[1] or other[3] <= top)
+
     def test_ci_distribution_carries_the_font_licenses_and_provenance(self):
         notices = {
             "port/assets/fonts/Overpass-OFL.txt": "Overpass-OFL.txt",

@@ -222,9 +222,11 @@ the offer as `display.defaults_revision`, so choosing the original picture
 afterwards is kept.
 
 Video includes **Asset Quality: Original / Upres**, with Upres as the default.
-Accept saves `display.high_res_hud`; relaunch Halo to apply the asset choice.
+Accept saves `display.high_res_hud` and the game draws with the choice from the
+next frame, without a relaunch.
 The legacy key retains existing high-resolution HUD preferences and now controls
-HUD redraws, scalable font glyphs and faithful menu title replacements together.
+HUD redraws, controller buttons, scalable font glyphs and faithful menu title
+replacements together.
 Both Mac renderers and the Linux, Windows, Android and iOS ports support it.
 The replacements preserve tag-based placement, text advances and menu structure.
 Postgame panel artwork remains original. Unsupported text and localized/modified
@@ -294,9 +296,9 @@ limits physical target sizes to the GPU's supported texture dimensions and
 releases obsolete screen targets and framebuffers when resolution changes.
 
 On Mac Native Metal, changing Resolution preserves the game's logical width,
-480-line coordinates and startup aspect. Renderer, Asset Quality and
-Anti-Aliasing still require relaunching Halo. Aspect selection and Direct Camera
-behavior are unchanged.
+480-line coordinates and startup aspect. Renderer and Anti-Aliasing still
+require relaunching Halo. Aspect selection and Direct Camera behavior are
+unchanged.
 
 Metal commits the accepted backing size after the current Present completes.
 It recreates all screen-size color/depth aliases, initializes depth and stencil,

@@ -591,9 +591,9 @@ static boolean device_settings_build(void)
         "SETTINGS", "PROFILE SETTINGS", "GAME SETTINGS", "ABOUT", "AUDIO", "VIDEO", "ACCEPT",
         "A: Select    B: Back", "Effects includes announcer.\r\nLeft/Right: Adjust    B: Cancel",
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
-        "Accept saves. B: Cancel\r\nRelaunch for asset quality\r\nand anti-aliasing changes.",
+        "Accept saves. B: Cancel\r\nRelaunch for anti-aliasing\r\nchanges.",
 #else
-        "Left/Right: Adjust\r\nAccept saves. B: Cancel\r\nRelaunch Halo for asset changes.",
+        "Left/Right: Adjust\r\nAccept saves. B: Cancel",
 #endif
         "Could not apply settings.\r\nYour changes remain here.",
         "Could not restore all settings.\r\nReview values and try again.",
@@ -647,7 +647,7 @@ static boolean device_settings_build(void)
         "Ignore small right-stick movements.\r\nXbox keeps the original deadzone.\r\nLower values may allow stick drift.",
         "Xbox builds horizontal turn speed.\r\nOff removes that held-stick speedup.\r\nBase turn speed stays the same.",
         "",
-        "Choose original assets or upres\r\nHUD, fonts and menu artwork.\r\nRelaunch Halo to apply."
+        "Choose original assets or upres\r\nHUD, fonts and menu artwork.\r\nApplies when accepted."
 #if HALO_DEVICE_HAS_RENDER_RESOLUTION
         ,
 #if defined(HALO_MACOS)
