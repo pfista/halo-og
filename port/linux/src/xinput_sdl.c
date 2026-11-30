@@ -189,6 +189,9 @@ static void keys_held_over_console(struct platform_input_state *input)
 	int active = console_is_active() != 0;
 	int scancode;
 
+	/* (the first look: a key held as the game starts is the game's) */
+	if (console < 0)
+		console = active;
 	if (console != active)
 	{
 		console = active;

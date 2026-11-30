@@ -152,6 +152,9 @@ static void consumption(void){
  input_consume_key(-1);input_consume_key(NUMBER_OF_KEYS);CHECK(!input_key_is_down(_key_escape));
 }
 static void ownership(void){
+ /* The first look masks nothing: a key held as the game starts is the game's. */
+ {reset();struct platform_input_state first={0};first.keys[SDL_SCANCODE_W]=1;
+  keys_held_over_console(&first);CHECK(first.keys[SDL_SCANCODE_W]);}
  for(int fast=0;fast<2;fast++){
   reset();struct platform_input_state input={0};keys_held_over_console(&input);
   /* Keys held as the console opens are its own until let go of. */
