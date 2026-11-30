@@ -75,7 +75,7 @@ class MacServiceImportTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("clang"), "clang required")
 class IOSServiceStubTests(unittest.TestCase):
-    def test_ios_host_services_are_unavailable_without_native_mac_dependencies(self):
+    def test_ios_host_refuses_map_downloads_and_passes_directory_requests_on(self):
         fixture = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -84,6 +84,18 @@ int host_halo_map_download_directory(char *, size_t);
 int host_halo_map_download_request(const char *);
 int host_halo_arsenal_download_request(const char *, const char *, const char *);
 int host_halo_directory_http(const char *, const char *, const char *, const char *, char *, int, int *, int *);
+static int directory_calls;
+/* Stands in for the NSURLSession client the iPhone app links. */
+int halo_directory_http(const char *method, const char *url, const char *lease, const char *body,
+                        char *response, int capacity, int *status, int *retry_after_seconds) {
+    directory_calls++;
+    assert(!strcmp(method, "PUT") && !strcmp(url, "https://fixture.invalid/v1/games/id"));
+    assert(!strcmp(lease, "lease") && !strcmp(body, "{}") && capacity == 32);
+    memcpy(response, "listed", 7);
+    *status = 200;
+    *retry_after_seconds = 7;
+    return 6;
+}
 int main(void) {
     char output[32] = "unchanged";
     int status = 201, retry_after_seconds = 30;
@@ -94,10 +106,9 @@ int main(void) {
     assert(host_halo_map_download_request(NULL) == 0);
     assert(host_halo_arsenal_download_request("prisoner", "base", "cache") == 0);
     assert(host_halo_arsenal_download_request(NULL, NULL, NULL) == 0);
-    assert(host_halo_directory_http("GET", "https://fixture.invalid", NULL, NULL,
-                                   output, sizeof(output), &status, &retry_after_seconds) == -1);
-    assert(status == 0 && retry_after_seconds == 0 && !strcmp(output, "unchanged"));
-    assert(host_halo_directory_http(NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL) == -1);
+    assert(host_halo_directory_http("PUT", "https://fixture.invalid/v1/games/id", "lease", "{}",
+                                   output, sizeof(output), &status, &retry_after_seconds) == 6);
+    assert(directory_calls == 1 && status == 200 && retry_after_seconds == 7 && !strcmp(output, "listed"));
     return 0;
 }
 '''
