@@ -240,8 +240,7 @@ job and copies it to its other Macs in the background, so the next job often
 starts without it.)
 A run recompiles only the source files its commit changed. A change to a
 header that every file includes recompiles everything, as does a new version
-of the compiler, and the build step then takes the minute and a half it took
-before there was a cache.
+of the compiler, and the job then takes about three minutes.
 
 [Namespace bills](https://namespace.so/pricing) whole minutes, and counts a
 job that ends within 75 seconds as one minute. That is the number to keep the
