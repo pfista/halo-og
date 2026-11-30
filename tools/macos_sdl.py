@@ -105,7 +105,7 @@ def main():
             shutil.rmtree(old)
         else:
             old.unlink()
-    run(cmake, "-S", source, "-B", build, "-G", "Ninja", "-Wno-dev", *options)
+    run(cmake, "-S", source, "-B", build, "-G", "Ninja", *options)
     run(cmake, "--build", build)
     run(cmake, "--install", build, "--prefix", PREFIX)
     built = minimum_macos(LIBRARY)
