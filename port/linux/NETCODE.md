@@ -318,8 +318,8 @@ a pregame keep-alive every five seconds from the host
      host's latest tick it had heard of when it made the report.
    - The host deals a report once it has checked it: from that machine's
      player; damage one of their weapons (a vehicle's a driver's or
-     gunner's; now or in the last ten seconds), their grenades (while they
-     have them, and for a while after) or the vehicle they drove (in the
+     gunner's; now or in the last ten seconds), a grenade of theirs (each
+     grenade's explosion once: the next point) or the vehicle they drove (in the
      last ten seconds: its collisions) can deal (its projectiles' impacts
      and detonations, followed through the tags), no harder than it can be
      (all of it, but an airborne melee blow's half again); of the shape the
@@ -367,6 +367,23 @@ a pregame keep-alive every five seconds from the host
      client's projectiles deal nothing (the report does), but once that
      client has left the game they deal what they hit, as its own do (a
      hit the client reported just before it left may so be dealt twice).
+   - A grenade's damage comes from a grenade, and each grenade goes off
+     once. The host's game notes each grenade it sees a player's unit throw
+     (`network_damage_note_grenade`), for ten seconds. The first hit of an
+     explosion spends the oldest such throw of its type. The explosion's
+     other hits and its other damage (a frag grenade's shock wave, a plasma
+     grenade's blow to what it sticks to) come with it: the host remembers
+     where it went off and what it has hit for as long as a report may be
+     old (three seconds), so hits that reach it on a later tick take no
+     second grenade, and none is dealt twice. A throw the host did not see
+     (the player threw as the host had them killed or hit, or their button
+     never reached it) is paid for with a grenade the host's copy of their
+     unit holds, which then has one less, as the throw would have left it,
+     or held when it died in the last ten seconds, once; no more often than
+     a throw takes, a second. What a grenade hits at a point before it goes
+     off takes no grenade, but needs a throw the host saw. A player who
+     only holds a grenade so deals that grenade's damage and no more
+     (before, any number of explosions while they held one).
    - The host sends its clients the damage it dealt to units, and a client
      replays what it does besides the harm (which the units' states
      bring): the player's screen flash and shake, the unit's flinch, pain
@@ -500,4 +517,7 @@ datagrams, to test as over the internet.
 The host logs to `debug.txt` when a player on another machine presses the
 action button where the host has nothing for them to pick up, with where it
 has them and the nearest item: a client that sees a pickup the host does
-not.
+not. It logs there too when a client's grenade went off where the host saw
+no throw (and took one of the grenades its copy of the player held), and,
+at most every few seconds a player, when it refused a grenade's damage for
+want of a grenade: a client that sees a grenade the host does not.
