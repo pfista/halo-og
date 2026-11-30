@@ -23,12 +23,29 @@ layout: reads the Xbox map's HUD bitmaps (sizes, formats, sprite rectangles,
     (numbers only) with copies of the redraws used in port/assets/hud/svg.
     Needs a map and the restored tags; its output is committed. A bitmap
     with a cell that no redraw matches is left out.
+reticles: puts the reticle redraws that match the Xbox's exactly (RETICLES,
+    from the PC HUD sheet's own drawing, at its scale) in the cells of the
+    Xbox sequences they draw, in place of what layout chose: each at the size
+    and place that match the Xbox sprite best. The sniper's zoom labels
+    beside its reticle, which no redraw has (the PC's say 2x and 8x), are
+    outlined from the map's own texels, as the fonts are (tools/og_font.py):
+    no typeface is used. Updates layout.json's reticle entries only; run it
+    after layout, which puts back the reticles it chose. A cell that already
+    has its redraw keeps its place unless --refit.
+
+        python tools/hud_assets.py reticles --map assets/maps/bloodgulch.map \\
+            [--reticles ../halo-pc-restored/HUD2_left_reticles]
+enlarge: lists the sheets that have no redraw (ENLARGED: labels, warnings and
+    message pictures) with the CRC of their pixels in the map, so that the
+    game draws each from its own art enlarged smoothly
+    (port/linux/src/hud_hires.h). These entries have no PNG.
 build: renders port/assets/hud/svg with layout.json into port/assets/hud/*.png
     (committed; the builds embed them).
 check: compares each PNG, reduced to the tag's size, with the map's bitmap
     and writes side-by-side images into --out.
 
-Needs rsvg-convert, Pillow, NumPy and SciPy.
+Needs rsvg-convert (or the resvg-py package), Pillow, NumPy and SciPy;
+reticles also needs potracer, for the labels.
 """
 
 import argparse
@@ -110,6 +127,52 @@ KINDS = {0: "a8", 1: "y8", 2: "alpha", 3: "grey", 6: "colour", 8: "colour", 9: "
 # little even where they match)
 SEARCH = 4
 MATCH = 0.25
+
+# the reticle redraws that match the Xbox's exactly (the same design, only
+# the strokes' weight differs), by the sheet and sequence they draw: cut from
+# the PC HUD sheet's drawing, each at that drawing's own scale. The covenant
+# gun turret's (sequence 12) and the small chevron (14) keep the redraws
+# layout chose: the sheet's drawing of them is heavier than the Xbox's.
+RETICLES = {
+    HUD + "combined\\hud_reticles": {
+        0: "reticle_20.svg",   # assault rifle
+        1: "reticle_17.svg",   # banshee gun
+        3: "reticle_06.svg",   # plasma pistol
+        4: "reticle_07.svg",   # plasma rifle
+        5: "reticle_14.svg",   # (no weapon's; probably the flamethrower's)
+        6: "reticle_08.svg",   # needler
+        7: "reticle_28.svg",   # no weapon
+        8: "reticle_19.svg",   # pistol
+        9: "reticle_27.svg",   # rocket launcher, wraith mortar
+        10: "reticle_23.svg",  # shotgun
+        13: "reticle_16.svg",  # ghost gun
+    },
+    HUD + "sniper\\hud_reticles_scope": {
+        0: "reticle_18.svg",   # sniper rifle
+    },
+}
+# the zoom labels beside the sniper's reticle, by sequence and sprite: no
+# redraw has the Xbox's (the PC's say 2x and 8x), so each is outlined from
+# its own texels in the map
+LABELS = {
+    HUD + "sniper\\hud_reticles_scope": {(1, 0): "2x", (1, 1): "10x"},
+}
+# the sheets with no redraw, and which of their bitmaps the game draws from
+# their own art enlarged (ENLARGE times, smoothly): the campaign vehicles'
+# labels, the warnings under the reticle and the message pictures. (The
+# message icons' first bitmaps are port/assets/buttons', whose buttons are
+# redrawn: tools/button_assets.py.)
+ENLARGED = {
+    HUD + "combined\\hud_unit_backgrounds": (8, 9, 10, 11, 12),
+    HUD + "combined\\hud_reticle_warnings": (0,),
+    HUD + "combined\\hud_msg_icons": (1, 2, 3),
+    HUD + "hud_msg_icons_sm": (1,),
+}
+ENLARGE = 4
+# render texels per Xbox texel while fitting one, and the scales tried
+# around the one its extent gives
+FIT_TEXELS = 8
+FIT_SCALES = np.linspace(0.85, 1.15, 31)
 
 
 # ---------- Xbox maps
@@ -289,10 +352,20 @@ def hek_bitmap_group(path: Path) -> dict:
 
 
 def render_svg(svg: Path, zoom: float = 1) -> np.ndarray:
-    with tempfile.TemporaryDirectory() as directory:
-        output = Path(directory) / "render.png"
-        subprocess.run(["rsvg-convert", "-z", str(zoom), "-o", str(output), str(svg)], check=True)
-        return np.asarray(Image.open(output).convert("RGBA")).copy()
+    """An SVG drawn at zoom times its size: with rsvg-convert, which drew the
+    committed PNGs, or with the resvg-py package where it is not installed
+    (its edges differ from rsvg-convert's by a level or two of alpha)."""
+    if shutil.which("rsvg-convert"):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "render.png"
+            subprocess.run(["rsvg-convert", "-z", str(zoom), "-o", str(output), str(svg)], check=True)
+            return np.asarray(Image.open(output).convert("RGBA")).copy()
+    import io
+
+    import resvg_py
+
+    return np.asarray(Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(svg), zoom=float(zoom))))).convert(
+        "RGBA")).copy()
 
 
 def pixel_rectangle(sprite: tuple, width: int, height: int) -> list:
@@ -455,8 +528,9 @@ def layout(arguments) -> None:
                     kind = "meter"
                 flat = svg.replace("/", "__").replace(" ", "_")
                 sources[flat] = svg
-                matched.append({"xbox": cell, "svg": flat, "source_scale": scale,
-                                "source": corner, "clip": clip, "kind": kind, "score": round(score, 3)})
+                laid = {"xbox": cell, "svg": flat, "source_scale": scale,
+                        "source": corner, "clip": clip, "kind": kind, "score": round(score, 3)}
+                matched.append(laid)
             if not matched:
                 if matched is not None:
                     print(f"{name}: left out, empty")
@@ -484,6 +558,194 @@ def layout(arguments) -> None:
     (ASSETS / "svg").mkdir(parents=True)
     for svg in sorted({cell["svg"] for entry in entries for cell in entry["cells"]}):
         shutil.copyfile(svg_root / sources[svg], ASSETS / "svg" / svg)
+    LAYOUT.write_text(json.dumps({"assets": entries}, indent=1) + "\n")
+
+
+# ---------- the reticles
+
+
+def soften(image: np.ndarray) -> np.ndarray:
+    """A shape with its edges softened, so that a thinner stroke on one side
+    still lines up with the other's (the Xbox's are heavier and blurred)."""
+    from scipy import ndimage
+
+    return ndimage.gaussian_filter(image.astype(float), 0.8)
+
+
+def likeness(a: np.ndarray, b: np.ndarray) -> float:
+    a, b = a - a.mean(), b - b.mean()
+    norm = np.sqrt((a * a).sum() * (b * b).sum())
+    return float((a * b).sum() / norm) if norm else 0.0
+
+
+def extent(alpha: np.ndarray) -> tuple:
+    """The box (left, top, right, bottom) of a shape's clearly covered texels."""
+    ys, xs = np.nonzero(alpha >= alpha.max() / 4)
+    return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+
+
+def label_svg(alpha: np.ndarray, text: str) -> str:
+    """A label's outline from its own texels (their alpha, which is how much
+    of each texel the label covers), as an SVG in the cell's texels: the
+    smoothest shape that covers every texel as much as the map's does
+    (tools/og_font.py, which rebuilds the fonts the same way)."""
+    import og_font
+
+    # (the fonts' letters are stored through a curve; these are not)
+    plain = og_font.shares, og_font.stored
+    og_font.shares = og_font.stored = lambda values: np.asarray(values, np.float32)
+    try:
+        paths = og_font.letter((np.rint(alpha.astype(np.float32) / 255 * 15) / 15).astype(np.float32))
+    finally:
+        og_font.shares, og_font.stored = plain
+    data = []
+    for start, steps in paths:
+        data.append(f"M{start[0]:.3f},{start[1]:.3f}")
+        for step in steps:
+            data.append(("L" if step[0] == "line" else "C") + " ".join(f"{x:.3f},{y:.3f}" for x, y in step[1:]))
+        data.append("Z")
+    height, width = alpha.shape
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}">\n<!-- "{text}", outlined from the texels of the Xbox maps\' '
+            f'sniper\\hud_reticles_scope: tools/hud_assets.py reticles -->\n'
+            f'<path fill="#ffffff" fill-rule="evenodd" d="{" ".join(data)}"/>\n</svg>\n')
+
+
+def fit_reticle(svg: Path, alpha: np.ndarray) -> tuple:
+    """The size and place at which a redraw best matches an Xbox cell's
+    alpha: (likeness, redraw units per Xbox texel, the redraw's point at the
+    cell's corner)."""
+    height, width = alpha.shape
+    target = soften(alpha / 255.0)
+
+    def drawn(zoom):
+        return render_svg(svg, zoom)[..., 3].astype(float) / 255
+
+    base = drawn(FIT_TEXELS)
+    svg_box = [value / FIT_TEXELS for value in extent(base)]
+    xbox_box = extent(alpha)
+    # (the Xbox's extent with its blur's texel taken off each side)
+    units = max((svg_box[2] - svg_box[0]) / max(xbox_box[2] - xbox_box[0] - 1, 1),
+                (svg_box[3] - svg_box[1]) / max(xbox_box[3] - xbox_box[1] - 1, 1))
+    best = (-2.0, units, [0.0, 0.0])
+    for factor in FIT_SCALES:
+        per_texel = units * factor
+        zoom = FIT_TEXELS / per_texel
+        render = drawn(zoom)
+        box = extent(render)
+        # (centred on the Xbox shape's centre, then moved by eighths of a texel)
+        centre = ((box[0] + box[2]) / 2 - (xbox_box[0] + xbox_box[2]) / 2 * FIT_TEXELS,
+                  (box[1] + box[3]) / 2 - (xbox_box[1] + xbox_box[3]) / 2 * FIT_TEXELS)
+        for dy in range(-FIT_TEXELS * 3 // 2, FIT_TEXELS * 3 // 2 + 1):
+            for dx in range(-FIT_TEXELS * 3 // 2, FIT_TEXELS * 3 // 2 + 1):
+                at = (round(centre[0]) + dx, round(centre[1]) + dy)
+                reduced = window(render, at[0], at[1], width * FIT_TEXELS, height * FIT_TEXELS).reshape(
+                    height, FIT_TEXELS, width, FIT_TEXELS).mean(axis=(1, 3))
+                score = likeness(soften(reduced), target)
+                if score > best[0]:
+                    best = (score, per_texel, [at[0] / zoom, at[1] / zoom])
+    return best
+
+
+def reticles(arguments) -> None:
+    xbox_map = XboxMap(Path(arguments.map))
+    source = Path(arguments.reticles) if arguments.reticles else None
+    description = json.loads(LAYOUT.read_text())
+    entries = description["assets"]
+    for tag, redraws in RETICLES.items():
+        group = xbox_map.bitmap_group(tag)
+        labels = LABELS.get(tag, {})
+        for index, bitmap in enumerate(group["bitmaps"]):
+            width, height = bitmap["width"], bitmap["height"]
+            xbox = decode_bitmap(bitmap)
+            # (named as layout names them)
+            name = tag[len(HUD):].replace("combined\\", "").replace("\\", "__").replace(" ", "_") + f"__{index}"
+            old = next((entry for entry in entries if entry["name"] == name), None)
+            cells = {}
+            for sequence_index, sequence in enumerate(group["sequences"]):
+                for sprite_index, sprite in enumerate(sequence):
+                    if sprite[0] == index:
+                        cells.setdefault(tuple(pixel_rectangle(sprite, width, height)), set()).add(
+                            (sequence_index, sprite_index))
+            laid = []
+            for cell, numbers in sorted(cells.items()):
+                left, top, right, bottom = cell
+                alpha = xbox[top:bottom, left:right, 3].astype(float)
+                exact = sorted(redraws[sequence] for sequence, _ in numbers if sequence in redraws)
+                text = next((labels[number] for number in sorted(numbers) if number in labels), None)
+                kept = next((c for c in (old or {"cells": []})["cells"] if c["xbox"] == list(cell)), None)
+                svg = "hud2_left_reticles__" + exact[0] if exact else f"label__{text}.svg" if text else None
+                if svg and kept is not None and kept["svg"] == svg and not arguments.refit:
+                    # (already laid out: another renderer would move it by a thousandth of a texel)
+                    laid.append(kept)
+                    continue
+                if exact:
+                    if source is not None:
+                        shutil.copyfile(source / exact[0], ASSETS / "svg" / svg)
+                    score, per_texel, corner = fit_reticle(ASSETS / "svg" / svg, alpha)
+                    what = exact[0]
+                elif text:
+                    # (drawn in the cell's own texels, so in its place as it is)
+                    (ASSETS / "svg" / svg).write_text(label_svg(xbox[top:bottom, left:right, 3], text))
+                    reduced = render_svg(ASSETS / "svg" / svg, FIT_TEXELS)[..., 3].astype(float).reshape(
+                        bottom - top, FIT_TEXELS, right - left, FIT_TEXELS).mean(axis=(1, 3))
+                    score, per_texel, corner = likeness(soften(reduced / 255), soften(alpha / 255)), 1, [0, 0]
+                    what = f'"{text}" outlined from its texels'
+                else:
+                    if kept is None and alpha.any():
+                        print(f"{name}: left as it was, cell {list(cell)} has no redraw")
+                        laid = None
+                        break
+                    if kept is not None:
+                        laid.append(kept)
+                    continue
+                size = render_svg(ASSETS / "svg" / svg)[..., 3].shape
+                laid.append({"xbox": list(cell), "svg": svg, "source_scale": round(per_texel, 5),
+                             "source": [round(corner[0], 4), round(corner[1], 4)],
+                             "clip": [0, 0, size[1], size[0]], "kind": "alpha", "score": round(score, 3)})
+                print(f"{name} {list(cell)} (sequence, sprite {sorted(numbers)}): {what} at "
+                      f"{per_texel:.4f} units a texel, likeness {score:.3f}")
+            if not laid or all(not c["svg"].startswith(("hud2_left_reticles__", "label__")) for c in laid):
+                continue
+            entry = {"name": name, "tag": tag, "bitmap": index, "width": width, "height": height,
+                     "format": FORMATS[bitmap["format"]], "scale": SCALE,
+                     "crc": zlib.crc32(bitmap["pixels"][:level0_size(bitmap)]), "cells": laid}
+            if old is not None:
+                entries[entries.index(old)] = entry
+            else:
+                # (after the sheet's other bitmaps, or its folder's)
+                folder = tag.rsplit("\\", 1)[0]
+                position = max((i for i, e in enumerate(entries) if e["tag"] == tag), default=None)
+                if position is None:
+                    position = max(i for i, e in enumerate(entries) if e["tag"].startswith(folder))
+                entries.insert(position + 1, entry)
+    used = {cell["svg"] for entry in entries for cell in entry.get("cells", [])}
+    for svg in (ASSETS / "svg").glob("*.svg"):
+        if svg.name not in used:
+            svg.unlink()
+            print(f"{svg.name}: no longer used")
+    LAYOUT.write_text(json.dumps(description, indent=1) + "\n")
+
+
+# ---------- the sheets with no redraw
+
+
+def enlarge(arguments) -> None:
+    xbox_map = XboxMap(Path(arguments.map))
+    description = json.loads(LAYOUT.read_text())
+    entries = [entry for entry in description["assets"] if "enlarge" not in entry]
+    for tag, indices in ENLARGED.items():
+        bitmaps = xbox_map.bitmap_group(tag)["bitmaps"]
+        for index in indices:
+            bitmap = bitmaps[index]
+            name = tag[len(HUD):].replace("combined\\", "").replace("\\", "__").replace(" ", "_") + f"__{index}"
+            if any(entry["name"] == name for entry in entries):
+                sys.exit(f"{name}: has a redraw, and is not enlarged")
+            entries.append({"name": name, "tag": tag, "bitmap": index, "width": bitmap["width"],
+                            "height": bitmap["height"], "format": FORMATS[bitmap["format"]],
+                            "crc": zlib.crc32(bitmap["pixels"][:level0_size(bitmap)]),
+                            "enlarge": ENLARGE, "smooth": True})
+            print(f"{name}: {bitmap['width']}x{bitmap['height']} {FORMATS[bitmap['format']]}, enlarged {ENLARGE}x")
     LAYOUT.write_text(json.dumps({"assets": entries}, indent=1) + "\n")
 
 
@@ -545,16 +807,19 @@ def build_asset(entry: dict, renders: dict) -> np.ndarray:
     scale = entry["scale"]
     image = np.zeros((entry["height"] * scale, entry["width"] * scale, 4), np.uint8)
     for cell in entry["cells"]:
-        # (the redraw drawn at the texture's scale, its coordinates with it)
-        zoom = scale // cell["source_scale"]
-        assert zoom * cell["source_scale"] == scale, entry["name"]
+        # (the redraw drawn at the texture's scale, its coordinates with it:
+        # a whole multiple of the redraw's for the PC sheets', any for the
+        # reticles')
+        zoom = scale / cell["source_scale"]
+        if zoom == int(zoom):
+            zoom = int(zoom)
         key = (cell["svg"], zoom)
         if key not in renders:
             renders[key] = render_svg(ASSETS / "svg" / cell["svg"], zoom)
         left, top, right, bottom = cell["xbox"]
         width, height = (right - left) * scale, (bottom - top) * scale
-        texels = window(clipped(renders[key], [value * zoom for value in cell["clip"]]),
-                        cell["source"][0] * zoom, cell["source"][1] * zoom, width, height)
+        texels = window(clipped(renders[key], [round(value * zoom) for value in cell["clip"]]),
+                        round(cell["source"][0] * zoom), round(cell["source"][1] * zoom), width, height)
         image[top * scale:top * scale + height, left * scale:left * scale + width] = recipe(texels, cell["kind"])
     if any(cell["kind"] in ("meter", "dxt") for cell in entry["cells"]):
         image = bleed(image)
@@ -565,12 +830,16 @@ def build_asset(entry: dict, renders: dict) -> np.ndarray:
 
 def build(arguments) -> None:
     description = json.loads(LAYOUT.read_text())
-    names = {f"{entry['name']}.png" for entry in description["assets"]}
+    # (a sheet the game enlarges has no PNG)
+    drawn = [entry for entry in description["assets"] if "enlarge" not in entry]
+    names = {f"{entry['name']}.png" for entry in drawn}
     for stale in ASSETS.glob("*.png"):
         if stale.name not in names:
             stale.unlink()
     renders = {}
-    for entry in description["assets"]:
+    for entry in drawn:
+        if arguments.names and entry["name"] not in arguments.names:
+            continue
         image = build_asset(entry, renders)
         Image.fromarray(image, "RGBA").save(ASSETS / f"{entry['name']}.png", optimize=True)
         print(f"{entry['name']}.png: {image.shape[1]}x{image.shape[0]}")
@@ -585,6 +854,8 @@ def check(arguments) -> None:
     output.mkdir(parents=True, exist_ok=True)
     description = json.loads(LAYOUT.read_text())
     for entry in description["assets"]:
+        if "enlarge" in entry:
+            continue
         bitmap = xbox_map.bitmap_group(entry["tag"])["bitmaps"][entry["bitmap"]]
         if zlib.crc32(bitmap["pixels"][:level0_size(bitmap)]) != entry["crc"]:
             print(f"{entry['name']}: this map's bitmap is not the one laid out")
@@ -612,12 +883,20 @@ def main() -> None:
     command.add_argument("--map", required=True)
     command.add_argument("--hek", required=True)
     command.add_argument("--svg", required=True)
-    commands.add_parser("build")
+    command = commands.add_parser("reticles")
+    command.add_argument("--map", required=True)
+    command.add_argument("--reticles", help="the folder of the PC HUD sheet's reticles, to copy them again")
+    command.add_argument("--refit", action="store_true", help="place again the redraws layout.json already has")
+    command = commands.add_parser("enlarge")
+    command.add_argument("--map", required=True)
+    command = commands.add_parser("build")
+    command.add_argument("names", nargs="*", help="only these textures (their names in layout.json); default all")
     command = commands.add_parser("check")
     command.add_argument("--map", required=True)
     command.add_argument("--out", required=True)
     arguments = parser.parse_args()
-    {"layout": layout, "build": build, "check": check}[arguments.command](arguments)
+    {"layout": layout, "reticles": reticles, "enlarge": enlarge, "build": build,
+     "check": check}[arguments.command](arguments)
 
 
 if __name__ == "__main__":
