@@ -434,11 +434,11 @@ Metal visibility results. The iPhone's fractional occlusion correction
 
 ## OpenGL renderer
 
-OpenCE's remaining OpenGL work from its CC0 era, taken on November 30, 2026.
-It reaches Windows, Linux and Android. Mac and iPhone draw with Metal and do
-not compile `d3d8_gl.c`. This section replaces the rows for the same commits
-under [Second pass over the unread commits](#second-pass-over-the-unread-commits),
-which list them as open.
+OpenCE's remaining OpenGL work from its CC0 era, taken on November 30, 2026:
+the ten commits listed as open under
+[Second pass over the unread commits](#second-pass-over-the-unread-commits),
+which this section replaces for them. It reaches Windows, Linux and Android.
+Mac and iPhone draw with Metal and do not compile `d3d8_gl.c`.
 
 **None of it has been run on Windows, Linux or Android.** A Mac cannot run the
 OpenGL renderer. What stands in for a run is described under each table.
@@ -494,6 +494,55 @@ calls (`glBindTextures`, `glVertexAttribBinding`, `glBindVertexBuffer` and
 sampler objects made in the hundreds), that the picture is unchanged on a
 real GPU, and how much faster a frame is. OpenCE measured the layout hash at
 3.8% of the main thread on a Steam Frame; nothing here was measured.
+
+### Visibility tests and OpenGL ES drawing
+
+The game tests each lens flare for visibility and asks for the count at the
+start of the next frame. These change when and how the count is read, and
+which entry point OpenGL ES draws with.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Flare counts copied at the present | `a27c205c3`, with the copy by name of `197c19947` | `5457e5c7c` | Adapted | Windows and Linux asked the GPU to copy each flare's count into the result buffer right after its test, which makes the GPU wait for that test, hundreds of times a frame in a level of many lights. Each bank of the fenced ring now has query objects of its own, and a frame's copies are issued together at its present. OpenCE issues them one present later still; that is not taken, because it would make every flare follow a count a frame older than today's. Counts are published under the same fence as before, so what a flare is drawn with is unchanged. |
+| A slot for each flare on Android | `6f1a31d6`, `cdd43c65` (in since `42256112` for Windows and Linux) | `09709c811` | Extended | Android now gives each flare its own test slot and says which test a count is from, as Windows and Linux do. The Xbox's scheme, a flare tested at its place in the frame's list, is right only while a count is read before the next list is made. Mac and iPhone keep it: Metal's counts are exact. |
+| Flare counts on Android without a wait | `3ddec6392`, `81be9a5df`, `76b1898ee` | `9aa4d2193` | Adapted | Reading a count stopped the CPU until the GPU had caught up: a blocking read of the counter buffer on OpenGL ES 3.1, a spin on an unfinished query on 3.0. The GPU now copies the frame's counters into a snapshot at its present (after the barrier 3.1 asks for), or keeps a query for each of the frame's tests, and the CPU reads them two frames on, when that frame's fence has passed. `76b1898ee` is taken in another form: as written, a count on a GPU that is always a frame behind would never arrive. |
+| Base vertex on OpenGL ES 3.0 and 3.1 | `dc9b842ce` | `aee87561e` | Adapted | Indexed draws use `glDrawElementsBaseVertex` through `GL_EXT_` or `GL_OES_draw_elements_base_vertex` where the context lists it, instead of rewriting and uploading their indices at every draw. Guarded by `HALO_ANDROID`; OpenCE's `HALO_GLES` does not exist here. |
+
+One of these changes what is drawn, on Android only: **a lens flare's
+brightness follows a count two frames older than before** (33 ms at 60 frames
+a second). A flare coming into view starts to brighten two frames later, and
+one going behind a wall starts to fade two frames later; the steps a tick are
+the same. Before, the count was exact and current, and the price was a CPU
+stopped every frame for the GPU, half the frame rate on drivers that queue
+frames in OpenCE's measurement. Windows and Linux have drawn from the latest
+finished count since `42256112`. Each flare still gets its own count: without
+the slot for each flare, a late count lands on whichever flare has that place
+in the list by then, which `tools/test_desktop_flare_visibility.py` shows on
+the game's own code (a visible flare put out by a hidden one's count).
+
+Validation: the flare fixtures (`tools/test_desktop_flare_visibility.py`, in
+the Linux and Windows jobs) give every query its own count, refuse a copy
+from a query a test is running on, and require that no flare's count is
+copied before the present. `tools/test_visibility_queries.py` runs the
+OpenGL ES code against a GPU that runs behind the CPU
+(`tools/gles_visibility.c`): every result must be its slot's own count from
+the frame the ring last let go of, with its test's number, the same whether
+the GPU is behind or keeping up, and nothing may be read before the GPU has
+finished it. `tools/test_gl_state_cache.py` follows every index of indexed
+draws to the bytes of the game's vertex, with a base vertex and with
+rewritten indices, and checks which entry point is chosen. Eight broken
+variants are each reported. The Android host's file passes a syntax check
+against the OpenGL ES headers; the NDK compiles it in CI. The Mac guest's
+image is byte for byte the same with and without these changes, and the Mac
+game's Pause walk passes.
+
+Only a device can show: that the counts arrive (a flare that never brightens
+would mean they do not), how much frame rate the missing wait gives back,
+that an OpenGL ES 3.0 or 3.1 driver draws correctly through the extension
+(the log line "OpenGL ES ... base vertex 1 (...)" says it is in use), and on
+Windows and Linux whether lens flares still cost frame rate in a level of
+many lights. If they do, issuing the copies a present later, as OpenCE does,
+is the remaining step.
 
 ## Grenade and airborne turning
 
