@@ -9,6 +9,10 @@ from pathlib import Path
 import pytest
 
 from tools import linux_build, linux_link_check, linux_msvc_semantics
+# The fixture of the game's own open() (port/linux/src/posix_trace_marker.c)
+# is a module of its own. It is imported here so that the Linux job, the only
+# one with glibc, runs it.
+from tools.test_trace_marker import TraceMarkerTests  # noqa: F401
 
 
 # ---------- MSVC semantics header

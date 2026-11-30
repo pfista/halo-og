@@ -10,7 +10,13 @@ check has to look at the input objects rather than the output.
 It also rejects an executable that imports glibc's wide character
 functions: the game uses a 16-bit wchar_t, so they would misread its strings.
 
+With --exports it rejects an executable whose dynamic symbol table does not
+define each of the names given. The game's own open() and openat() reach the
+GPU driver only as exported names (port/linux/src/posix_trace_marker.c);
+without them the link still succeeds and the driver calls the C library's.
+
 Usage: linux_link_check.py <response file listing the objects> [executable]
+       [--exports name,name,...]
 """
 
 import re
@@ -51,8 +57,23 @@ def symbol_table(objects: List[str]) -> Dict[str, Set[str]]:
     return symbols
 
 
+def exported_names(executable: str) -> Set[str]:
+    """The names an executable defines in its dynamic symbol table."""
+    output = subprocess.run(
+        [NM, "--dynamic", "--defined-only", "--format=posix", executable],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return {line.split()[0].split("@")[0] for line in output.splitlines() if line.split()}
+
+
 def main() -> None:
-    with open(sys.argv[1], "r", encoding="utf-8") as response:
+    arguments = sys.argv[1:]
+    exports: List[str] = []
+    if "--exports" in arguments:
+        at = arguments.index("--exports")
+        exports = [name for name in arguments[at + 1].split(",") if name]
+        del arguments[at:at + 2]
+    with open(arguments[0], "r", encoding="utf-8") as response:
         objects = [path for line in response for path in shlex.split(line)]
     symbols = symbol_table(objects)
     # global definitions only: a file-local static copy (t, d, ...) cannot
@@ -65,9 +86,9 @@ def main() -> None:
         and not types & defined_types
         and name not in RUNTIME_WEAK_REFERENCES
     )
-    if len(sys.argv) > 2:
+    if len(arguments) > 1:
         imports = subprocess.run(
-            [NM, "--undefined-only", sys.argv[2]],
+            [NM, "--undefined-only", arguments[1]],
             check=True, capture_output=True, text=True,
         ).stdout.split()
         wide = sorted(
@@ -77,6 +98,11 @@ def main() -> None:
         if wide:
             print("the executable imports glibc wide character functions, which assume "
                   "a 32-bit wchar_t: " + ", ".join(wide))
+            sys.exit(1)
+        unexported = sorted(set(exports) - exported_names(arguments[1]))
+        if unexported:
+            print("the executable does not export " + ", ".join(unexported) + ", so calls from "
+                  "shared libraries would not reach its definitions")
             sys.exit(1)
     if missing:
         print(f"{len(missing)} weak reference(s) that no object defines "

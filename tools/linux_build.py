@@ -172,6 +172,17 @@ POSIX_FLAGS = [
     "-Wall",
 ]
 
+# The executable's own open() and openat(), under both their names
+# (port/linux/src/posix_trace_marker.c). The link exports them, so that the
+# GPU driver's calls reach them and not the C library's.
+TRACE_MARKER_EXPORTS = ("open", "open64", "openat", "openat64")
+
+
+def trace_marker_ldflags() -> List[str]:
+    """the link's flags that export them"""
+    return [f"-Wl,--export-dynamic-symbol={name}" for name in TRACE_MARKER_EXPORTS]
+
+
 # Units compiled with a profile (-fprofile-use) that does not quite match
 # them: new or changed functions simply go without.
 PROFILE_USE_FLAGS = [
@@ -348,7 +359,7 @@ def generate_linux_build(n: Writer, sln: Any) -> None:
         name="linux_link",
         command=(
             "$linux_cc $ldflags -o $out @$out.rsp $libs"
-            " && $python tools/linux_link_check.py $out.rsp $out"
+            f" && $python tools/linux_link_check.py $out.rsp $out --exports {','.join(TRACE_MARKER_EXPORTS)}"
         ),
         description="LINUX LINK $out",
         rspfile="$out.rsp",
@@ -467,7 +478,8 @@ def generate_linux_build(n: Writer, sln: Any) -> None:
             rule="linux_link",
             inputs=objects,
             variables={
-                "ldflags": " ".join(["--target=i686-linux-gnu", "-m32", "-no-pie", "-g", *extra_ldflags]),
+                "ldflags": " ".join(["--target=i686-linux-gnu", "-m32", "-no-pie", "-g", *extra_ldflags,
+                                     *trace_marker_ldflags()]),
                 "libs": libs,
             },
             implicit=[Path("tools/linux_link_check.py")],

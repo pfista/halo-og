@@ -218,6 +218,10 @@ the setting for one start of the game. It has priority over the file.
 With Mesa drivers, the game sends its GL calls through the GL thread of
 Mesa. To stop this, set the environment variable `mesa_glthread=false`.
 
+The game does not let the GPU driver open the kernel's `trace_marker` file.
+To capture the driver's markers with gpuvis, set the environment variable
+`HALO_GPU_TRACE_MARKERS=1`. Refer to "The platform layer".
+
 ## Updates
 
 New Halo OG main CI builds check GitHub for published Halo OG releases,
@@ -570,6 +574,18 @@ definition. Without this check, the linker gives the reference the address
   `d3d_find_flipcount`.
 - The build returns small structures and unions in registers
   (`-freg-struct-return`), as on Win32.
+- The executable has its own `open()` and `openat()`
+  (`src/posix_trace_marker.c`), which the link exports so that the GPU
+  driver's calls reach them. They refuse a path that contains `trace_marker`
+  with `EACCES` and pass every other call to the C library's. SteamOS keeps
+  kernel tracing on for its GPU performance captures (`gpu-trace.service`),
+  and a Mesa built with gpuvis then writes a marker for each traced driver
+  function. OpenCE measured some 480,000 writes a second on a Steam Frame,
+  which took its game from the headset's 72 Hz to about 50 frames a second.
+  On a Steam Deck it measured no difference: that Mesa (25.3) has no markers
+  to write. Halo OG has run on neither. `tools/test_trace_marker.py` checks
+  that other files open as before, and the link fails if the names are not
+  exported (`tools/linux_link_check.py`).
 
 ### Game source changes
 
