@@ -80,6 +80,7 @@ to run for every edit. From the repository root:
 | Change | Example focused check |
 | --- | --- |
 | Input timing or wire protocol | `python3 -m unittest tools.test_input_delay tools.test_network_v11` |
+| A host's checks on what joined games report, or internet play's connections | `python3 -m unittest tools.test_grenade_reports tools.test_banned_join_refusal tools.test_p2p_resume` |
 | Settings persistence or player-data migration | `python3 -m unittest tools.test_game_settings.ConfigBooleanPersistenceTests tools.test_save_migration` |
 | Download integrity or cache identity | `python3 -m unittest tools.test_download_transport_limits tools.test_cache_file_identity` |
 | Release selection, changelog or update notices | `python3 -m unittest tools.test_testing_release tools.test_release_changelog tools.test_release_discovery` |
