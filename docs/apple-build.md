@@ -248,6 +248,31 @@ gh api repos/pfista/halo-og/actions/permissions/fork-pr-contributor-approval
 
 It should print `all_external_contributors`.
 
+### The runner's macOS version sets the DMG's minimum
+
+The app's minimum macOS version is the highest one any of its binaries asks
+for, and Homebrew's SDL3 asks for the macOS it was built for. Homebrew gives a
+runner the build for that runner's own macOS, so the image decides the result:
+
+| Runner image | Homebrew build | DMG requires |
+| --- | --- | --- |
+| macOS 26 (Tahoe), as GitHub's `macos-26` was | `arm64_tahoe` | macOS 26.0 |
+| macOS 27 (Golden Gate) | `arm64_golden_gate` | macOS 27.0 |
+
+The same number goes into the update feed, so players on an older macOS are
+not offered a build made on a newer image.
+
+On November 30, 2026 the `namespace-profile-macos` profile gave a macOS 27
+image, and a DMG built on it asked for macOS 27.0. To keep published builds
+running on macOS 26, set the profile's image to macOS 26 in the Namespace
+dashboard before the DMG job next runs on `main`. The Apple checks and the
+package check do not care which of the two it is.
+
+The DMG job's last step passes only on `main`: it checks the build against
+the public source identity, which exists only there. A manual run on another
+branch fails at that step after the DMG is built and audited, and its message
+prints the app's `Info.plist`, `LSMinimumSystemVersion` included.
+
 Real gameplay, rendering and multiplayer probes require separately supplied
 maps, fresh output folders and isolated saves. Use the
 [Mac performance guide](../port/macos/README.md#performance-checks),
