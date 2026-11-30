@@ -368,6 +368,7 @@ int main(void) {
   assert(performance_sound_player(_performance_sound_voice,0x10000)==(role ? 0x30004:NONE));
   assert(performance_sound_player(_performance_sound_particle,first_particle)==(role ? 0x30004:NONE));
   particles_update(1.0f/30);assert(performance_sound_current()==0 && last_nested_effect!=NONE);
+  assert(particles_last_step==1.0f/30); /* The step is kept for the first draw of a new particle. */
   assert(performance_sound_role(_performance_sound_effect,last_nested_effect)==role);
   assert(performance_sound_player(_performance_sound_effect,last_nested_effect)==(role ? 0x30004:NONE));
   effect_update(last_nested_effect,0.3f);assert(voice_count==2);
