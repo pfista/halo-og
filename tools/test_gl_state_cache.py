@@ -67,6 +67,7 @@ def configuration(source):
     ))
 
 
+@unittest.skipIf(sys.platform == "win32", "the fixture keeps addresses in unsigned long")
 @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "C compiler required")
 class GlStateCacheTests(unittest.TestCase):
     CASES = ("textures", "samplers", "vertex-streams", "rendered-levels")
@@ -75,8 +76,8 @@ class GlStateCacheTests(unittest.TestCase):
         compiler = shutil.which("clang") or shutil.which("cc")
         (folder / "config.inc").write_text(configuration(SOURCE.read_text()))
         (folder / "under_test.inc").write_text(code)
-        executable = folder / (name + (".exe" if sys.platform == "win32" else ""))
-        sanitize = [] if sys.platform == "win32" else ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
+        executable = folder / name
+        sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
         compiled = subprocess.run([compiler, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
                                    "-Wno-unused-function", "-Wno-unused-parameter", "-Wno-unused-variable",
                                    *sanitize, *defines, "-I", str(folder), str(HARNESS), "-lm", "-o", str(executable)],

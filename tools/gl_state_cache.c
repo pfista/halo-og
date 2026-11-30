@@ -1386,7 +1386,7 @@ static void case_vertex_streams(void)
 		/* a declaration keeps the vertex array of its layout: drawn again
 		with the same streams set, in any order with others, it is not looked
 		up; with a stream taken away or given back it is, once */
-		unsigned long round, lookups;
+		unsigned long round, lookups = 0;
 
 		for (round = 0; round < 100; round++)
 		{

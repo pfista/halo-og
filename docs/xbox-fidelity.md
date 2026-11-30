@@ -432,6 +432,69 @@ changes, and delayed query completion. Mac and iPhone read their own native
 Metal visibility results. The iPhone's fractional occlusion correction
 (`77a6e9b3`) handles a light partly covered by foreground geometry.
 
+## OpenGL renderer
+
+OpenCE's remaining OpenGL work from its CC0 era, taken on November 30, 2026.
+It reaches Windows, Linux and Android. Mac and iPhone draw with Metal and do
+not compile `d3d8_gl.c`. This section replaces the rows for the same commits
+under [Second pass over the unread commits](#second-pass-over-the-unread-commits),
+which list them as open.
+
+**None of it has been run on Windows, Linux or Android.** A Mac cannot run the
+OpenGL renderer. What stands in for a run is described under each table.
+
+### How OpenGL state is kept
+
+Five speed-ups and one fix they are built on. Each draw still gets the
+textures, samplers and vertex data it asked for; what changes is how many
+OpenGL calls it takes to get there.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| A stage's texture replaced by a later stage's | `61623e68d` | `c04dd9c09` | Adapted | A texture uploaded while a draw's four stages were being bound landed on whichever unit OpenGL had selected. If that was a stage already bound, that stage drew with the wrong texture for one draw, each time a texture was first used or uploaded again. The stages are now bound after all four are found. Not on the list of five; the one-call bind is built on it. |
+| Sampler objects | `bf4d5d8fa` | `7cd6c5874` | Adapted | A sampler object for each sampler state, made once and bound, in place of up to nine parameter changes whenever a stage's state differs from the draw before. Past 384 states a stage's own sampler is set as before. Windows, Linux and Android. |
+| Vertex array objects | `9c6ed2481`, with the formats and bindings of `197c19947` | `612a2bdb8` | Adapted | Windows and Linux: a vertex array object for each vertex layout, with the attributes of a stream sharing one binding. A draw binds its layout's object and repoints only the streams that moved. Android keeps pointing each attribute. |
+| A declaration's vertex array | `1d3b8184c` | `aecd00232` | Adapted | Windows and Linux: each vertex declaration keeps the vertex array its draws last used, so the layout is not hashed at every draw. |
+| Textures bound in one call | `ef6ea26fd` | `bb47e56bd` | Adapted | Windows and Linux: a draw's changed texture units are bound with one `glBindTextures`, and a draw with the textures of the one before binds nothing. That call refuses a texture name that was never bound, so the desktop texture cache binds a texture when it makes it. |
+| The water's mip texture | `f876a526d` | `6bc720d59` | Adapted | The texture the water's ripple map is copied into is put together again only when one of its levels has been drawn into or cleared since. It was rebuilt at every draw of the water. The count that says so is kept in the OpenGL renderer, not in `xgpu.h` as OpenCE has it, so no file shared with Metal changes for it. |
+
+Two things differ from before, neither a change to stock play:
+
+- The texture fix corrects one wrong draw. It is a fault of the port, not of
+  the Xbox.
+- A vertex stream given with a stride of zero now gives every vertex the same
+  element, as the NV2A did, where the earlier call read elements packed end to
+  end. The game sets every stream with its vertex size, so this does not occur.
+
+The water's texture could be stale only if a level's surface changed without
+the renderer noting it. Every draw and every clear binds its targets in one
+function, which stamps the color target; nothing else in the renderer writes
+to a render target.
+
+Validation: `tools/test_gl_state_cache.py` takes the production functions out
+of `d3d8_gl.c` and runs them against an OpenGL that only keeps state: texture
+units, sampler objects, vertex arrays, buffers with their bytes, and textures
+with contents. It runs as the desktop renderer and as the OpenGL ES one, under
+the address and undefined-behaviour sanitizers, and checks OpenGL's state at
+every draw of long sequences: the texture on every unit, each sampler against
+what Direct3D's state means, the bytes each vertex attribute would fetch
+against the game's vertex memory, and the water texture's levels against
+their surfaces. It also requires each saving (no parameter change for a state
+seen before, one call for a moved stream, no copy for an unchanged texture),
+which the code before each change fails, and eight deliberately broken variants
+are each reported. The renderer compiles in the Android configuration on a
+Mac, its desktop branches pass a syntax and type check against SDL's OpenGL
+headers there, and the HUD shader validator runs the new sampler objects on a
+real OpenGL ES context (ANGLE). The Mac guest's 1,463 objects and its image
+are byte for byte the same with and without these changes, and the Mac game's
+Pause walk passes.
+
+Only a Windows, Linux or Android run can show: that each driver accepts the
+calls (`glBindTextures`, `glVertexAttribBinding`, `glBindVertexBuffer` and
+sampler objects made in the hundreds), that the picture is unchanged on a
+real GPU, and how much faster a frame is. OpenCE measured the layout hash at
+3.8% of the main thread on a Steam Frame; nothing here was measured.
+
 ## Grenade and airborne turning
 
 Halo OG selectively adapts the turn-during-throw condition from OpenCE
