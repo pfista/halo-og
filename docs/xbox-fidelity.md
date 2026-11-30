@@ -309,11 +309,85 @@ and Android; Metal is unchanged.
 | Vertex and index uploads | `764044d4f` | `cedd96907` | Adapted | An upload read its size rounded up to 16 bytes from the caller's data, past the end of it for most draws. Only the data's own bytes are read. |
 | Refused vertex shader | `577b45d50` | `b0ed78e6c` | Adapted | A vertex program the driver refuses is compiled once, not at every draw with its source logged each time. |
 
+### Sound, taken on November 30
+
+The mixer is OpenCE's, merged as a whole file with Halo OG's own parts kept.
+What a player hears by default changes in two ways: loud moments are held
+under full scale by a look-ahead limiter in place of a soft clipper, and every
+sound is brought to the output's rate by a band-limited filter in place of a
+straight line between samples. Neither is measured against an Xbox, and
+nobody has listened yet.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Limiter and resampler | `5f388f781`, `d80590c93`, `5f9748d73`, `b115a4126`, `9ec3d47ce`, `544ee497b`, `81b198b88`, `0f3ceb9ea` | `e3f8796b4` | Adapted | On by default. `audio.resampler = "linear"` brings the earlier conversion back. |
+| Streams that recover | `17b63c8ac`, `56db20924`, `78566f5bf` | `e3f8796b4` | Adapted | A stream that ran dry during a hitch plays again once it has data, a flushed stream's next packet plays from its start, and a retired voice's packets are cancelled. |
+| Android audio buffer | `423677a14`, `d0b9049e2` | `e3f8796b4` | Adapted | 1,024 frames a callback on Android, where 512 broke up the menu music. Mac, iPhone, Windows and Linux keep 512. |
+| Room reverb | `8a8e70599` | `e3f8796b4` | Adapted | An option, `audio.reverb`, off by default. The Xbox ran a reverb; this one is modelled, not measured against it. |
+| Duller sound through walls | `8a8e70599` | `e3f8796b4` | Adapted | Its own option, `audio.muffling`, off by default. OpenCE dulled every obstructed sound whether or not the reverb was on. With it off a sound behind a wall is quieter and no duller, as before. |
+| Positioned stereo sounds | `a14401ac7`, `2d2348cd7`, `73dc01d09`, `0e220b883` | none | Not taken | The Xbox did not pan stereo sounds. The mixer's code for it came with the file and nothing calls it. |
+| Looping voice retired by its own change | `78566f5bf` | `0d22846bb` | Adopted | The game no longer writes to the channel of a voice it has just stopped to make room. |
+| Looping sound restarted or stopped | `3174d332f`, `f6c7f93f9` | `927a7710f` | Adopted | Every voice the loop's track owns fades out, not only its primary one. |
+| Linear resampler setting | `39fcfdafa` | `e3f8796b4` | Adapted | In place of `4afb59660`, which tied it to the reverb switch. |
+
+Left out of the merge: voice chat, OpenCE's output device menu and its
+platform macros. The volumes and the three options are read by Halo OG's own
+settings hook.
+
+OpenCE's test harness came with it (`tools/harness`, `8ebca844a`): the game's
+real functions compiled against a small fake world, each with negative
+controls. Four of its tests are in: the mixer on known signals
+(`c916c1c83`), a looping sound's voices at 30 to 240 frames a second, a voice
+retired by its own change, and a flushed stream. The harness built only 32-bit
+code; it now builds native code where that is unavailable, so its 83 cases run
+on an Apple silicon Mac as well as in the Linux job. Measured through it at
+22 kHz and 44 kHz, the resampler's gain is flat to within 0.001 dB in its
+band and what it adds is about 90 dB down.
+
+### Second pass over the unread commits
+
+Three reviews read the 72 commits that were still judged from their subject
+alone. None of the sixteen described as decompilation bookkeeping is wanted:
+nine change nothing, and three (`38fdd8cb2`, `606d0a245`, `5e55d8f83`) regroup
+floating-point arithmetic in a way that is byte-identical under the 2002
+Microsoft compiler but changes last-bit results under clang, away from the
+retail executable's order.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Telnet console | `0fb9b5760` | `08ff85b63` | Adapted | A client that sends an HTTP request is dropped at its first line. A web page can make a browser send one to a local port, and the console ran every line as a script. Only with `debug.telnet_console` on. |
+| Device names as map names | `5aad51ac1`, `db9be6a00` | `a0d7092a4` | Written | A client refuses a host's map name whose last part is `con`, `nul`, `com1` or the like, which Windows opens as a device. |
+| Game speed | `eb0f6e07a` | `4bb361024` | Adopted | A speed that is not a number from 0 to 100 is ignored. One that was not a number stopped the clock for good. |
+| AI profiler, debug camera, AI activation check | `234d4c229`, `90f3fdf25`, `42cfa397f` | `9cf2b44b7`, `a2ea9fd5d`, `fa9950e81` | Adopted | Original faults in debug displays and messages only. |
+| Windows 7 | `8fd4f06a9` | `5f533d3d6` | Adopted | The game no longer imports a function Windows 7 lacks. |
+| Windows console window | `f148dbd6d`, `cd747c23c` | `058b55e69` | Adopted | Release builds open no console window, and the port's log goes to `halo.log` next to `halo.exe`. |
+| Gamepad log | `988786d2c` | `d84f3c29d` | Adopted | Windows and Linux log each gamepad they open. |
+| Shader key compare, debug vertices | `1068da0c3`, `eea1c3641` | `0a476d59d`, `022785473` | Adapted, adopted | Two of the plan's seven OpenGL speed-ups: the two that change no OpenGL state. |
+
+Read and still open, because each needs a machine or a match this work could
+not give it:
+
+| Upstream | What | Needs |
+| --- | --- | --- |
+| `1d3b8184c`, `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d` | OpenGL vertex array objects, sampler objects, one-call texture binds, the water's mip texture rebuilt only when it changed | A Windows or Linux run. They change how OpenGL state is kept, and a mistake is a wrong picture, not a failed build. |
+| `3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`, `dc9b842ce` | Lens flare counts read without waiting for the GPU; base vertex draws on OpenGL ES | An Android device, and Halo OG's flare ownership fix extended to Android first, or a flare can take another light's brightness. |
+| `db44dba83`, `7809af086` | SteamOS's GPU driver kept from writing kernel trace markers | A Steam Deck. It replaces `open()` for the whole process. |
+| `20861c06d`, `98a791a7d`, `d2256722c` | gamescope fullscreen, write tracking under x86 Android emulation, plain names in disc image setup | Low value; each needs rewriting for Halo OG's own code. |
+| `de5206064`, `792711ca5` | The host takes grenade damage reports only for grenades actually thrown | A two-machine grenade test: it is the one change here that could reject honest hits. |
+| `0a5a235f5`, `2db317436` | Internet play recovers after the machine sleeps; a banned machine is told it is banned | A sleep and wake on two networks; low value. |
+| `767a4edb0` | Units' flashlights carried in the object states | 0.8, or the owner's word that an addition old clients ignore may ship in a patch. |
+
+The rest were read and are not applicable: they fix co-op clients, map
+sharing between machines, slot reuse, vehicle respawn homes, OpenCE's chat,
+its settings table, its field of view option or tests of those.
+
 Validation on November 30: the fixtures pass, with new ones for the body's
 pose (`tools/test_limp_body_moves.py`), the console's Escape
 (`tools/test_console_escape.py`, adapted from OpenCE's), the halt screen
 (`tools/test_halt_screen.py`) and the guest's memcmp
-(`tools/test_guest_memcmp.py`); each fails with its fix taken out. The
+(`tools/test_guest_memcmp.py`), then the telnet console
+(`tools/test_telnet_http.py`) and device names (`tools/test_map_name_devices.py`);
+each fails with its fix taken out. The
 controller settings fixture caught a fault in the first version of the
 held-key mask, which ignored a key held as the game started. The Mac app
 builds, the Pause walk passes, and a two-instance System Link match on one Mac
@@ -325,9 +399,17 @@ Android configuration on a Mac, and the new vertex shader text passes the
 Khronos reference validator for desktop and ES
 (`tools/test_metal_vertex_shader.py`, when `glslangValidator` is installed).
 
-Not watched: bodies after a grenade on a second machine's screen, the halt
-screen itself, which needs a forced halt, and the OpenGL changes on a Windows,
-Linux or Android machine.
+Running every test module, not only those in CI, showed that 108 of the 227
+are in no CI job. Two of them had stopped compiling on November 26, when
+fixes in this batch changed code they take from the game: the interpolation
+fixture and the Just Me sound fixture. Both are repaired and now run in CI,
+the first with a new case for the scripted first-person camera. Sixteen other
+modules fail the same way on `main`, mostly Metal fixtures that need captured
+frames, and are untouched.
+
+Not watched or heard: the new mixer by ear, bodies after a grenade on a second
+machine's screen, the halt screen itself, which needs a forced halt, and the
+OpenGL and Windows changes on a Windows, Linux or Android machine.
 
 ## Desktop OpenGL lens flare visibility
 

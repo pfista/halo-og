@@ -186,6 +186,18 @@ is preserved exactly. The first volume edit moves to the next or previous
 10-percent step. Master zero mutes the output; the startup-only `audio.enabled`
 device switch remains a file setting.
 
+Three mixer options have no menu row yet and are set in `config.toml`. They
+are read when the game starts and again whenever an audio page is accepted.
+
+| Config key | Default | Meaning |
+| --- | --- | --- |
+| `audio.resampler` | `"sinc"` | How sounds are converted to the output's rate. `"sinc"` is band-limited. `"linear"` is the conversion up to 0.7.0: brighter, and gritty on 22 kHz voices. |
+| `audio.reverb` | `false` | Reverberate sounds in the world as the map's sound environment says. The Xbox ran such a reverb; this one is a model, not a measurement of it. |
+| `audio.muffling` | `false` | Dull a sound that is behind a wall as well as making it quieter. Off, it is only quieter, as up to 0.7.0. |
+
+Loud moments are held under full scale by a look-ahead limiter. It has no
+setting.
+
 In the main-menu editors, press **A** or **Start**, or click **Accept** in the
 button legend, to save the page and apply it to the running game. In the compact
 pause editors, select the **Accept** row. **B**, Back or Escape discards the draft.

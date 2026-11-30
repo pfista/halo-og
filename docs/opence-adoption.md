@@ -96,40 +96,57 @@ Halo OG is still CC0. The licence commit follows that, and AGPL-era code
 follows the licence commit.
 
 OpenCE has 543 commits between the fork point (`c55e4e2b`, October 2) and its
-licence change (`4b09168e`, October 19). Where they stood on November 27,
+licence change (`4b09168e`, October 19). Where they stand on November 30,
 checked commit by commit against Halo OG's history, documents and tree:
 
 | Commits | Standing |
 | --- | --- |
-| 54 | In Halo OG: the same patch, or adopted in a commit that names it |
-| 50 | Decided in these documents (taken in another form, or declined with a reason) |
-| 230 | Out by the rules above: co-op (54), PC menus (53), Custom Edition maps (34), Android touch (32), OpenCE's online services (31), the web build (20), the MCC loader (5), new modes (1) |
+| 99 | In Halo OG: the same patch, or adopted in a commit that names it |
+| 108 | Read and decided in these documents: taken in another form, covered by Halo OG's own work, not applicable, or declined with a reason |
+| 229 | Out by the rules above: co-op, PC menus, Custom Edition maps, Android touch, OpenCE's online services, the web build, the MCC loader, new modes |
 | 25 | Looked at for 0.7.1 and not wanted or not applicable |
-| 63 | Named in the 0.7.1 plan and not in yet. Most belong to the wanted groups listed below. About a dozen change simulation or what machines send and wait for 0.8, and a few (map hardening, the opt-in field of view setting) wait for their own batch. |
-| 121 | In areas that matter (netcode 33, renderer 31, simulation 19, other 13, build 10, input 7, HUD 6, audio 2) and judged from their subject line only, never one by one |
+| 32 | Never read one by one, because their subject alone places them: protocol version bumps, OpenCE's CI and documents, its voice and chat HUD, its profiling build and crash reporting |
+| 50 | Wanted or possibly wanted, and not in: 30 the plan names and 20 from the second pass. Listed below. |
 
-Wanted and not in yet, all CC0:
+No commit is now judged from its subject alone unless the subject is all it
+needs. [Xbox fidelity](xbox-fidelity.md) has every commit that was read, with
+what was done and why.
 
-- The audio mixer: a limiter in place of the soft clipper, band-limited
-  resampling, and streams that recover after a hitch (17 commits, mostly
-  `port/linux/src/dsound_sdl.c`).
-- Room reverb and wall muffling as options that default to off (`8a8e70599`
-  and the stereo group).
+Done since November 27: the eighteen commits flagged for a real look, the
+three OpenGL correctness fixes, two of the seven OpenGL speed-ups, the audio
+mixer with reverb and wall muffling as options that default to off, OpenCE's
+test harness with its mixer and sound tests, and a second pass over the 72
+commits that had only been judged from their subject.
+
+Not in yet, all CC0:
+
 - The fuller Upres HUD: exact reticles, redrawn button prompts, upscaled
-  labels, and settings that apply without a restart (12 commits).
-- OpenGL correctness on Windows, Linux and Android (`3d2c04d67`, `764044d4f`,
-  `577b45d50`) and OpenGL performance (7 commits).
-- The core of OpenCE's test harness, which the mixer's own tests need.
+  labels, and settings that apply without a restart (12 commits). Heavy
+  conflicts with Halo OG's own HUD and font work.
+- Five OpenGL speed-ups that change how OpenGL state is kept (`1d3b8184c`,
+  `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d`), five Android and
+  OpenGL ES changes (`3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`,
+  `dc9b842ce`) and SteamOS's trace markers (`db44dba83`, `7809af086`). They
+  compile on a Mac and cannot be run on one. Each needs a Windows, Linux,
+  Android or Steam Deck machine.
+- The host's check on grenade damage reports (`de5206064`, `792711ca5`),
+  which needs a two-machine grenade test, and internet play recovering after
+  sleep (`0a5a235f5`).
+- The rest of the decompiled code's latent faults (`60cd1254d`, 25 files).
+  Twenty of its files apply, but it touches AI records and grenade aim, so
+  each part needs reading against the Xbox's behaviour before it is taken.
+- About a dozen changes to simulation or to what machines send, which wait
+  for 0.8, and the map hardening and field of view batches, which have their
+  own sections.
+- Online co-op, if the owner reverses the decision above. Its core is CC0
+  (`8194c5a00` and 26 follow-ups, about 4,700 lines as new files and 3,200
+  merged by hand). OpenCE made 39 further co-op fixes after its licence
+  change, about half of them to faults already present in the CC0 snapshot,
+  so the order would be: the CC0 core before Halo OG's licence change, the
+  later fixes after it. The study is kept with the plan's research notes.
 
-The 121 unreviewed commits are the gap in "everything": a first pass over
-their subjects found mostly decompilation bookkeeping, comments, tests and
-fixes to code Halo OG does not have, and about fifteen that deserve a real
-look, among them the camera's snapshot after a long frame (`aa7b10757`),
-reflections at the display's pixel density (`f2aec7bee`), projectile trail
-bitmaps read before a weapon's first shot (`712d1ebe3`), bounded copies of map
-strings on the scoreboard (`bcb0e5e63`), Escape restarting a level from the
-console (`6694d6180`) and the one-second wait when leaving Create Game
-(`3a6e146fd`). The per-commit list is kept with the plan's research notes.
+CC0 code stays CC0 whenever it is taken. What the order decides is how
+complete Halo OG's last CC0 version is, not what can be had later.
 
 ## Batches
 
