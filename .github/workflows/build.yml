@@ -95,12 +95,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Install the toolchain
+        # (GitHub's downloads now and then refuse one request, so each is
+        # tried again before the job gives up)
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
-          curl -fsSL -o ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
+          fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$1" "$2"; }
+          fetch ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
           unzip -q ninja.zip -d "$RUNNER_TEMP/tools" && rm ninja.zip
-          curl -fsSL https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-linux-x86_64.tar.xz \
-            | tar -xJ -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-linux-x86_64/ccache
+          fetch ccache.tar.xz https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-linux-x86_64.tar.xz
+          tar -xJf ccache.tar.xz -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-linux-x86_64/ccache && rm ccache.tar.xz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v4
@@ -179,6 +182,8 @@ jobs:
       - name: Install the toolchain
         shell: pwsh
         run: |
+          $PSDefaultParameterValues['Invoke-WebRequest:MaximumRetryCount'] = 5
+          $PSDefaultParameterValues['Invoke-WebRequest:RetryIntervalSec'] = 2
           Invoke-WebRequest -OutFile ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
           Expand-Archive ninja.zip -DestinationPath "$env:RUNNER_TEMP\tools"
           Invoke-WebRequest -OutFile ccache.zip https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-windows-x86_64.zip
