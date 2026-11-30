@@ -28,7 +28,7 @@ def structure(source, name):
     return block(source, f"struct {name}\n{{") + ";"
 
 
-def production(source):
+def production(source, gles=False):
     """The cached state setters, and what a draw binds: its textures, their samplers and its vertex streams."""
     lookup = "static struct vertex_array_entry *vertex_array_get(const struct vertex_layout *layout)\n{\n"
     if lookup in source:
@@ -54,8 +54,12 @@ def production(source):
             "static void setup_streams(unsigned long first, unsigned long count)",
             "static GLenum primitive_mode(D3DPRIMITIVETYPE type)",
             "static WORD *quad_indices(",
-            "void WINAPI D3DDevice_End(void)",
         )),
+        # An indexed draw, and (OpenGL ES) which entry point gives it a base vertex.
+        between(source, "/* the smallest and largest index of an index range the mirror holds", "/* ---------- vertex data */"),
+        block(source, "static const char *base_vertex_select(BOOL es32)") if gles else "",
+        block(source, "void WINAPI D3DDevice_DrawIndexedVertices("),
+        block(source, "void WINAPI D3DDevice_End(void)"),
     ))
 
 
@@ -70,7 +74,7 @@ def configuration(source):
 @unittest.skipIf(sys.platform == "win32", "the fixture keeps addresses in unsigned long")
 @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "C compiler required")
 class GlStateCacheTests(unittest.TestCase):
-    CASES = ("textures", "samplers", "vertex-streams", "rendered-levels")
+    CASES = ("textures", "samplers", "vertex-streams", "indexed-draws", "rendered-levels")
 
     def build(self, folder, name, code, defines):
         compiler = shutil.which("clang") or shutil.which("cc")
@@ -105,12 +109,13 @@ class GlStateCacheTests(unittest.TestCase):
         self.run_cases(production(SOURCE.read_text()), [], self.CASES)
 
     def test_gles_renderer(self):
-        self.run_cases(production(SOURCE.read_text()), ["-DHALO_ANDROID=1"],
-                       (*self.CASES, "samplers-without-extensions", "rendered-levels-by-blit"))
+        self.run_cases(production(SOURCE.read_text(), gles=True), ["-DHALO_ANDROID=1"],
+                       (*self.CASES, "samplers-without-extensions", "indexed-draws-rebased", "rendered-levels-by-blit"))
 
     def test_a_texture_bound_as_it_is_found_fails(self):
         # The order this replaced: each stage's texture bound as soon as it was found.
-        code = production(SOURCE.read_text())
+        # (OpenGL ES still binds a stage at a time; the desktop renderer has no such order to put back.)
+        code = production(SOURCE.read_text(), gles=True)
         for deferred, immediate in (
                 ("\t\t\tgl_targets[stage] = GL_TEXTURE_2D;\n\t\t\tgl_textures[stage] = 0;\n",
                  "\t\t\tstate_texture(stage, GL_TEXTURE_2D, 0);\n"),
@@ -120,7 +125,6 @@ class GlStateCacheTests(unittest.TestCase):
                  "\t\tstate_texture(stage, gl_targets[stage], gl_textures[stage]);\n", "")):
             self.assertEqual(code.count(deferred), 1, deferred)
             code = code.replace(deferred, immediate)
-        # (OpenGL ES still binds a stage at a time; the desktop renderer has no such order to put back)
         self.assertIn("the draw asked for", self.failure(code, ["-DHALO_ANDROID=1"], "textures"))
 
     def test_a_unit_unbound_whole_but_remembered_in_part_fails(self):
@@ -179,6 +183,14 @@ class GlStateCacheTests(unittest.TestCase):
         noted = "\t\tcolor->written = ++render_target_write_serial;\n"
         self.assertEqual(code.count(noted), 1)
         self.assertIn("its surface", self.failure(code.replace(noted, ""), [], "rendered-levels"))
+
+
+    def test_an_extension_chosen_but_the_core_entry_point_still_called_fails(self):
+        # OpenGL ES 3.0 and 3.1 have no glDrawElementsBaseVertex of their own to call.
+        code = production(SOURCE.read_text(), gles=True)
+        redirected = "\t\thalo_glDrawElementsBaseVertex = halo_glDrawElementsBaseVertexEXT;\n"
+        self.assertEqual(code.count(redirected), 1)
+        self.assertIn("both extensions", self.failure(code.replace(redirected, ""), ["-DHALO_ANDROID=1"], "indexed-draws"))
 
 
 if __name__ == "__main__":

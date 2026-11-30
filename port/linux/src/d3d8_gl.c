@@ -369,11 +369,35 @@ struct flare_query_batch
 	GLsync fence;
 	unsigned count;
 	struct flare_query_record records[FLARE_BATCH_CAPACITY];
+	/* the bank's own query objects, one for each of its records: a test's
+	count is copied at the frame's present, not as the test ends, so its
+	query must not be begun again before then (nor before the bank's fence
+	has passed, for the copy to have run) */
+	GLuint queries[FLARE_BATCH_CAPACITY];
 };
 #endif
 #ifdef HALO_ANDROID
 #define VISIBILITY_QUERY GL_ANY_SAMPLES_PASSED
 #define VISIBILITY_ALL_SAMPLES 1000000
+/* The tests of a frame whose counts are read once the GPU has finished the
+frame. The game tests at most 1,024 lens flares a frame, and counts its
+transparent pixels once a window when asked to; a test past these is made and
+its count dropped. A listed test takes the next of the counters after the
+first, in a ring, and three frames list fewer tests than the ring has
+counters: a counter is zeroed for another test only after the frame it last
+counted in has been waited for, so none of that frame's draws, nor its
+snapshot, are still to run. The first counter is the dropped tests'. */
+#define VISIBILITY_FRAME_TESTS 1280
+typedef char visibility_frame_tests_assert[
+	STREAM_BUFFER_RING * VISIBILITY_FRAME_TESTS < VISIBILITY_TEST_SLOTS - 1 ? 1 : -1];
+struct visibility_frame_test
+{
+	/* the result slot the game gave the test, and the counter it counted in */
+	unsigned short slot;
+	unsigned short counter;
+	/* which of the slot's tests it is (flare_tests_ended), for a flare's */
+	unsigned long long generation;
+};
 #else
 #define VISIBILITY_QUERY GL_SAMPLES_PASSED
 #endif
@@ -431,21 +455,36 @@ struct gl_device
 	/* One extra query is scratch space; result slot zero belongs to the game. */
 	GLuint queries[VISIBILITY_TEST_SLOTS + 1];
 	BOOL query_pending[VISIBILITY_TEST_SLOTS];
-#ifdef HALO_MACOS
-	GLuint query_results[VISIBILITY_TEST_SLOTS];
-#endif
 	/* the pixels each of the game's pixels covered in the test's target
 	(render_target_get), which its count is divided by */
 	float query_area[VISIBILITY_TEST_SLOTS];
 	GLuint active_query;
 	BOOL visibility_test_active;
 #ifdef HALO_ANDROID
-	/* with atomic counters: one counter per test, used as a ring; the
-	counter a test ended in, per result slot */
+	/* with atomic counters: one counter per listed test, used as a ring
+	(VISIBILITY_FRAME_TESTS). counter_next is the latest one so used. */
 	GLuint visibility_counters;
 	unsigned long counter_next;
 	unsigned long counter_active;
-	unsigned long counter_of_slot[VISIBILITY_TEST_SLOTS];
+	/* Reading the counters waits for the draws that counted, which stops the
+	CPU until the GPU has caught up (the game asks at the start of the next
+	frame): half the frame rate on drivers that queue frames (Zink, Turnip).
+	Instead the GPU copies them at the end of each frame into the frame's
+	snapshot buffer, one for each slot of the stream buffers' ring, and the
+	frame's tests are listed with it. Once the frame's fence has passed, two
+	frames on, the CPU reads the snapshot and gives each listed slot its
+	count: a result is the latest count the GPU has finished, as the
+	desktop's query buffer gives. */
+	GLuint counter_snapshots[STREAM_BUFFER_RING];
+	struct visibility_frame_test ring_tests[STREAM_BUFFER_RING][VISIBILITY_FRAME_TESTS];
+	unsigned long ring_test_count[STREAM_BUFFER_RING];
+	GLuint counter_values[VISIBILITY_TEST_SLOTS];
+	GLuint visibility_latest[VISIBILITY_TEST_SLOTS];
+	/* without atomic counters (OpenGL ES 3.0): a query object for each test
+	a frame can list, kept until the frame is read. A query told to give
+	its result before the GPU has it said the test was incomplete, and the
+	game spun until the GPU caught up. */
+	GLuint ring_queries[STREAM_BUFFER_RING][VISIBILITY_FRAME_TESTS];
 #else
 	/* each test's latest result, which the GPU writes (as a query buffer)
 	when the test's draws are done: the game waits for results at the start
@@ -456,10 +495,14 @@ struct gl_device
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 	struct flare_query_batch flare_batches[FLARE_BATCH_COUNT];
 	unsigned flare_read_bank, flare_write_bank, flare_sealed_banks;
-	unsigned long long flare_tests_ended[LENS_FLARE_OCCLUSION_SLOT_COUNT];
-	unsigned long long flare_tests_counted[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 	GLuint flare_pixels[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 #endif
+#endif
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	/* per flare slot: how many tests have ended in it, and which of them
+	the count it now gives is from (halo_flare_visibility.h) */
+	unsigned long long flare_tests_ended[LENS_FLARE_OCCLUSION_SLOT_COUNT];
+	unsigned long long flare_tests_counted[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 #endif
 
 	unsigned long frame;
@@ -1188,6 +1231,33 @@ static BOOL bind_targets(BOOL *has_depth)
 
 /* ---------- device creation */
 
+#ifdef HALO_ANDROID
+/* How indexed draws are given their base vertex: glDrawElementsBaseVertex is
+OpenGL ES 3.2's, and ANGLE and many Android drivers report 3.0 or 3.1 and
+offer it as an extension, under another name. The renderer calls the pointer
+it has, so that becomes the extension's. Returns where it comes from; with
+"none", each indexed draw rebases and uploads its indices. */
+static const char *base_vertex_select(BOOL es32)
+{
+	xgpu_capabilities.base_vertex = es32 && halo_glDrawElementsBaseVertex != NULL;
+	if (xgpu_capabilities.base_vertex)
+		return "core";
+	if (host_gl_has_extension("GL_EXT_draw_elements_base_vertex") && halo_glDrawElementsBaseVertexEXT)
+	{
+		halo_glDrawElementsBaseVertex = halo_glDrawElementsBaseVertexEXT;
+		xgpu_capabilities.base_vertex = TRUE;
+		return "GL_EXT_draw_elements_base_vertex";
+	}
+	if (host_gl_has_extension("GL_OES_draw_elements_base_vertex") && halo_glDrawElementsBaseVertexOES)
+	{
+		halo_glDrawElementsBaseVertex = halo_glDrawElementsBaseVertexOES;
+		xgpu_capabilities.base_vertex = TRUE;
+		return "GL_OES_draw_elements_base_vertex";
+	}
+	return "none";
+}
+#endif
+
 static void gl_initialize(void)
 {
 	GLint major = 0, minor = 0;
@@ -1205,6 +1275,7 @@ static void gl_initialize(void)
 #ifdef HALO_ANDROID
 	{
 		BOOL es32 = major > 3 || (major == 3 && minor >= 2);
+		const char *base_vertex_source;
 
 		/* clip control is emulated in the vertex shader (nv2a_vsh.c) */
 		xgpu_capabilities.copy_image = es32 || host_gl_has_extension("GL_EXT_copy_image") ||
@@ -1212,7 +1283,7 @@ static void gl_initialize(void)
 		xgpu_capabilities.border_clamp = es32 || host_gl_has_extension("GL_EXT_texture_border_clamp") ||
 			host_gl_has_extension("GL_OES_texture_border_clamp");
 		xgpu_capabilities.anisotropy = host_gl_has_extension("GL_EXT_texture_filter_anisotropic");
-		xgpu_capabilities.base_vertex = es32;
+		base_vertex_source = base_vertex_select(es32);
 		xgpu_capabilities.shading_language = major > 3 || (major == 3 && minor >= 1) ? "310 es" : "300 es";
 		if (major > 3 || (major == 3 && minor >= 1))
 		{
@@ -1225,9 +1296,11 @@ static void gl_initialize(void)
 			(host_gl_has_extension("GL_EXT_texture_compression_dxt1") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt3") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt5"));
-		platform_log("OpenGL ES %d.%d: copy image %d, border clamp %d, anisotropy %d, S3TC %d, sample counting %d",
+		platform_log("OpenGL ES %d.%d: copy image %d, border clamp %d, anisotropy %d, S3TC %d, sample counting %d, "
+			"base vertex %d (%s)",
 			(int)major, (int)minor, xgpu_capabilities.copy_image, xgpu_capabilities.border_clamp,
-			xgpu_capabilities.anisotropy, xgpu_capabilities.s3tc, xgpu_capabilities.atomic_counters);
+			xgpu_capabilities.anisotropy, xgpu_capabilities.s3tc, xgpu_capabilities.atomic_counters,
+			xgpu_capabilities.base_vertex, base_vertex_source);
 	}
 #else
 	if (config_boolean("debug.gl_debug"))
@@ -1282,14 +1355,39 @@ static void gl_initialize(void)
 	glBindBuffer(GL_QUERY_BUFFER, 0);
 	if (!device.visibility_results)
 		platform_log("cannot map the visibility test results; tests wait for the GPU");
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+	if (device.visibility_results)
+	{
+		unsigned bank;
+
+		for (bank = 0; bank < FLARE_BATCH_COUNT; bank++)
+			glGenQueries(FLARE_BATCH_CAPACITY, device.flare_batches[bank].queries);
+	}
+#endif
 #endif
 #ifdef HALO_ANDROID
 	if (xgpu_capabilities.atomic_counters)
 	{
+		int ring;
+
 		glGenBuffers(1, &device.visibility_counters);
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, device.visibility_counters);
 		glBufferData(GL_ATOMIC_COUNTER_BUFFER, VISIBILITY_TEST_SLOTS * sizeof(GLuint), NULL, GL_DYNAMIC_DRAW);
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, 0);
+		glGenBuffers(STREAM_BUFFER_RING, device.counter_snapshots);
+		for (ring = 0; ring < STREAM_BUFFER_RING; ring++)
+		{
+			glBindBuffer(GL_COPY_WRITE_BUFFER, device.counter_snapshots[ring]);
+			glBufferData(GL_COPY_WRITE_BUFFER, VISIBILITY_TEST_SLOTS * sizeof(GLuint), NULL, GL_STREAM_READ);
+		}
+		glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+	}
+	else
+	{
+		int ring;
+
+		for (ring = 0; ring < STREAM_BUFFER_RING; ring++)
+			glGenQueries(VISIBILITY_FRAME_TESTS, device.ring_queries[ring]);
 	}
 #endif
 	for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
@@ -1688,7 +1786,7 @@ void WINAPI D3DDevice_InsertCallback(D3DCALLBACKTYPE type, D3DCALLBACK callback,
 
 /* ---------- visibility (occlusion) tests */
 
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 unsigned long long xgpu_visibility_tests_ended(unsigned long index)
 {
 	return device.flare_tests_ended[index];
@@ -1698,26 +1796,52 @@ unsigned long long xgpu_visibility_test_counted(unsigned long index)
 {
 	return device.flare_tests_counted[index];
 }
+#endif
 
-static void flare_query_buffer_submit(unsigned slot)
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+/* The query a test that begins now runs on: the next of the frame's bank, or
+0 while every bank waits for the GPU or this one is full (the test then runs
+on the scratch query and its count is dropped). */
+static GLuint flare_query_buffer_query(void)
 {
 	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
-	unsigned word;
-	if (device.flare_sealed_banks == FLARE_BATCH_COUNT || batch->count == FLARE_BATCH_CAPACITY)
-		return;
-	word = VISIBILITY_TEST_SLOTS + device.flare_write_bank * FLARE_BATCH_CAPACITY + batch->count;
-	batch->records[batch->count++] = (struct flare_query_record){
-		device.flare_tests_ended[slot], slot, device.query_area[slot]};
-	glBindBuffer(GL_QUERY_BUFFER, device.visibility_results_buffer);
-	glGetQueryObjectuiv(device.queries[slot], GL_QUERY_RESULT, (GLuint *)(size_t)(word * sizeof(GLuint)));
-	glBindBuffer(GL_QUERY_BUFFER, 0);
+
+	if (!device.visibility_results || device.flare_sealed_banks == FLARE_BATCH_COUNT ||
+		batch->count == FLARE_BATCH_CAPACITY)
+		return 0;
+	return batch->queries[batch->count];
 }
 
+/* notes the flare test that just ended on the bank's query */
+static void flare_query_buffer_record(unsigned slot)
+{
+	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
+
+	if (!device.active_query || device.active_query != flare_query_buffer_query())
+		return;
+	batch->records[batch->count++] = (struct flare_query_record){
+		device.flare_tests_ended[slot], slot, device.query_area[slot]};
+}
+
+/* At the frame's present: the GPU is asked to copy the counts of the frame's
+flare tests into the bank's words, one after another, and the bank is fenced.
+A copy asked for as each test ended made the GPU wait for that test, hundreds
+of times a frame where a level has that many lights; here every test's draws
+are long queued. The copies are given the buffer by name: Mesa's GL thread
+waits for everything queued before a glGetQueryObjectuiv, even one that
+writes into a bound buffer. */
 static void flare_query_buffer_seal(void)
 {
 	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
+	unsigned first = VISIBILITY_TEST_SLOTS + device.flare_write_bank * FLARE_BATCH_CAPACITY;
+	unsigned i;
 	if (device.flare_sealed_banks == FLARE_BATCH_COUNT || !batch->count)
 		return;
+	for (i = 0; i < batch->count; i++)
+	{
+		glGetQueryBufferObjectuiv(batch->queries[i], device.visibility_results_buffer, GL_QUERY_RESULT,
+			(GLintptr)((first + i) * sizeof(GLuint)));
+	}
 	batch->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	if (!batch->fence)
 		glFinish(); /* A failed fence allocation must not expose an unfinished write. */
@@ -1726,22 +1850,86 @@ static void flare_query_buffer_seal(void)
 }
 #endif
 
-#ifdef HALO_MACOS
-/* Match the desktop query-buffer path: use the last completed result rather
-than spin on a Metal command buffer. Poll before recycling a slot too, since
-transparent geometry asks for a result immediately after submitting it. */
-static void visibility_collect(unsigned long index)
+#ifdef HALO_ANDROID
+/* lists the test that just ended in the frame, for its count to be read once
+the GPU has finished the frame; FALSE with the frame's list full */
+static BOOL visibility_frame_list(DWORD index)
 {
-	GLuint available = 0, samples;
-	if (!device.query_pending[index])
-		return;
-	glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT_AVAILABLE, &available);
-	if (available)
+	unsigned long *count = &device.ring_test_count[device.buffer_ring];
+	struct visibility_frame_test *test;
+
+	if (*count == VISIBILITY_FRAME_TESTS)
+		return FALSE;
+	/* (a slot tested twice in a frame is listed twice: the later test's
+	count, read after, is the one that stands) */
+	test = &device.ring_tests[device.buffer_ring][(*count)++];
+	test->slot = (unsigned short)index;
+	test->counter = (unsigned short)device.counter_active;
+	test->generation = 0;
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		test->generation = device.flare_tests_ended[index];
+#endif
+	return TRUE;
+}
+
+/* The end of a frame's GPU work, at its present. The GPU copies the frame's
+counters into its snapshot, the frame is fenced, and the stream buffers' ring
+moves on to the slot used two frames ago, waiting for that frame's fence as
+it always has before its buffers are written again. That frame's counts (or
+without counters, its queries) are then complete and are read without a wait. */
+static void frame_ring_advance(void)
+{
+	unsigned long ring = device.buffer_ring, test;
+
+	if (xgpu_capabilities.atomic_counters && device.ring_test_count[ring])
 	{
-		glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT, &samples);
-		device.query_results[index] = samples ? VISIBILITY_ALL_SAMPLES : 0;
-		device.query_pending[index] = FALSE;
+		/* (the barrier makes the shaders' counter writes visible to the
+		copy, which ES 3.1 does not promise without one) */
+		glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+		glBindBuffer(GL_COPY_READ_BUFFER, device.visibility_counters);
+		glBindBuffer(GL_COPY_WRITE_BUFFER, device.counter_snapshots[ring]);
+		glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, VISIBILITY_TEST_SLOTS * sizeof(GLuint));
+		glBindBuffer(GL_COPY_READ_BUFFER, 0);
+		glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
 	}
+	host_gl_fence_frame((unsigned int)ring);
+	ring = device.buffer_ring = (ring + 1) % STREAM_BUFFER_RING;
+	host_gl_wait_frame((unsigned int)ring);
+	if (!device.ring_test_count[ring])
+		return;
+	if (xgpu_capabilities.atomic_counters)
+	{
+		host_gl_read_buffer(device.counter_snapshots[ring], 0, VISIBILITY_TEST_SLOTS * sizeof(GLuint),
+			device.counter_values);
+	}
+	for (test = 0; test < device.ring_test_count[ring]; test++)
+	{
+		const struct visibility_frame_test *listed = &device.ring_tests[ring][test];
+		GLuint samples = 0;
+
+		if (xgpu_capabilities.atomic_counters)
+		{
+			samples = device.counter_values[listed->counter];
+		}
+		else
+		{
+			/* ES 3.0 only says whether any sample passed. The game divides
+			the count by the test's area (lens flare brightness,
+			rasterizer_lights.c): report more than any test covers, well
+			below what would overflow there. */
+			glGetQueryObjectuiv(device.ring_queries[ring][test], GL_QUERY_RESULT, &samples);
+			if (samples)
+				samples = VISIBILITY_ALL_SAMPLES;
+		}
+		device.visibility_latest[listed->slot] = samples;
+#ifdef HALO_GL_FLARE_OWNERSHIP
+		if (listed->slot < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+			device.flare_tests_counted[listed->slot] = listed->generation;
+#endif
+	}
+	/* (the slot's list is this frame's from here) */
+	device.ring_test_count[ring] = 0;
 }
 #endif
 
@@ -1749,23 +1937,35 @@ void WINAPI D3DDevice_BeginVisibilityTest(void)
 {
 	if (!device.gl_ready || device.visibility_test_active)
 		return;
-	/* the query object is chosen when the test ends; use a scratch one */
 	device.visibility_test_active = TRUE;
+	/* (the result slot is given as the test ends: until then it runs on the
+	scratch query, or on the next query of the frame's own) */
+	device.active_query = device.queries[VISIBILITY_TEST_SLOTS];
 #ifdef HALO_ANDROID
 	if (xgpu_capabilities.atomic_counters)
 	{
 		const GLuint zero = 0;
 
-		device.counter_next = (device.counter_next + 1) % VISIBILITY_TEST_SLOTS;
-		device.counter_active = device.counter_next;
+		/* the ring's next counter, or for a test the frame has no room to
+		list, the dropped tests' own: its draws may still be queued when the
+		next test begins, and must not count into a counter that is read */
+		device.counter_active = 0;
+		if (device.ring_test_count[device.buffer_ring] != VISIBILITY_FRAME_TESTS)
+			device.counter_active = device.counter_next + 1 < VISIBILITY_TEST_SLOTS ? device.counter_next + 1 : 1;
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, device.visibility_counters);
 		host_gl_buffer_write(GL_ATOMIC_COUNTER_BUFFER, (unsigned int)(device.counter_active * sizeof(GLuint)),
 			sizeof(zero), &zero);
 		glBindBuffer(GL_ATOMIC_COUNTER_BUFFER, 0);
 		return;
 	}
+	if (device.ring_test_count[device.buffer_ring] != VISIBILITY_FRAME_TESTS)
+		device.active_query = device.ring_queries[device.buffer_ring][device.ring_test_count[device.buffer_ring]];
 #endif
-	glBeginQuery(VISIBILITY_QUERY, device.queries[VISIBILITY_TEST_SLOTS]);
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+	if (flare_query_buffer_query())
+		device.active_query = flare_query_buffer_query();
+#endif
+	glBeginQuery(VISIBILITY_QUERY, device.active_query);
 #if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
 	metal_frame_visibility("visibility_begin", VISIBILITY_TEST_SLOTS, 0);
 #endif
@@ -1773,58 +1973,59 @@ void WINAPI D3DDevice_BeginVisibilityTest(void)
 
 HRESULT WINAPI D3DDevice_EndVisibilityTest(DWORD index)
 {
-	GLuint scratch;
-
 	if (!device.gl_ready || !device.visibility_test_active)
 		return S_OK;
 	device.visibility_test_active = FALSE;
 	index %= VISIBILITY_TEST_SLOTS;
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		device.flare_tests_ended[index]++;
+#endif
 #ifdef HALO_ANDROID
-	if (xgpu_capabilities.atomic_counters)
-	{
-		device.counter_of_slot[index] = device.counter_active;
-		device.query_pending[index] = TRUE;
-		return S_OK;
-	}
+	/* its count is read with the rest of the frame's, once the GPU has
+	finished the frame (frame_ring_advance) */
+	if (!xgpu_capabilities.atomic_counters)
+		glEndQuery(VISIBILITY_QUERY);
+	if (visibility_frame_list(index))
+		device.counter_next = device.counter_active;
+	device.query_pending[index] = TRUE;
+#if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
+	metal_frame_visibility("visibility_end", index, 0);
 #endif
+	return S_OK;
+#else
 	glEndQuery(VISIBILITY_QUERY);
-#ifdef HALO_MACOS
-	visibility_collect(index);
-#endif
 	/* the target's pixels to a game pixel: the result is a count of the
 	game's pixels (visibility_unscaled), which the game divides by its own
 	test's area (lens flares, rasterizer_lights.c), a split-screen window's
 	or the screen's alike */
 	device.query_area[index] = target_scale[0] * target_scale[1];
-	/* swap the scratch query into the requested slot */
-	scratch = device.queries[VISIBILITY_TEST_SLOTS];
-	device.queries[VISIBILITY_TEST_SLOTS] = device.queries[index];
-	device.queries[index] = scratch;
-	device.query_pending[index] = TRUE;
-#if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
-	metal_frame_visibility("visibility_end", index, 0);
-#endif
-#ifndef HALO_ANDROID
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
-	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
-	{
-		device.flare_tests_ended[index]++;
-		if (device.visibility_results)
-		{
-			flare_query_buffer_submit(index);
-			return S_OK;
-		}
-	}
-#endif
 	if (device.visibility_results)
 	{
-		/* the GPU writes the count into the slot once it is known */
-		glBindBuffer(GL_QUERY_BUFFER, device.visibility_results_buffer);
-		glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT, (GLuint *)(index * sizeof(GLuint)));
-		glBindBuffer(GL_QUERY_BUFFER, 0);
-	}
+		device.query_pending[index] = TRUE;
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+		if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		{
+			/* a flare's: copied with the rest of the frame's at its present */
+			flare_query_buffer_record(index);
+			return S_OK;
+		}
 #endif
+		/* any other test's (the transparent geometry's debug count, a flare
+		without a slot): the GPU writes the count into the slot's word once it
+		is known. The query is free for the next test, whose commands come
+		after this copy. */
+		glGetQueryBufferObjectuiv(device.active_query, device.visibility_results_buffer, GL_QUERY_RESULT,
+			(GLintptr)(index * sizeof(GLuint)));
+		return S_OK;
+	}
+	/* read on the CPU (the result buffer could not be mapped): the scratch
+	query, which the test ran on, becomes the slot's */
+	device.queries[VISIBILITY_TEST_SLOTS] = device.queries[index];
+	device.queries[index] = device.active_query;
+	device.query_pending[index] = TRUE;
 	return S_OK;
+#endif
 }
 
 #ifndef HALO_ANDROID
@@ -1877,45 +2078,25 @@ static void flare_query_buffer_collect(void)
 #endif
 HRESULT WINAPI D3DDevice_GetVisibilityTestResult(DWORD index, UINT *result, ULONGLONG *time_stamp)
 {
-	GLuint available = 0, samples = 0;
-
 	if (time_stamp)
 		*time_stamp = 0;
 	index %= VISIBILITY_TEST_SLOTS;
 	if (!device.gl_ready || !device.query_pending[index])
 	{
 		if (result)
-#ifdef HALO_MACOS
-			*result = device.gl_ready ? device.query_results[index] : 0;
-#else
 			*result = 0;
-#endif
-#if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
-		metal_frame_visibility("visibility_cpu_result", index, result ? *result : 0);
-#endif
 		return S_OK;
 	}
 #ifdef HALO_ANDROID
-	if (xgpu_capabilities.atomic_counters)
-	{
-		/* reading the buffer waits for the draws that counted */
-		samples = host_gl_read_buffer_word(device.visibility_counters,
-			(unsigned int)(device.counter_of_slot[index] * sizeof(GLuint)));
-		if (result)
-			*result = samples;
-		return S_OK;
-	}
-#endif
-#ifdef HALO_MACOS
-	visibility_collect(index);
+	/* the latest count the GPU has finished (frame_ring_advance): never a
+	wait, and never "incomplete", which the game spins on */
 	if (result)
-		*result = device.query_results[index];
+		*result = device.visibility_latest[index];
 #if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
-	metal_frame_visibility("visibility_cpu_result", index, result ? *result : 0);
+	metal_frame_visibility("visibility_cpu_result", index, device.visibility_latest[index]);
 #endif
 	return S_OK;
-#endif
-#ifndef HALO_ANDROID
+#else
 	if (device.visibility_results)
 	{
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
@@ -1932,27 +2113,27 @@ HRESULT WINAPI D3DDevice_GetVisibilityTestResult(DWORD index, UINT *result, ULON
 			*result = visibility_unscaled(device.visibility_results[index], device.query_area[index]);
 		return S_OK;
 	}
+	{
+		/* (the result buffer could not be mapped, which an OpenGL 4.5
+		context does not refuse: the query is read here, and the game waits
+		on "incomplete" as the Xbox's did) */
+		GLuint available = 0, samples = 0;
+
+		glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT_AVAILABLE, &available);
+		if (!available)
+			return D3DERR_TESTINCOMPLETE;
+		glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT, &samples);
+		samples = visibility_unscaled(samples, device.query_area[index]);
+#ifdef HALO_GL_FLARE_OWNERSHIP
+		/* (read at once, the count is the slot's latest test's) */
+		if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+			device.flare_tests_counted[index] = device.flare_tests_ended[index];
 #endif
-	glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT_AVAILABLE, &available);
-	if (!available)
-		return D3DERR_TESTINCOMPLETE;
-	glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT, &samples);
-#ifdef HALO_ANDROID
-	/* ES only says whether any sample passed. The game divides the count by
-	the test's area (lens flare brightness, rasterizer_lights.c): report
-	more than any test covers, well below what would overflow there. */
-	if (samples)
-		samples = VISIBILITY_ALL_SAMPLES;
-#else
-	samples = visibility_unscaled(samples, device.query_area[index]);
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
-	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
-		device.flare_tests_counted[index] = device.flare_tests_ended[index];
+		if (result)
+			*result = samples;
+		return S_OK;
+	}
 #endif
-#endif
-	if (result)
-		*result = samples;
-	return S_OK;
 }
 
 /* ---------- render and texture stage state */
@@ -4880,9 +5061,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 		xgpu_gl_state_invalidate();
 		xgpu_texture_cache_begin_frame();
 #ifdef HALO_ANDROID
-		host_gl_fence_frame((unsigned int)device.buffer_ring);
-		device.buffer_ring = (device.buffer_ring + 1) % STREAM_BUFFER_RING;
-		host_gl_wait_frame((unsigned int)device.buffer_ring);
+		frame_ring_advance();
 		device.stream_buffer = device.stream_buffers[device.buffer_ring];
 		device.index_buffer = device.index_buffers[device.buffer_ring];
 		device.stream_offset = 0;

@@ -1,4 +1,10 @@
-/* OpenCE cdd43c65 flare identity and GPU latency regression. */
+/* OpenCE cdd43c65 flare identity and GPU latency regression.
+
+   Built with HALO_GL_FLARE_OWNERSHIP, as Windows, Linux and Android build the
+   game: each flare keeps a test slot of its own. Built without it, a flare is
+   tested at its place in the frame's list, as on the Xbox and with Metal:
+   that is right only while a count is read before the next frame's list is
+   made (the cases "at-once" and "late" show it). */
 #include <math.h>
 #include <assert.h>
 #include <stdio.h>
@@ -55,9 +61,11 @@ static struct lens_flare_occlusion_test_results local_lens_flare_occlusion_test_
 static byte local_lens_flare_occlusion_test_results2[MAXIMUM_LENS_FLARE_MARKERS_PER_STRUCTURE+MAXIMUM_QUEUED_LENS_FLARES][MAXIMUM_WINDOWS];
 static struct rasterizer_lens_flare_submit_parameters local_lens_flare_parameters[MAXIMUM_LENS_FLARES_PER_FRAME];
 static long local_lens_flare_count;
+#ifdef HALO_GL_FLARE_OWNERSHIP
 static struct lens_flare_occlusion_slot lens_flare_occlusion_slots[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 static short local_lens_flare_occlusion_tests[MAXIMUM_LENS_FLARES_PER_FRAME];
 static unsigned long lens_flare_occlusion_frame;
+#endif
 
 static struct { boolean draw_lens_flares, lens_flare_occlusion_enabled; } rasterizer_debug_options = { TRUE, TRUE };
 #define rasterizer_profile_begin(profile) ((void)0)
@@ -83,8 +91,10 @@ static long rasterizer_widget_get_occlusion_test_result(long index)
 {
 	return rasterizer_debug_options.lens_flare_occlusion_enabled ? known[index % TEST_INDICES] : 1;
 }
+#ifdef HALO_GL_FLARE_OWNERSHIP
 static unsigned long long xgpu_visibility_tests_ended(unsigned long index) { return ended[index % TEST_INDICES]; }
 static unsigned long long xgpu_visibility_test_counted(unsigned long index) { return counted[index % TEST_INDICES]; }
+#endif
 
 static void gpu_test(long index, long count)
 {
@@ -140,9 +150,12 @@ static void listed(short index, short flare, short window)
 	parameters->lens_flare_index = (short)(flare + MAXIMUM_QUEUED_LENS_FLARES);
 	parameters->compressed_window_index = (byte)window;
 	local_lens_flare_count = index + 1;
+#ifdef HALO_GL_FLARE_OWNERSHIP
 	local_lens_flare_occlusion_tests[index] = NONE;
+#endif
 }
 
+#ifdef HALO_GL_FLARE_OWNERSHIP
 /* every slot taken by another flare, tested this frame (crowd) */
 static byte others[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 static boolean crowded;
@@ -158,6 +171,7 @@ static void crowd(void)
 		lens_flare_occlusion_slots[slot].tested_frame = lens_flare_occlusion_frame;
 	}
 }
+#endif
 
 /* one frame: the start of it (the counts read so far used), then the flares
 in this order (each in its window, or the first) listed and tested as
@@ -169,19 +183,25 @@ static void run_frame_in(short const *order, short const *windows, short count)
 	short index;
 
 	rasterizer_lights_begin_for_new_frame();
+#ifdef HALO_GL_FLARE_OWNERSHIP
 	if (crowded)
 		crowd();
+#endif
 	for (index = 0; index < count; index++)
 	{
 		short flare = order[index];
 		short window = windows ? windows[index] : 0;
+		long test = index;
 
 		listed(index, flare, window);
+#ifdef HALO_GL_FLARE_OWNERSHIP
 		local_lens_flare_occlusion_tests[index] = lens_flare_occlusion_test_index(index);
+		test = local_lens_flare_occlusion_tests[index];
+#endif
 		if (rasterizer_debug_options.lens_flare_occlusion_enabled)
 		{
 			local_lens_flare_parameters[index].internal__occlusion_pixels = PIXELS;
-			gpu_test(local_lens_flare_occlusion_tests[index], shown[flare][window]);
+			gpu_test(test, shown[flare][window]);
 		}
 		else
 		{
@@ -197,6 +217,7 @@ static void run_frame(short const *order, short count)
 	run_frame_in(order, NULL, count);
 }
 
+#ifdef HALO_GL_FLARE_OWNERSHIP
 /* two flares that take the same slot of an empty table (the first they look
 at), found by trying them: the slots are a hash table of 2048 */
 static void sharing_flares(short pair[2])
@@ -221,6 +242,8 @@ static void sharing_flares(short pair[2])
 	}
 	CHECK(FALSE, "no two flares share a slot");
 }
+
+#endif
 
 /* own-counts' flares, and the order they are listed in from frame to frame */
 static long const own_shown[6] = { PIXELS, 0, PIXELS, 0, PIXELS, 0 };
@@ -256,6 +279,7 @@ static void own_flares_checked(const char *when, long round)
 	}
 }
 
+#ifdef HALO_GL_FLARE_OWNERSHIP
 /* a slot reused: a visible flare's, then, once that flare has been out of
 view long enough to give it up, a hidden flare's, whose counts come late
 frames after its tests, none for the first dropped frames' (the GPU behind,
@@ -295,24 +319,56 @@ static void reused(unsigned long late, long dropped)
 		lens_flare_occlusion_visible_pixels(0));
 }
 
+#endif
+
+/* the flares come into view and go out of it, in a different order each
+frame: the visible ones are never put out by a hidden one's count, and the
+hidden ones never shown */
+static void own_counts(void)
+{
+	long round;
+
+	own_flares();
+	for (round = 0; round < 200; round++)
+	{
+		run_frame(orders[round % 4], counts[round % 4]);
+		if (round >= 20)
+			own_flares_checked("", round);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *case_name = argc > 1 ? argv[1] : "";
 	short index;
 	long round;
 
-	/* the flares come into view and go out of it, in a different order each
-	frame: the visible ones are never put out by a hidden one's count, and
-	the hidden ones never shown */
+#ifndef HALO_GL_FLARE_OWNERSHIP
+	/* a flare tested at its place in the frame's list. Its count read before
+	the next frame (the Xbox, Metal, and OpenGL ES until its counts came
+	late) is its own, however the list changes. */
+	CASE("at-once")
+	{
+		latency = 0;
+		own_counts();
+		return 0;
+	}
+	/* The same, with the counts two frames late, as OpenGL ES now reads
+	them: a place in the list is another flare's by then, and a hidden flare
+	is lit by a visible one's count. This case is expected to stop at a check. */
+	CASE("late")
+	{
+		latency = 2;
+		own_counts();
+		return 0;
+	}
+	(void)index;
+	(void)round;
+#else
+	/* each flare with a slot of its own: the counts two frames late */
 	CASE("own-counts")
 	{
-		own_flares();
-		for (round = 0; round < 200; round++)
-		{
-			run_frame(orders[round % 4], counts[round % 4]);
-			if (round >= 20)
-				own_flares_checked("", round);
-		}
+		own_counts();
 		return 0;
 	}
 	/* a flare keeps its slot from frame to frame, wherever it is in the list,
@@ -430,6 +486,7 @@ int main(int argc, char **argv)
 				visibility_of(index, 0));
 		return 0;
 	}
+#endif
 	fprintf(stderr, "unknown case '%s'\n", case_name);
 	return 2;
 }

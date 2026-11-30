@@ -72,8 +72,8 @@ static void glBlitFramebuffer(int a, int b, int c, int d, int e, int f, int g, i
 static void platform_video_swap(void) { swaps++; }
 static void gl_check_errors(const char *where) { (void)where; }
 static void xgpu_texture_cache_begin_frame(void) {}
-static void host_gl_fence_frame(unsigned slot) { assert(slot < STREAM_BUFFER_RING); }
-static void host_gl_wait_frame(unsigned slot) { assert(slot < STREAM_BUFFER_RING); }
+/* (the ring's fence and wait, and the visibility counts read there, have their own test: test_visibility_queries.py) */
+static void frame_ring_advance(void) { device.buffer_ring = (device.buffer_ring + 1) % STREAM_BUFFER_RING; }
 static void present(void) {
     long screenshot_every = 0;
     /* PRESENT */
