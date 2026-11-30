@@ -179,6 +179,30 @@ static BYTE analog(BOOL down)
 	return down ? 0xff : 0x00;
 }
 
+/* The keys held when the console opens or closes count as up until let go
+of: the Escape or Enter that closes it does not also pause the game, back
+out of a menu or fire. */
+static void keys_held_over_console(struct platform_input_state *input)
+{
+	static unsigned char held[SDL_SCANCODE_COUNT];
+	static int console = -1;
+	int active = console_is_active() != 0;
+	int scancode;
+
+	if (console != active)
+	{
+		console = active;
+		memcpy(held, input->keys, sizeof(held));
+	}
+	for (scancode = 0; scancode < SDL_SCANCODE_COUNT; scancode++)
+	{
+		if (!input->keys[scancode])
+			held[scancode] = 0;
+		else if (held[scancode])
+			input->keys[scancode] = 0;
+	}
+}
+
 static void keyboard_gamepad(const struct platform_input_state *input, XINPUT_GAMEPAD *pad)
 {
 	const unsigned char *k = input->keys;
@@ -789,6 +813,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 		platform_input_read(&input, TRUE);
 		mouse_poll(&input);
 		wheel_update();
+		keys_held_over_console(&input);
 		if (!console_is_active())
 		{
 			keyboard_gamepad(&input, &state->Gamepad);
