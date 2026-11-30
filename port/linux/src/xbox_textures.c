@@ -1044,6 +1044,15 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 		entry->generation = 0;
 		entry->override = -1;
 		glGenTextures(1, &entry->texture);
+#ifndef HALO_ANDROID
+		/* bound once, so that the name is a texture even if nothing is ever
+		uploaded to it (memory outside the contiguous window): the desktop
+		renderer binds a draw's textures with glBindTextures, which refuses a
+		name that was never bound and leaves the unit's last texture there.
+		Binding it to a unit by itself, as before, made it an empty texture. */
+		glBindTexture(entry->target, entry->texture);
+		xgpu_gl_state_invalidate();
+#endif
 		entry->next = *bucket;
 		*bucket = entry;
 	}

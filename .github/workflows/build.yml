@@ -70,7 +70,7 @@ jobs:
         run: python tools/ci_build.py linux release
 
       - name: Test
-        run: python -m pytest -q tools/test_linux_port.py tools/test_desktop_flare_visibility.py tools/harness
+        run: python -m pytest -q tools/test_linux_port.py tools/test_desktop_flare_visibility.py tools/test_gl_state_cache.py tools/harness
 
       - name: Shared HUD assets, settings and GLES rendering
         run: |

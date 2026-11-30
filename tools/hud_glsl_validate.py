@@ -229,9 +229,14 @@ typedef uint32_t DWORD;typedef int BOOL;typedef unsigned GLuint,GLenum;typedef i
 static void (*fixture_i)(GLuint,GLenum,GLint);
 static void (*fixture_f)(GLuint,GLenum,float);
 static void (*fixture_fv)(GLuint,GLenum,const float*);
+static void (*fixture_generate)(int,GLuint*);
+static void (*fixture_bind)(GLuint,GLuint);
 #define glSamplerParameteri fixture_i
 #define glSamplerParameterf fixture_f
 #define glSamplerParameterfv fixture_fv
+#define glGenSamplers fixture_generate
+/* The renderer binds the sampler object of the state; here always, on the real context. */
+static void state_sampler(int unit,GLuint sampler) {fixture_bind((GLuint)unit,sampler);}
 static struct { int anisotropy,border_clamp; } xgpu_capabilities;
 static struct { GLuint samplers[4]; } device;
 static DWORD D3D__TextureState[4][32];
@@ -241,10 +246,14 @@ static void color_to_vec4(DWORD word,float v[4]) {
 v[0]=((word>>16)&255)/255.f;v[1]=((word>>8)&255)/255.f;v[2]=(word&255)/255.f;v[3]=(word>>24)/255.f;}
 '''
     prefix+='\n'.join(f'#define {name} {value}' for name,value in constants.items())+'\n'+enums+'\n'
-    prefix+='\n'.join(function(source,name) for name in
-        ('address_mode','effective_texture_lod_bias','configure_sampler','texture_border_key'))
+    prefix+='\n'.join(function(source,name) for name in ('address_mode','effective_texture_lod_bias'))
+    # The sampler objects, their cache and configure_sampler, as the renderer has them.
+    prefix+='\n'+source[source.index('/* ---------- sampler objects'):
+        source.index('/* ---------- render targets sampled with their mip chain')]
+    prefix+=function(source,'texture_border_key')
     prefix+='''
-void fixture_functions(void *i,void *f,void *fv) {fixture_i=i;fixture_f=f;fixture_fv=fv;}
+void fixture_functions(void *i,void *f,void *fv,void *generate,void *bind) {
+fixture_i=i;fixture_f=f;fixture_fv=fv;fixture_generate=generate;fixture_bind=bind;}
 unsigned fixture_configure(unsigned sampler,const DWORD *state,unsigned levels,int hires,int native_border,unsigned *axes,unsigned *filter) {
 device.samplers[0]=sampler;memcpy(D3D__TextureState[0],state,128);xgpu_capabilities.border_clamp=native_border;
 configure_sampler(0,levels>1,hires);struct xgpu_texture_description description={levels,hires};
@@ -254,8 +263,9 @@ struct nv2a_pixel_shader_key key={0};texture_border_key(&key,0,GL_TEXTURE_2D,&de
     path=out / 'sampler.c';path.write_text(prefix)
     library=out / 'sampler.dylib'
     shader.run('clang','-std=c11','-shared','-fPIC','-O2','-Wall','-Wextra','-Werror',path,'-o',library)
-    lib=C.CDLL(str(library));lib.fixture_functions.argtypes=[P,P,P]
-    lib.fixture_functions(C.cast(gl.SamplerParameteri,P),C.cast(gl.SamplerParameterf,P),C.cast(gl.SamplerParameterfv,P))
+    lib=C.CDLL(str(library));lib.fixture_functions.argtypes=[P,P,P,P,P]
+    lib.fixture_functions(C.cast(gl.SamplerParameteri,P),C.cast(gl.SamplerParameterf,P),C.cast(gl.SamplerParameterfv,P),
+        C.cast(gl.GenSamplers,P),C.cast(gl.BindSampler,P))
     lib.fixture_configure.argtypes=[U,C.POINTER(U),U,I,I,C.POINTER(U),C.POINTER(U)]
     lib.fixture_configure.restype=U
     return lib
