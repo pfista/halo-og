@@ -1504,14 +1504,26 @@ int config_boolean(const char *name)
 	return config_value(name, _config_boolean).boolean;
 }
 
+/* Renderers and font caches share one choice, which changes only between
+ * frames: text and the HUD of one frame are all drawn with it. */
+static int asset_quality = -1;
+static unsigned long asset_quality_changes;
+
 int asset_quality_upres(void)
 {
-	/* Renderers and font caches share one launch choice. Accept updates the
-	 * saved draft, while replacements stay consistent until the next launch. */
-	static int enabled = -1;
-	if (enabled < 0)
-		enabled = config_boolean("display.high_res_hud") != 0;
-	return enabled;
+	if (asset_quality < 0)
+		asset_quality = config_boolean("display.high_res_hud") != 0;
+	return asset_quality;
+}
+
+unsigned long asset_quality_begin_frame(void)
+{
+	int accepted = config_boolean("display.high_res_hud") != 0;
+
+	if (asset_quality >= 0 && accepted != asset_quality)
+		asset_quality_changes++;
+	asset_quality = accepted;
+	return asset_quality_changes;
 }
 
 long config_integer(const char *name)

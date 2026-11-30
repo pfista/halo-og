@@ -223,7 +223,7 @@ static void check_hud_settings(double values[NUMBER_OF_DEVICE_SETTINGS]) {
     write_ok=1;
     assert(device_settings_apply(hud,values));
     assert(saved[22]==1 && device_settings_get(_device_setting_asset_quality)==1 && writes==2);
-    /* Texture choice takes effect on relaunch, without live display/audio work. */
+    /* The renderer takes up the texture choice between frames, so accepting it does no display/audio work here. */
     assert(!audio_applies && !video_applies && !switches && !starts && !stops);
     assert(device_settings_apply(hud,values) && writes==2);
     values[_device_setting_asset_quality]=0;

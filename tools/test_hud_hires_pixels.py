@@ -1,11 +1,18 @@
 """Check the shared HUD decoder with bundled zlib on any host.
 
-Pillow is an independent oracle for all HUD and menu title PNGs. No system zlib,
-DLL exports, game data or graphics context is needed by this fixture.
+Pillow is an independent oracle for all HUD, button and menu title PNGs. No
+system zlib, DLL exports, game data or graphics context is needed by this
+fixture. Textures made with their bitmap's own art (a drawing for only some
+sprites, or none) are checked on made-up art against the enlargement written
+out again here.
 """
+import io
 import json
+import math
 from pathlib import Path
+import random
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -41,16 +48,46 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "decode")) {
         for (long asset = 0; asset < hud_hires_asset_count(); asset++) {
             unsigned long width, height;
+            const struct hud_hires_embedded *embedded = &hud_hires_embedded[asset];
             unsigned char *pixels = hud_hires_override_pixels(asset, &width, &height);
-            assert(pixels);
-            char path[4096];
-            assert(snprintf(path, sizeof(path), "%s/%ld.rgba", argv[2], asset) > 0);
+            int needs = hud_hires_override_needs_original(asset);
+            assert(needs == (embedded->cell_count || !embedded->png));
+            /* One made with its bitmap's art has no pixels without that art. */
+            assert(!pixels == needs && (pixels || (!width && !height)));
+            if (pixels) {
+                char path[4096];
+                assert(snprintf(path, sizeof(path), "%s/%ld.rgba", argv[2], asset) > 0);
+                FILE *file = fopen(path, "wb"); assert(file);
+                assert(fwrite(pixels, 1, width * height * 4, file) == width * height * 4);
+                assert(!fclose(file)); free(pixels);
+            }
+            printf("%ld %u %u %d %d %u %d %d\n", asset, embedded->width, embedded->height,
+                embedded->title, embedded->coverage, embedded->cell_count, embedded->smooth, embedded->png != NULL);
+        }
+    } else if (!strcmp(argv[1], "over")) {
+        /* <folder>/original.rgba holds every asset's art, one after another. */
+        char path[4096];
+        assert(snprintf(path, sizeof(path), "%s/original.rgba", argv[2]) > 0);
+        FILE *input = fopen(path, "rb"); assert(input);
+        for (long asset = 0; asset < hud_hires_asset_count(); asset++) {
+            const struct hud_hires_embedded *embedded = &hud_hires_embedded[asset];
+            unsigned long scale = (unsigned long)embedded->bitmap, width, height;
+            unsigned long original_width = embedded->width / scale, original_height = embedded->height / scale;
+            unsigned char *original = malloc(original_width * original_height * 4);
+            assert(original && fread(original, 1, original_width * original_height * 4, input) ==
+                original_width * original_height * 4);
+            /* Art of another size is refused and leaves the texture usable. */
+            assert(!hud_hires_override_pixels_over(asset, original, original_width / 2, original_height, &width, &height));
+            assert(!hud_hires_override_pixels_over(asset, NULL, original_width, original_height, &width, &height));
+            unsigned char *pixels = hud_hires_override_pixels_over(asset, original, original_width, original_height,
+                &width, &height);
+            assert(pixels && width == embedded->width && height == embedded->height);
+            assert(snprintf(path, sizeof(path), "%s/over%ld.rgba", argv[2], asset) > 0);
             FILE *file = fopen(path, "wb"); assert(file);
             assert(fwrite(pixels, 1, width * height * 4, file) == width * height * 4);
-            assert(!fclose(file)); free(pixels);
-            printf("%ld %lu %lu %d %d\n", asset, width, height,
-                hud_hires_embedded[asset].title, hud_hires_embedded[asset].coverage);
+            assert(!fclose(file)); free(pixels); free(original);
         }
+        assert(!fclose(input));
     } else if (!strcmp(argv[1], "fonts")) {
         for (unsigned int i = 0; i < text_hires_embedded_count; i++) {
             const struct text_hires_embedded *font = &text_hires_embedded[i];
@@ -91,6 +128,35 @@ int main(int argc, char **argv) {
 '''
 
 
+def words(data):
+    """Bytes as the 32-bit words tools/embed_assets.py embeds."""
+    padded = data + b"\0" * (-len(data) % 4)
+    return ", ".join(f"0x{word:08x}u" for word in struct.unpack(f"<{len(padded) // 4}I", padded))
+
+
+def enlarged(original, width, height, scale, smooth):
+    """An RGBA picture (its bytes, rows top first) enlarged as hud_hires.h says:
+    texel centres kept at (x + 0.5), edges clamped, each way in turn; linear,
+    or Catmull-Rom. Returns rows of texels of four unrounded channels."""
+    def taps(size):
+        result = []
+        for index in range(size * scale):
+            position = (index + 0.5) / scale - 0.5
+            whole = math.floor(position)
+            t = position - whole
+            weights = ((-0.5 * t + t ** 2 - 0.5 * t ** 3, 1 - 2.5 * t ** 2 + 1.5 * t ** 3,
+                        0.5 * t + 2 * t ** 2 - 1.5 * t ** 3, -0.5 * t ** 2 + 0.5 * t ** 3)
+                       if smooth else (0.0, 1 - t, t, 0.0))
+            result.append([(min(max(whole - 1 + tap, 0), size - 1), weights[tap]) for tap in range(4)])
+        return result
+
+    across, down = taps(width), taps(height)
+    rows = [[[sum(original[(y * width + column) * 4 + channel] * weight for column, weight in across[x])
+              for channel in range(4)] for x in range(width * scale)] for y in range(height)]
+    return [[[min(max(sum(rows[row][x][channel] * weight for row, weight in down[y]), 0), 255)
+              for channel in range(4)] for x in range(width * scale)] for y in range(height * scale)]
+
+
 @unittest.skipUnless(Image and shutil.which("clang"), "Pillow and clang required")
 class HudHiresPixelsTests(unittest.TestCase):
     @classmethod
@@ -124,6 +190,9 @@ class HudHiresPixelsTests(unittest.TestCase):
             json.loads((ROOT / "port/assets/hud/layout.json").read_text())["assets"]]
         cls.assets += [("port/assets/titles", asset, 1) for asset in
             json.loads((ROOT / "port/assets/titles/titles.json").read_text())["assets"]]
+        cls.assets += [("port/assets/buttons", asset, 0) for asset in
+            json.loads((ROOT / "port/assets/buttons/buttons.json").read_text())["assets"]]
+        cls.command, cls.wrapper = command, wrapper
 
     @classmethod
     def tearDownClass(cls):
@@ -138,16 +207,82 @@ class HudHiresPixelsTests(unittest.TestCase):
     def test_all_embedded_redraws_decode_to_exact_rgba(self):
         decoded = [tuple(map(int, line.split())) for line in self.run_fixture("decode").splitlines()]
         self.assertEqual(len(decoded), len(self.assets))
-        for index, width, height, title, coverage in decoded:
+        for index, width, height, title, coverage, cell_count, smooth, has_png in decoded:
             folder, asset, expected_title = self.assets[index]
             with self.subTest(asset=asset["name"]):
+                scale = asset.get("enlarge", asset.get("scale"))
                 self.assertEqual(title, expected_title)
                 self.assertEqual(coverage, int(any(cell["kind"] == "meter" for cell in asset.get("cells", []))))
-                self.assertEqual((width, height), (asset["width"] * asset["scale"], asset["height"] * asset["scale"]))
+                self.assertEqual((width, height), (asset["width"] * scale, asset["height"] * scale))
+                self.assertEqual(cell_count, len(asset.get("sprites", [])))
+                self.assertEqual(smooth, int(bool(asset.get("smooth"))))
+                self.assertEqual(has_png, int("enlarge" not in asset))
+                written = Path(self.directory.name) / f"{index}.rgba"
+                if cell_count or not has_png:
+                    self.assertFalse(written.exists())
+                    continue
                 with Image.open(ROOT / folder / (asset["name"] + ".png")) as image:
                     self.assertEqual((width, height), image.size)
-                    self.assertEqual((Path(self.directory.name) / f"{index}.rgba").read_bytes(),
-                                     image.convert("RGBA").tobytes())
+                    self.assertEqual(written.read_bytes(), image.convert("RGBA").tobytes())
+
+    def test_textures_made_with_their_bitmaps_art_enlarge_it_and_lay_their_cells_over(self):
+        folder = Path(self.directory.name) / "over"
+        folder.mkdir()
+        chance = random.Random(20261130)
+        drawing = bytes(chance.randrange(256) for _ in range(64 * 64 * 4))
+        png = io.BytesIO()
+        Image.frombytes("RGBA", (64, 64), drawing).save(png, "PNG")
+        # (original size, scale, smooth, cells, has a drawing); the scale is in the table's bitmap field.
+        cases = [((8, 4), 4, 1, [], False), ((8, 4), 2, 0, [], False),
+                 ((8, 8), 8, 0, [(1, 2, 4, 5), (6, 0, 8, 8)], True), ((16, 16), 4, 1, [(0, 0, 3, 16)], True),
+                 ((4, 2), 16, 1, [], False), ((2, 2), 32, 0, [(0, 0, 1, 1)], True)]
+        table, originals = [], []
+        source = '#include "hud_hires.h"\n#include "text_hires.h"\n'
+        source += f"static const unsigned int drawing[] = {{ {words(png.getvalue())} }};\n"
+        for index, ((width, height), scale, smooth, cells, has_png) in enumerate(cases):
+            if cells:
+                flat = ", ".join(str(value) for cell in cells for value in cell)
+                source += f"static const unsigned short cells{index}[] = {{ {flat} }};\n"
+            table.append(f'{{ "made up", {scale}, {width * scale}, {height * scale}, 1u, 0, 0, '
+                         f'{"cells%d" % index if cells else "0"}, {len(cells)}, {smooth}, '
+                         f'{"drawing" if has_png else "0"}, {len(png.getvalue()) if has_png else 0} }}')
+            originals.append(bytes(chance.randrange(256) for _ in range(width * height * 4)))
+        rows = ",\n".join(table)
+        source += f"const struct hud_hires_embedded hud_hires_embedded[] = {{\n{rows}\n}};\n"
+        source += f"const unsigned int hud_hires_embedded_count = {len(cases)};\n"
+        source += ("const struct text_hires_embedded text_hires_embedded[] = { { 0 } };\n"
+                   "const unsigned int text_hires_embedded_count = 0;\n")
+        (folder / "embedded.c").write_text(source)
+        (folder / "original.rgba").write_bytes(b"".join(originals))
+        executable = folder / ("over.exe" if sys.platform == "win32" else "over")
+        embedded = str(Path(self.directory.name) / "embedded.c")
+        command = [str(folder / "embedded.c") if part == embedded else part for part in self.command[:-1]]
+        result = subprocess.run(command + [str(executable)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = subprocess.run([str(executable), "over", str(folder)], text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for index, (((width, height), scale, smooth, cells, has_png), original) in enumerate(zip(cases, originals)):
+            with self.subTest(case=index):
+                made = (folder / f"over{index}.rgba").read_bytes()
+                self.assertEqual(len(made), width * scale * height * scale * 4)
+                expected = enlarged(original, width, height, scale, smooth)
+                worst, outside = 0.0, []
+                for y in range(height * scale):
+                    for x in range(width * scale):
+                        texel = made[(y * width * scale + x) * 4:(y * width * scale + x) * 4 + 4]
+                        if any(left * scale <= x < right * scale and top * scale <= y < bottom * scale
+                               for left, top, right, bottom in cells):
+                            # A cell of the drawing is the drawing's own texels.
+                            self.assertEqual(texel, drawing[(y * 64 + x) * 4:(y * 64 + x) * 4 + 4], (x, y))
+                        else:
+                            # Everything else is the art, enlarged.
+                            worst = max(worst, *(abs(texel[channel] - expected[y][x][channel]) for channel in range(4)))
+                            outside.extend(texel)
+                self.assertLessEqual(worst, 0.51)
+                if not smooth:
+                    # Linear enlargement never leaves the range of the texels it lies between.
+                    self.assertGreaterEqual(min(outside), min(original))
+                    self.assertLessEqual(max(outside), max(original))
 
     def test_embedded_fonts_use_real_ttf_data_and_share_reused_font_files(self):
         fonts = json.loads((ROOT / "port/assets/fonts/fonts.json").read_text())["fonts"]

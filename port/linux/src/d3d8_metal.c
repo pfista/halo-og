@@ -172,7 +172,7 @@ struct native_resource {
     struct xgpu_texture_mip_layout authored_layout;
     struct xgpu_texture_volume_mip_layout authored_volume_layout;
     uint32_t format, usage, storage_width, storage_height, scale_mode;
-    BOOL mip_composite, volume, hud_checked, text_atlas, authored_layout_valid;
+    BOOL mip_composite, volume, hud_checked, text_atlas, authored_layout_valid, authored_uploaded;
 };
 struct native_program {
     struct native_program *next;
@@ -1727,14 +1727,25 @@ static unsigned long palette_hash(const D3DCOLOR *palette) {
 /* One immutable native GPU texture per embedded HUD sheet, independent of the
  * map's source address. Each source still has to pass its tag/size/CRC check.
  * Only an enabled, matching HUD bitmap reaches this allocation/upload path. */
-static struct native_resource *hud_texture_get(long asset) {
+static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *texture,unsigned long source_bytes) {
     struct native_resource *entry;
     if (texture_cache_enabled && !resource_index_ready) resource_cache_rebuild();
     for (entry=texture_cache_enabled ? hud_resource_buckets[hud_resource_bucket(asset)]:resources;
         entry;entry=texture_cache_enabled ? entry->hud_cache_next:entry->next)
         if (entry->description.hires && !entry->text_atlas && entry->hud_asset==asset) return entry;
     unsigned long width=0,height=0;
-    unsigned char *pixels=hud_hires_override_pixels(asset,&width,&height);
+    unsigned char *pixels;
+    if (hud_hires_override_needs_original(asset)) {
+        /* Drawn for part of the bitmap, or not at all: the rest is the map's own
+         * art, enlarged. The source passed its CRC check, so these pixels are the
+         * ones every copy of the bitmap has and the result is cached like a redraw. */
+        unsigned long original_width=0,original_height=0;
+        unsigned char *original=xgpu_texture_level0_rgba(texture->Format,texture->Size,
+            PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data),source_bytes,&original_width,&original_height);
+        if (!original) return NULL;
+        pixels=hud_hires_override_pixels_over(asset,original,original_width,original_height,&width,&height);
+        free(original);
+    } else pixels=hud_hires_override_pixels(asset,&width,&height);
     if (!pixels) return NULL;
     if (!width || !height || width>8192 || height>8192 ||
         (width&(width-1)) || (height&(height-1))) {
@@ -1946,12 +1957,14 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
             unsigned long level0_size=original.levels>1 ?
                 xgpu_texture_level_offset(&original,1):xgpu_texture_face_size(&original);
             long asset=hud_hires_override_find(watched_address,original.width,original.height,level0_size);
-            if (asset>=0) entry->hud_override=hud_texture_get(asset);
+            if (asset>=0) entry->hud_override=hud_texture_get(asset,texture,layout.source_total_size);
         }
         entry->hud_generation=generation;entry->hud_checked=TRUE;
     }
     if (entry->hud_override) return entry->hud_override;
-    if (!fresh && generation==entry->generation && hash==entry->palette_hash) return entry;
+    /* A bitmap whose HUD texture stood for it from the start has no pixels of
+     * its own yet; they are uploaded when the texture no longer stands for it. */
+    if (!fresh && entry->authored_uploaded && generation==entry->generation && hash==entry->palette_hash) return entry;
     /* Protect before copying; a racing guest write increments the generation,
        forcing another upload at the next use rather than being lost. */
     memory_watch_protect(watched_address,layout.source_total_size);
@@ -1982,8 +1995,18 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
         payload_append(offset,offsetof(struct halo_metal_upload_ex,data_offset),bytes,layout.output_size);
         packet_finish();free(bytes);
     }
-    entry->generation=generation;entry->palette_hash=hash;
+    entry->generation=generation;entry->palette_hash=hash;entry->authored_uploaded=TRUE;
     return entry;
+}
+/* Between frames: an accepted Asset Quality is drawn from the next frame, so
+ * every bitmap asks again whether a HUD texture stands for it. The textures
+ * already made are kept. Adapted from OpenCE b9e393c00. */
+static void hud_bindings_refresh(void) {
+    static unsigned long seen;
+    unsigned long changes=asset_quality_begin_frame();
+    if (changes==seen) return;
+    seen=changes;
+    for (struct native_resource *entry=resources;entry;entry=entry->next) entry->hud_checked=FALSE;
 }
 static BOOL program_matches(const struct native_program *entry,struct vertex_shader_object *vertex,uint32_t packed,
     const struct nv2a_pixel_shader_key *key,uint32_t alpha_border_mask,uint32_t volume_border_mask,uint32_t depth_contract,
@@ -2762,6 +2785,7 @@ void WINAPI D3DDevice_Present(const RECT *source,const RECT *destination,void *u
         native_history_sample_retire();
     }
     device.frame++;
+    hud_bindings_refresh();
     if (config_boolean("debug.gpu_stats") && device.frame%60==0) {
         platform_log("Native frame %lu: %lu original draws, %u texture resources, %u programs",
             device.frame,device.draws,next_resource_id-1,next_program_id-1);
