@@ -25,16 +25,19 @@ MrBruh, based on reference photos by Aerocatia, remapped and aligned to the
 Xbox sheets by `tools/hud_assets.py`. They are authored redraws, rather than
 recovered high-resolution Bungie originals.
 
-Eleven reticles are the PC HUD sheet's own drawing where it matches the Xbox
+Thirteen reticles are the PC HUD sheet's own drawing where it matches the Xbox
 sprite, each fitted to that sprite's size and place (OpenCE `9da2a45ff`): the
 assault rifle, pistol, shotgun, plasma pistol, plasma rifle, needler, rocket
-launcher and Wraith, Banshee, Ghost, the reticle with no weapon and the unused
-flamethrower's. The Shade's reticle and the small chevron keep the earlier
-redraw, which is closer to the Xbox's weight; the Warthog's and Scorpion's have
-no exact match on the sheet. The sniper rifle's sheet holds its reticle, the PC
-sheet's circle, and the scope's 2x and 10x labels. No redraw has those labels
-(the PC's say 2x and 8x), so each is outlined from its own texels in the map,
-the way the fonts are rebuilt; no typeface is used.
+launcher and Wraith, Banshee, Ghost, Shade, the reticle with no weapon, the
+small chevron and the unused flamethrower's. The Warthog's and Scorpion's keep
+the earlier redraw: the sheet has only variants of them.
+
+The sniper rifle's sheet is OpenCE's as well. It holds a rounded reticle of
+OpenCE's own drawing and the scope's 2x and 10x labels. No redraw has those
+labels (the PC's say 2x and 8x), so OpenCE set them in Overpass 900. The owner
+compared them with labels outlined from the map's own texels and chose
+OpenCE's. They are the one place Upres text is not drawn in Halo OG's own
+fonts; Overpass's licence is in `port/assets/fonts`.
 
 ## Controller buttons and sheets without a redraw
 

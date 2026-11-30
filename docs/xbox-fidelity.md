@@ -421,14 +421,14 @@ OpenGL and Windows changes on a Windows, Linux or Android machine.
 Taken on November 30 from the last group of OpenCE's CC0-era HUD work. Every
 row changes only what Asset Quality: Upres draws. Original draws the maps' own
 art as before, the game still sizes and places everything from its tags, and
-nothing is sent to other machines. The owner was shown each visual choice as a
-sheet with the Xbox original beside every candidate; the sheets are kept with
-the adoption research notes (`opence-upres-hud-2026-11-30`).
+nothing is sent to other machines. The owner chose each visual question from a
+sheet showing the Xbox original beside every candidate; the sheets are kept
+with the adoption research notes (`opence-upres-hud-2026-11-30`).
 
 | Area | Upstream | Halo OG | How | Decision |
 | --- | --- | --- | --- | --- |
-| Reticles | `9da2a45ff` | `9a311c146` | Adopted in part | Eleven reticles are the PC HUD sheet's own drawing, fitted to the Xbox sprite: the assault rifle's arcs were about twice as heavy as the Xbox's, and the rocket launcher's reticle had no Upres art. The Shade's and the small chevron keep the earlier redraw, which is closer to the Xbox's weight. |
-| Sniper reticle and zoom labels | `9da2a45ff`, part of `f8b3eecb3` | `df88e767a` | Adopted; labels written | The reticle is the PC sheet's circle. OpenCE set the 2x and 10x labels in Overpass; here each is outlined from its own texels in the map, as the fonts are. OpenCE's later rounded diamond is not taken: the Xbox sprite is a circle. |
+| Reticles | `9da2a45ff` | `9a311c146`, `5c1b1a1b8` | Adopted | Thirteen reticles are the PC HUD sheet's own drawing, fitted to the Xbox sprite: the assault rifle's arcs were about twice as heavy as the Xbox's, and the rocket launcher's reticle had no Upres art. The owner chose the sheet's drawing for all thirteen, the Shade's and the small chevron included, where it is a little heavier than the Xbox's. |
+| Sniper reticle and zoom labels | `9da2a45ff`, part of `f8b3eecb3` | `df88e767a`, `64792842e` | Adopted | OpenCE's sheet as it is: its rounded reticle, and the 2x and 10x labels it set in Overpass 900. A sheet with the PC sheet's circle and labels outlined from the map's texels was built first; the owner compared the two and chose OpenCE's. These two labels are the one exception to Upres text being in Halo OG's own fonts. |
 | Shotgun shell meter | `2e3841ff7` | `29bd67ff9` | Adopted | The Upres shells sat 8 Xbox pixels right of the Xbox's. Reverses the October exclusion. |
 | Buttons in game prompts and menu text | `c72962a73`, `775015e87`, part of `f8b3eecb3` | `042f8f4b7` | Adopted in another form | The Xbox tints one white oval with a cut-out letter. That stencil is redrawn inside the two message icon sheets, so tint, size and place stay the map's. A texture may now be drawn for only some of a sheet's sprites, over the sheet's own art enlarged by the game; OpenCE's placeholder bitmap and its new drawing code are not used. |
 | Button styles and their setting | `4773c351d`, `f80bd1521`, `c794406c2`, `e7d334c66` | — | Exclude | Separate coloured button pictures in three styles depart from the Xbox's tinted stencil, and the Gems pictures came as supplied artwork with no stated author. The row above covers what they were for. |
@@ -463,9 +463,8 @@ Not done: the sniper rifle's and rocket launcher's reticles and the scope
 labels in a live game (the test player cannot be handed those weapons), the
 campaign vehicle labels and the other enlarged sheets on screen, any OpenGL
 run (Windows, Linux, Android), iPhone, split screen, and a comparison with an
-Xbox. The new PNGs drawn here (`sniper__hud_reticles_scope__0`,
-`hud_msg_icons__0`) used resvg-py; OpenCE's were drawn with rsvg-convert and
-are kept byte for byte.
+Xbox. The one PNG drawn here, `hud_msg_icons__0`, used resvg-py; OpenCE's
+were drawn with rsvg-convert and are kept byte for byte.
 
 ## Desktop OpenGL lens flare visibility
 
