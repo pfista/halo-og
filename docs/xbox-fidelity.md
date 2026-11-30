@@ -738,6 +738,120 @@ existing protocol. Host/solo decay is quiet in those fixtures; the reported
 host/solo sound still needs a runtime reproduction and is not established as
 fixed by the client correction.
 
+### Network checks
+
+Three OpenCE fixes to what a host checks and how internet play connects,
+taken on November 30. They were listed above as read and still open; this is
+where they stand now. None changes what machines send, so the network version
+stays 20007 and every 0.7 build plays with them as host or as client.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Grenade damage reports | `de5206064`, `792711ca5` | `673885a16` | Adapted | A joined player's game reports what its grenades hit, and the host took those reports from anyone who held a grenade, as often as the rate limit allowed. A modified game could deal grenade explosions without end from one grenade it never threw. The host now pays for each explosion with a grenade: one it saw the player throw, or one its copy of the player still holds, which it then takes. |
+| Internet play after a stop | `0a5a235f5` | `e7a7a2099` | Adapted | After the game was suspended or the Mac slept, each broker connection was closed as a failure and tried again 30 to 60 seconds later, so an invite reached nobody for that long. The game now notices a wait that lasted too long, asks for its public address again and reconnects every broker at once. |
+| A banned machine's join | `2db317436` | `c51e49619` | Adapted | A machine in `bans.txt`, or dropped for cheating, that joined again was told the game had closed. It is refused with the code the host already used when it dropped the machine. OpenCE's vote kick hunk is left out. |
+
+What a mixed game does:
+
+| Change | A 0.7.0 game joining a host that has it | A game that has it joining a 0.7.0 host |
+| --- | --- | --- |
+| Grenade damage reports | Sends the reports it always sent. Each explosion is dealt once against a grenade the host knows of. | The 0.7.0 host checks as before. |
+| Internet play after a stop | Nothing to see: the change is inside one machine. | The same. |
+| A banned machine's join | Is sent code 6, kept out, which it already reads, and shows its general "could not join" message in place of "game closed". | Is sent code 5 as before. |
+
+The grenade check is the one that could refuse a fair hit, so it differs from
+OpenCE's in two ways. OpenCE takes grenade damage only from a throw the host
+saw. A joined player's own throw is shown at once and reaches the host a
+moment later, so the host sees none when it had the player killed first. In
+the matches below that was 5 of 63 throws at a 300 ms round trip and 1 of 60
+at 100 ms. A button press lost on the way, or a player staggered on the host
+first, would do the same. Halo OG pays for such an explosion with a grenade
+the host's copy of the player holds, or held when it died: the most a player
+can deal is still the grenades the host gave them. OpenCE also remembers an
+explosion for one tick. One reliable message holds 37 reports and a single
+explosion made 32 in a two-player match, so a larger one arrives in two
+messages, perhaps on two ticks. Halo OG remembers each explosion for three
+seconds, with what it hit.
+
+Each way a fair report reaches the host, and what pays for it:
+
+| Case | What pays |
+| --- | --- |
+| Thrown, bounced, rolled | The throw the host saw, for ten seconds from the throw. |
+| Stuck to a player | The same. The blow to what it sticks to comes after the explosion, at the same point, and belongs to it. |
+| The thrower died before it went off | The throw, which the host keeps for a dead player. |
+| The thrower died as they threw, was staggered on the host first, or the button press was lost | A grenade the host's copy holds, or held when it died. Seen in the matches below. |
+| A plasma grenade's delay | Within the ten seconds. In 386 explosions a frag typically went off 1.7 seconds after its throw and a plasma grenade 2.9; the slowest took 3.4. |
+| One explosion setting off another | Not in multiplayer: the game sets off grenades on the ground only in the campaign. Each thrown grenade is its own throw. |
+| The thrower left the game | The host deals that grenade's damage itself, as before. No report is involved. |
+
+Still refused, and judged right: a second explosion from one grenade (a
+player whose missed throw gave them the grenade back and who threw it again),
+and what a grenade hits at a point before it goes off when the host did not
+see the throw. A grenade that goes off more than ten seconds after its throw
+is refused unless the player still holds one, as it was before.
+
+Validation. Each fix has a fixture built from the game's own functions, and
+each fixture fails with its fix taken out or with a deliberate fault put in:
+`tools/test_grenade_reports.py` (every row of the table above, and the cheat),
+`tools/test_p2p_resume.py`, `tools/test_banned_join_refusal.py`. They run
+locally ([validation routes](building.md#validation-and-contribution)), not
+in CI, which keeps a short list.
+
+Two copies of the game on one Mac, joined by invite, played 1v1 Slayer on
+Wizard, five or six minutes a match. Bots threw a grenade every 1.6 to 3
+seconds and changed grenade type, and the host killed the joined player
+every 6 or 12 seconds. The logging that counted this is not in the tree. The
+joined player's reports the host refused, of all it sent:
+
+| Match | Without the fix | With it |
+| --- | --- | --- |
+| No added delay | 0 of 566 | 0 of 345 |
+| 100 ms round trip | 1 of 446 | 0 of 335 |
+| 200 ms round trip, 3% of datagrams lost | 0 of 367 | 4 of 496 |
+| 300 ms round trip, a kill every six seconds | 2 of 705 | 4 of 664 |
+
+Every refusal, with the fix and without, was of a target the host had already
+removed when the report came: one blast each time, of two objects in the rows
+with 4. That check is not changed here. None was for want of a grenade. An
+earlier build of the same check played four more matches, with 1 refusal of
+that kind in 1,738 reports. A held grenade paid for five explosions the host
+saw no throw for, 77 reports that OpenCE's check would have refused. No
+explosion's reports came on two ticks. A host with the fix and a joined game
+without it, and the reverse, each played a match with nothing refused for
+want of a grenade.
+
+Internet play was checked on one Mac: a host stopped for 150 seconds
+(`SIGSTOP`) loses its game, as before, and hosts again; a second copy of the
+game then joined by the same invite 31.4 seconds after the host continued
+without the fix and 10.1 seconds after with it. The fixed host logged the stop
+and asked for its public address again. A banned machine's rejoin, also on one
+Mac, was told code 5 by a host without the fix and code 6 by a host with it,
+and a joining game without the fix read the 6.
+
+Not done, and needing two machines or two networks:
+
+- A grenade match between two real machines over the internet. The host's
+  `debug.txt` now says when a grenade went off where it saw no throw, and
+  when it refused a grenade's damage for want of a grenade. A playtest with
+  no "is refused" line is the result wanted.
+- A real sleep and wake, and an iPhone left in the background. On Linux the
+  clock the game reads stops while the computer sleeps, so a sleep is not
+  noticed there. On iPhone, iOS can take back the sockets of a suspended
+  app: the brokers are connected anew, but the tunnel's own socket is not
+  made again. OpenCE's author fixed that in a build of their own; no commit
+  from OpenCE's CC0 era holds it, and it would have to be written and tested
+  on a device.
+- A host that is stopped for long loses its game on any build: its own
+  connection to itself times out. That is not changed here.
+
+Still waiting: `767a4edb0`, which adds two flag bits to the object states so
+that a vehicle's lights follow the host's. A 0.7.0 game ignores the bits, as
+host or as client, so it breaks nothing in a patch, but it does add to what
+machines send. In Halo OG it would reach only vehicles' lights, since a
+living player's unit is not sent as an object state, and the game turns unit
+lights off with more than four players or four or more vehicles on the map.
+
 ## Optional competitive features
 
 The October 5 meeting-feedback implementation adds an explicit Hardcore

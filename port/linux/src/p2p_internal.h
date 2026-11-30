@@ -104,6 +104,10 @@ void p2p_signal_join(const unsigned char *host_hash, const unsigned char *token)
 void p2p_signal_stop_joining(void);
 /* whether any broker is connected */
 int p2p_signal_connected(void);
+/* every broker's connection made anew at once: after the p2p thread was
+stopped (the process was suspended, or the machine slept), the old ones
+may carry nothing, and would be found out only when silent too long */
+void p2p_signal_reconnect(void);
 
 /* ---------- p2p_crypto.c */
 

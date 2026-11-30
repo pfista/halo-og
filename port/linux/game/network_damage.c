@@ -16,8 +16,10 @@ being hit looks and feels like on the clients).
 - A client deals no damage itself. What its own players' shots, grenades,
   melee and vehicles hit it reports to the host, which deals it once it has
   checked it: the report is of that machine's player, the damage one that
-  player's weapons (now or lately), grenades or the vehicle they drove
-  deal, of the shape the game gives it (at a point, a melee blow from the
+  player's weapons (now or lately), a grenade of theirs (each grenade's
+  explosion once: one the host saw them throw, else one the host's copy of
+  their unit holds, which it then has one less of) or the vehicle they
+  drove deal, of the shape the game gives it (at a point, a melee blow from the
   striker, a collision from the vehicle), the target about where the host
   had it when the shooter saw it (the host keeps a second of where
   players' units and vehicles were, and looks back as far as the report
@@ -36,7 +38,10 @@ being hit looks and feels like on the clients).
 */
 
 #include "cseries.h"
+#include "cseries/errors.h"
+#include "game/cheats.h"
 #include "game/game.h"
+#include "game/game_engine.h"
 #include "game/game_globals.h"
 #include "game/players.h"
 #include "networking/network_game_globals.h"
@@ -112,6 +117,23 @@ enum
 	sent again): older, it is refused, as a burst after the network was lost
 	is; one older than the history is looked back over as far as it goes */
 	REPORT_MAXIMUM_AGE_TICKS = 3 * TICKS_PER_SECOND,
+	/* the grenades a player has thrown lately, as the host's own game threw
+	them, whose damage the host takes from them: each goes off once, within
+	RECENT_WEAPON_TICKS of its throw. One that hits nothing is kept the whole
+	time, so this is more than a player throws in it, infinite grenades and
+	all (a throw takes most of a second); past it the oldest gives way */
+	MAXIMUM_GRENADE_THROWS = 32,
+	/* a grenade the host did not see thrown (its player threw as the host
+	had them killed or hit, or their button never came) is one the host's
+	copy of their unit still holds: no more often than a throw takes */
+	GRENADE_UNSEEN_THROW_TICKS = TICKS_PER_SECOND,
+	/* a player's grenades gone off lately, remembered for as long as a
+	report of one may come (its hits on more than one tick take no second
+	grenade: more than a reliable message holds come in two), and the hits
+	of each kept, so that none is dealt twice */
+	MAXIMUM_GRENADE_EXPLOSIONS = 4,
+	MAXIMUM_GRENADE_EXPLOSION_HITS = 64,
+	GRENADE_EXPLOSION_TICKS = REPORT_MAXIMUM_AGE_TICKS,
 	/* the players whose machines a unit's damage goes to, told (the unit's,
 	its riders', its owner's): with more, it goes to every machine */
 	MAXIMUM_EVENT_PLAYERS = 8,
@@ -341,7 +363,15 @@ static struct
 {
 	long definition_indices[MAXIMUM_RECENT_WEAPONS];
 	long times[MAXIMUM_RECENT_WEAPONS];
+	/* (the grenades the host saw thrown, not yet gone off: NONE for none) */
+	long throw_times[MAXIMUM_GRENADE_THROWS];
+	short throw_types[MAXIMUM_GRENADE_THROWS];
+	/* (when the host's copy of their unit last held a grenade of each type,
+	and when one of those last went off unseen thrown) */
 	long grenade_times[NUMBER_OF_UNIT_GRENADE_TYPES];
+	long unseen_throw_time;
+	/* (when a grenade's damage with no grenade to come from was last logged) */
+	long refused_grenade_time;
 	long driven_time;
 	real hit_seconds;
 	long hit_seconds_time;
@@ -359,6 +389,20 @@ static struct
 		long object_index;
 	} explosions[MAXIMUM_EXPLOSIONS_PER_TICK];
 } damage_explosions[MAXIMUM_TRACKED_PLAYERS];
+/* ... each player's grenades gone off lately: the type, where, when the
+first hit came (NONE: none) and what each has hit with which damage */
+static struct damage_grenade_explosion
+{
+	long time;
+	short grenade_type;
+	short hit_count;
+	real_point3d epicenter;
+	struct
+	{
+		long object_index;
+		long definition_index;
+	} hits[MAXIMUM_GRENADE_EXPLOSION_HITS];
+} damage_grenade_explosions[MAXIMUM_TRACKED_PLAYERS][MAXIMUM_GRENADE_EXPLOSIONS];
 /* ... where each player's unit and vehicle were at each of the last ticks
 (and whether they drove it) */
 static struct damage_history_tick
@@ -1074,21 +1118,251 @@ static real distributed_source_deals(
 	return distributed_source_deals_uncached(source_index, damage_index, grenade, kinds, reach);
 }
 
+/* what pays for a report of damage that only a grenade of the player's
+deals (each NONE for not that): an explosion of theirs it is another hit
+of, a grenade the host saw them throw, or one the host's copy of their unit
+holds (distributed_grenade_source) */
+struct damage_grenade_source
+{
+	short explosion_index;
+	short throw_index;
+	short held_type;
+};
+
+/* the oldest grenade of one of the types (a bit each) the host saw the
+player throw within RECENT_WEAPON_TICKS that has not gone off yet
+(network_damage_note_grenade), NONE for none */
+static short distributed_grenade_throw(
+	short player_index,
+	byte grenade_types)
+{
+	short index;
+	short oldest = NONE;
+
+	for (index = 0; index < MAXIMUM_GRENADE_THROWS; index++)
+	{
+		long time = damage_players[player_index].throw_times[index];
+
+		if (time != NONE && TEST_FLAG(grenade_types, damage_players[player_index].throw_types[index]) &&
+			game_time_get() - time <= RECENT_WEAPON_TICKS &&
+			(oldest == NONE || time < damage_players[player_index].throw_times[oldest]))
+		{
+			oldest = index;
+		}
+	}
+	return oldest;
+}
+
+/* the type, of those (a bit each), of a grenade the host's copy of the
+player's unit holds, or held within RECENT_WEAPON_TICKS (when it died:
+distributed_note_weapons), which its player may have thrown where the host
+saw no throw: they threw as the host had them killed or hit, or their
+button never came. NONE for none, and within GRENADE_UNSEEN_THROW_TICKS of
+the last such */
+static short distributed_grenade_held(
+	short player_index,
+	byte grenade_types)
+{
+	short grenade_type;
+
+	if (game_time_get() - damage_players[player_index].unseen_throw_time < GRENADE_UNSEEN_THROW_TICKS)
+		return NONE;
+	for (grenade_type = 0; grenade_type < NUMBER_OF_UNIT_GRENADE_TYPES; grenade_type++)
+	{
+		if (TEST_FLAG(grenade_types, grenade_type) &&
+			game_time_get() - damage_players[player_index].grenade_times[grenade_type] <= RECENT_WEAPON_TICKS)
+		{
+			return grenade_type;
+		}
+	}
+	return NONE;
+}
+
+/* the explosion of the player's, of a grenade of one of the types (a bit
+each), that a report at the epicenter is a hit of: one there whose first
+hit came within GRENADE_EXPLOSION_TICKS and that has not hit the object
+with the damage (no object: any there. What a tick repeats
+distributed_report_paid refuses; a later tick's, here, and all past the
+hits kept); NONE for none */
+static short distributed_grenade_explosion(
+	short player_index,
+	byte grenade_types,
+	real_point3d const *epicenter,
+	long object_index,
+	long damage_index)
+{
+	short index;
+
+	for (index = 0; index < MAXIMUM_GRENADE_EXPLOSIONS; index++)
+	{
+		struct damage_grenade_explosion const *explosion = &damage_grenade_explosions[player_index][index];
+		short hit_index;
+
+		if (explosion->time == NONE || game_time_get() - explosion->time > GRENADE_EXPLOSION_TICKS ||
+			!TEST_FLAG(grenade_types, explosion->grenade_type))
+		{
+			continue;
+		}
+		if (!epicenter)
+			return index;
+		if (explosion->epicenter.x != epicenter->x || explosion->epicenter.y != epicenter->y ||
+			explosion->epicenter.z != epicenter->z)
+		{
+			continue;
+		}
+		if (explosion->time == game_time_get())
+			return index;
+		for (hit_index = 0; hit_index < explosion->hit_count; hit_index++)
+		{
+			if (explosion->hits[hit_index].object_index == object_index &&
+				explosion->hits[hit_index].definition_index == damage_index)
+			{
+				break;
+			}
+		}
+		if (hit_index == explosion->hit_count && explosion->hit_count < MAXIMUM_GRENADE_EXPLOSION_HITS)
+			return index;
+	}
+	return NONE;
+}
+
+/* what pays for the report, of damage that only a grenade of the player's
+of one of the types deals; FALSE for nothing, which refuses it. An
+explosion's hit (explosion) takes a grenade unless it is another hit of one
+gone off; what a grenade hits at a point while it is about takes none, and
+needs one the host saw thrown or its explosion (a plasma grenade's blow to
+what it sticks to comes after its explosion). */
+static boolean distributed_grenade_source(
+	short player_index,
+	byte grenade_types,
+	struct distributed_hit_report const *report,
+	boolean explosion,
+	struct damage_grenade_source *source)
+{
+	source->explosion_index = distributed_grenade_explosion(player_index, grenade_types, &report->damage.epicenter,
+		report->object_index, report->damage.definition_index);
+	source->throw_index = NONE;
+	source->held_type = NONE;
+	if (source->explosion_index != NONE)
+		return TRUE;
+	source->throw_index = distributed_grenade_throw(player_index, grenade_types);
+	if (source->throw_index != NONE)
+		return TRUE;
+	if (explosion)
+		source->held_type = distributed_grenade_held(player_index, grenade_types);
+	return source->held_type != NONE;
+}
+
+/* the report taken (paid for): its hit kept with the explosion it is of.
+The first hit of an explosion spends its grenade and begins it: the throw
+the host saw; else a grenade of the host's copy of the player's unit, which
+has one less, as its throw would have left it
+(unit_throw_grenade_move_to_hand), and a unit that holds none now (that was
+its last, or it died holding them) has none left to have thrown. */
+static void distributed_grenade_spend(
+	short player_index,
+	struct damage_grenade_source const *source,
+	struct distributed_hit_report const *report,
+	boolean explosion)
+{
+	short explosion_index = source->explosion_index;
+	struct damage_grenade_explosion *taken;
+
+	if (explosion_index == NONE)
+	{
+		short grenade_type;
+		short index;
+
+		if (!explosion)
+			return;
+		if (source->throw_index != NONE)
+		{
+			grenade_type = damage_players[player_index].throw_types[source->throw_index];
+			damage_players[player_index].throw_times[source->throw_index] = NONE;
+		}
+		else
+		{
+			struct player_datum *player = distributed_player(player_index);
+			long unit_index = player ? distributed_living_unit(player) : NONE;
+			struct unit_datum *unit = unit_index != NONE ? unit_get(unit_index) : NULL;
+
+			grenade_type = source->held_type;
+			damage_players[player_index].unseen_throw_time = game_time_get();
+			if (unit && unit->unit.grenade_counts[grenade_type] > 0 &&
+				!cheat.infinite_ammo && !game_engine_infinite_grenades(unit->unit.player_index))
+			{
+				unit->unit.grenade_counts[grenade_type]--;
+			}
+			if (!unit || unit->unit.grenade_counts[grenade_type] <= 0)
+				damage_players[player_index].grenade_times[grenade_type] = -RECENT_WEAPON_TICKS - 1;
+		}
+		/* (remembered in a free place, else the oldest's) */
+		explosion_index = 0;
+		for (index = 0; index < MAXIMUM_GRENADE_EXPLOSIONS; index++)
+		{
+			if (damage_grenade_explosions[player_index][index].time == NONE)
+			{
+				explosion_index = index;
+				break;
+			}
+			if (damage_grenade_explosions[player_index][index].time <
+				damage_grenade_explosions[player_index][explosion_index].time)
+			{
+				explosion_index = index;
+			}
+		}
+		taken = &damage_grenade_explosions[player_index][explosion_index];
+		taken->time = game_time_get();
+		taken->grenade_type = grenade_type;
+		taken->hit_count = 0;
+		taken->epicenter = report->damage.epicenter;
+	}
+	taken = &damage_grenade_explosions[player_index][explosion_index];
+	if (taken->hit_count < MAXIMUM_GRENADE_EXPLOSION_HITS)
+	{
+		taken->hits[taken->hit_count].object_index = report->object_index;
+		taken->hits[taken->hit_count].definition_index = report->damage.definition_index;
+		taken->hit_count++;
+	}
+}
+
+/* to the host's log, at most every few seconds a player: a grenade's
+damage refused for want of a grenade (a client that saw one go off where
+the host has none for it, as players.c logs a pickup the host does not
+have) */
+static void distributed_grenade_refused(
+	short player_index)
+{
+	if (game_time_get() - damage_players[player_index].refused_grenade_time < 3 * TICKS_PER_SECOND)
+		return;
+	damage_players[player_index].refused_grenade_time = game_time_get();
+	error(_error_silent, "distributed: player %d's grenade damage is refused: the host saw no grenade thrown for it, "
+		"and its copy of them holds none", player_index);
+}
+
 /* how many hits a second the player could deal of the damage: their
-weapons, lately, their grenades, the vehicle they drove lately; 0 when none
-of them deals it; how they deal it (the _damage_source flags); and how far
-from them what they fire deals it */
+weapons, lately, a grenade of theirs (one the host saw them throw that has
+not gone off, one the host's copy of their unit holds, or one gone off
+lately, hitting more than one object and dealing more than one damage), the
+vehicle they drove lately; 0 when none of them deals it; how they deal it
+(the _damage_source flags); how far from them what they fire deals it; and
+the types of grenade (a bit each) when nothing but a grenade of theirs deals
+it, else none. A grenade's damage with no grenade for it is none, and
+logged. */
 static real distributed_player_deals(
 	short player_index,
 	long damage_index,
 	byte *kinds,
-	struct damage_reach *reach)
+	struct damage_reach *reach,
+	byte *grenade_types)
 {
 	struct game_globals *globals = scenario_get_game_globals();
 	short index;
 	real rate = 0.0f;
+	real grenade_rate = 0.0f;
 
 	*kinds = 0;
+	*grenade_types = 0;
 	reach->distance = 0.0f;
 	reach->ticks = 0.0f;
 	reach->carried_ticks = 0.0f;
@@ -1108,25 +1382,6 @@ static real distributed_player_deals(
 			*kinds |= weapon_kinds;
 		}
 	}
-	for (index = 0; index < globals->grenades.count && index < NUMBER_OF_UNIT_GRENADE_TYPES; index++)
-	{
-		struct game_globals_grenade *grenade = TAG_BLOCK_GET_ELEMENT(&globals->grenades, index,
-			struct game_globals_grenade);
-
-		if (game_time_get() - damage_players[player_index].grenade_times[index] <= RECENT_WEAPON_TICKS &&
-			grenade->projectile.index != NONE)
-		{
-			byte grenade_kinds;
-			struct damage_reach grenade_reach;
-			real grenade_rate = distributed_source_deals(grenade->projectile.index, damage_index, TRUE, &grenade_kinds,
-				&grenade_reach);
-
-			if (grenade_rate > 0.0f)
-				distributed_reach_combine(reach, &grenade_reach);
-			rate = MAX(rate, grenade_rate);
-			*kinds |= grenade_kinds;
-		}
-	}
 	/* (a vehicle's collision is its driver's, physics.c; the damage it deals
 	a unit it kills is no one's) */
 	if (game_time_get() - damage_players[player_index].driven_time <= RECENT_WEAPON_TICKS &&
@@ -1141,6 +1396,35 @@ static real distributed_player_deals(
 			SET_FLAG(*kinds, _damage_source_collision_bit, TRUE);
 		}
 	}
+	/* (a grenade's damage only from a grenade: holding one deals no more
+	than that one. Which, distributed_grenade_source says) */
+	for (index = 0; index < globals->grenades.count && index < NUMBER_OF_UNIT_GRENADE_TYPES; index++)
+	{
+		struct game_globals_grenade *grenade = TAG_BLOCK_GET_ELEMENT(&globals->grenades, index,
+			struct game_globals_grenade);
+		byte type = (byte)FLAG(index);
+		byte this_kinds;
+		struct damage_reach this_reach;
+		real this_rate = grenade->projectile.index != NONE ?
+			distributed_source_deals(grenade->projectile.index, damage_index, TRUE, &this_kinds, &this_reach) : 0.0f;
+
+		if (!(this_rate > 0.0f))
+			continue;
+		*grenade_types |= type;
+		if (distributed_grenade_throw(player_index, type) != NONE || distributed_grenade_held(player_index, type) != NONE ||
+			distributed_grenade_explosion(player_index, type, NULL, NONE, NONE) != NONE)
+		{
+			distributed_reach_combine(reach, &this_reach);
+			grenade_rate = MAX(grenade_rate, this_rate);
+			*kinds |= this_kinds;
+		}
+	}
+	/* (what a weapon of theirs or their vehicle deals too needs no grenade) */
+	if (rate > 0.0f)
+		*grenade_types = 0;
+	rate = MAX(rate, grenade_rate);
+	if (*grenade_types && !(rate > 0.0f))
+		distributed_grenade_refused(player_index);
 	return rate * HIT_REPORT_RATE_MARGIN;
 }
 
@@ -1392,7 +1676,24 @@ static boolean distributed_player_could_fire(
 	return FALSE;
 }
 
-/* the weapons each player carries, and whether they drive, noted */
+/* the grenades the player's unit holds, noted: one of them its player may
+throw where the host sees no throw (distributed_grenade_held) */
+static void distributed_note_grenades(
+	short player_index,
+	long unit_index)
+{
+	struct unit_datum *unit = unit_get(unit_index);
+	short grenade_index;
+
+	for (grenade_index = 0; grenade_index < NUMBER_OF_UNIT_GRENADE_TYPES; grenade_index++)
+	{
+		if (unit->unit.grenade_counts[grenade_index] > 0)
+			damage_players[player_index].grenade_times[grenade_index] = game_time_get();
+	}
+}
+
+/* the weapons and grenades each player carries, and whether they drive,
+noted */
 static void distributed_note_weapons(
 	void)
 {
@@ -1419,16 +1720,7 @@ static void distributed_note_weapons(
 			if (vehicle && vehicle->unit.driver_object_index == unit_index)
 				damage_players[player_index].driven_time = game_time_get();
 		}
-		{
-			struct unit_datum *unit = unit_get(unit_index);
-			short grenade_index;
-
-			for (grenade_index = 0; grenade_index < NUMBER_OF_UNIT_GRENADE_TYPES; grenade_index++)
-			{
-				if (unit->unit.grenade_counts[grenade_index] > 0)
-					damage_players[player_index].grenade_times[grenade_index] = game_time_get();
-			}
-		}
+		distributed_note_grenades(player_index, unit_index);
 		for (unit_number = 0; unit_number < 2; unit_number++)
 		{
 			struct unit_datum *unit = units[unit_number] != NONE ?
@@ -1593,6 +1885,41 @@ static boolean distributed_report_paid(
 	return TRUE;
 }
 
+/* whether the player may make the report: what only a grenade of theirs
+deals (grenade_types) has a grenade to come from, each grenade's explosion
+taken once (its other hits and its other damage, a frag grenade's shock
+wave, take no second grenade), and they have hits left for it, which it
+takes. A report with no grenade to come from takes no hits. */
+static boolean distributed_report_taken(
+	short player_index,
+	struct distributed_hit_report const *report,
+	real rate,
+	boolean explosion,
+	boolean reach,
+	byte grenade_types)
+{
+	struct damage_grenade_source grenade_source;
+
+	if (grenade_types && !distributed_grenade_source(player_index, grenade_types, report, explosion, &grenade_source))
+	{
+		distributed_grenade_refused(player_index);
+		return FALSE;
+	}
+	if (!distributed_report_paid(player_index, report, rate, explosion, reach))
+		return FALSE;
+	if (grenade_types)
+	{
+		/* (to the host's log too: one thrown where the host saw no throw) */
+		if (grenade_source.held_type != NONE)
+		{
+			error(_error_silent, "distributed: player %d's grenade went off where the host saw none thrown: one its "
+				"copy of them held is taken", player_index);
+		}
+		distributed_grenade_spend(player_index, &grenade_source, report, explosion);
+	}
+	return TRUE;
+}
+
 /* whether the host takes the report, which it makes the damage as the
 host deals it (the cheaper checks first, and the report paid for before the
 history is looked through: a flood of reports costs its sender no more than
@@ -1626,6 +1953,7 @@ static boolean distributed_report_valid(
 	real reach;
 	struct damage_reach fired_reach;
 	short seen;
+	byte grenade_types;
 
 	/* that machine's player */
 	if (player_index == NO_PLAYER || player_index >= MAXIMUM_TRACKED_PLAYERS ||
@@ -1658,7 +1986,8 @@ static boolean distributed_report_valid(
 		return FALSE;
 	ticks = MIN(now - report->host_time + TARGET_HISTORY_SLACK_TICKS, TARGET_HISTORY_TICKS - 1);
 	/* damage that player could deal, and how they deal it */
-	rate = distributed_player_deals(player_index, report->damage.definition_index, &kinds, &fired_reach);
+	rate = distributed_player_deals(player_index, report->damage.definition_index, &kinds, &fired_reach,
+		&grenade_types);
 	if (rate <= 0.0f)
 		return FALSE;
 	/* ... of its shape: at a point, else a melee blow, else a collision; and
@@ -1700,9 +2029,9 @@ static boolean distributed_report_valid(
 		reach += definition->cutoff_radius;
 	if (!(distributed_distance_squared(&report->damage.origin, &report->target_position) <= reach * reach))
 		return FALSE;
-	/* no more than the weapon fires */
-	if (!distributed_report_paid(player_index, report, rate, area && !melee && !collision,
-		definition->cutoff_radius > 0.0f))
+	/* a grenade's from a grenade, and no more than the weapon fires */
+	if (!distributed_report_taken(player_index, report, rate, area && !melee && !collision,
+		definition->cutoff_radius > 0.0f, grenade_types))
 	{
 		return FALSE;
 	}
@@ -2092,6 +2421,45 @@ void network_damage_statistics(
 	*replayed_events = damage_replayed_events;
 }
 
+/* the host: a grenade a player's unit threw (units.c), as the host's own
+game threw it, which that player's machine reports the damage of
+(distributed_report_valid) */
+void network_damage_note_grenade(
+	long unit_index,
+	short grenade_type)
+{
+	struct unit_datum *unit = unit_get(unit_index);
+	long player_index;
+	short index;
+	short slot = 0;
+
+	if (game_connection() != _game_connection_network_server || unit->unit.player_index == NONE ||
+		grenade_type < 0 || grenade_type >= NUMBER_OF_UNIT_GRENADE_TYPES)
+	{
+		return;
+	}
+	player_index = DATUM_INDEX_TO_ABSOLUTE_INDEX(unit->unit.player_index);
+	if (player_index >= MAXIMUM_TRACKED_PLAYERS)
+		return;
+	/* (in a free place, else the oldest's) */
+	for (index = 0; index < MAXIMUM_GRENADE_THROWS; index++)
+	{
+		if (damage_players[player_index].throw_times[index] == NONE)
+		{
+			slot = index;
+			break;
+		}
+		if (damage_players[player_index].throw_times[index] < damage_players[player_index].throw_times[slot])
+			slot = index;
+	}
+	damage_players[player_index].throw_times[slot] = game_time_get();
+	damage_players[player_index].throw_types[slot] = grenade_type;
+	/* (its last of the type, thrown where the host saw it: none is left
+	that its player could have thrown unseen, distributed_grenade_held) */
+	if (unit->unit.grenade_counts[grenade_type] <= 0)
+		damage_players[player_index].grenade_times[grenade_type] = -RECENT_WEAPON_TICKS - 1;
+}
+
 void network_damage_new_game(
 	void)
 {
@@ -2110,8 +2478,14 @@ void network_damage_new_game(
 
 		for (index = 0; index < MAXIMUM_RECENT_WEAPONS; index++)
 			damage_players[player_index].definition_indices[index] = NONE;
+		for (index = 0; index < MAXIMUM_GRENADE_THROWS; index++)
+			damage_players[player_index].throw_times[index] = NONE;
 		for (index = 0; index < NUMBER_OF_UNIT_GRENADE_TYPES; index++)
 			damage_players[player_index].grenade_times[index] = -RECENT_WEAPON_TICKS - 1;
+		damage_players[player_index].unseen_throw_time = -GRENADE_UNSEEN_THROW_TICKS - 1;
+		damage_players[player_index].refused_grenade_time = -3 * TICKS_PER_SECOND - 1;
+		for (index = 0; index < MAXIMUM_GRENADE_EXPLOSIONS; index++)
+			damage_grenade_explosions[player_index][index].time = NONE;
 		damage_players[player_index].driven_time = -RECENT_WEAPON_TICKS - 1;
 		damage_players[player_index].hit_seconds = HIT_REPORT_BURST_SECONDS;
 		damage_explosions[player_index].time = NONE;

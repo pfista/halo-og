@@ -479,6 +479,14 @@ The game can ask the router to forward the port (UPnP,
 
 To stop all UPnP requests, set `network.allow_upnp` to `false`.
 
+When the game was stopped for more than 20 seconds (a phone app in the
+background, a computer that slept), it asks the STUN servers for its public
+address again and connects to the brokers again at once, and logs
+"Internet play: the game was stopped for N seconds". Before, each broker
+connection was tried again 30 seconds or more after the game continued. On
+Linux the clock the game reads stops while the computer sleeps, so the game
+sees a stopped process but not a sleep.
+
 In the game, each machine has an address in 100.64.0.0/10:
 
 - `src/xnet.c` gives the datagrams that the bound UDP sockets of the game
