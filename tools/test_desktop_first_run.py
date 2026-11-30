@@ -287,6 +287,21 @@ class DesktopFirstRunTests(unittest.TestCase):
         self.assertTrue(self.run_fixture("extract", self.image, self.app).stdout.startswith("1\n"))
         self.assertFalse((self.app / "escaped.map").exists())
 
+    def test_only_plain_file_names_are_written(self):
+        """A name with a control, drive, wildcard or non-ASCII character is left in the image."""
+        odd = (b"a\x01b.map", b"a\tb.map", b"c:b.map", b"a*b.map", b"a?b.map", b'a"b.map', b"a<b.map", b"a>b.map",
+               b"a|b.map", b"a\x7fb.map", b"caf\xe9.map")
+        for index, name in enumerate((*odd, b"Blood Gulch-2 (beta).MAP")):
+            with self.subTest(name=name):
+                destination = self.folder / f"destination-{index}"
+                destination.mkdir()
+                self.write_image(second_name=name)
+                result = self.run_fixture("extract", self.image, destination)
+                self.assertTrue(result.stdout.startswith("1\n"), result.stdout)
+                written = sorted(path.name for path in (destination / "maps").iterdir())
+                self.assertEqual(written, ["ui.map"] if name in odd else [name.decode(), "ui.map"])
+                self.assertEqual([path.name for path in destination.iterdir()], ["maps"])
+
     def test_original_data_must_contain_ui_and_maps_must_be_directory(self):
         (self.app / "maps").mkdir()
         (self.app / "maps/downrush.map").write_bytes(b"custom")

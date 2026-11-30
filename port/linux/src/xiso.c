@@ -211,6 +211,26 @@ struct directory_walk
 	int directories;
 };
 
+/* whether a name is one to write in the maps folder: no path, no "." or
+"..", and only printable ASCII that every desktop file system takes as a
+plain name (a disc's maps folder holds .map files and loading.tga).
+(OpenCE d2256722c) */
+static int name_is_plain(const char *name)
+{
+	const char *at;
+
+	if (!*name || !strcmp(name, ".") || !strcmp(name, ".."))
+		return 0;
+	for (at = name; *at; at++)
+	{
+		unsigned char c = (unsigned char)*at;
+
+		if (c < 0x20 || c > 0x7e || strchr("/\\:*?\"<>|", c))
+			return 0;
+	}
+	return 1;
+}
+
 /* collects the entries of the subtree at offset (4-byte units), files or
 directories as asked */
 static void walk_directory(struct directory_walk *walk, unsigned long offset, int depth)
@@ -241,9 +261,9 @@ static void walk_directory(struct directory_walk *walk, unsigned long offset, in
 		file->name[name_length] = 0;
 		file->sector = read_u32(entry + 4);
 		file->size = read_u32(entry + 8);
-		/* (as extract-xiso refuses them: no name may leave the folder) */
-		if (strcmp(file->name, ".") && strcmp(file->name, "..") && !strchr(file->name, '/') &&
-			!strchr(file->name, '\\'))
+		/* (as extract-xiso refuses them: no name may leave the folder, and
+		none but a plain file name is written) */
+		if (name_is_plain(file->name))
 		{
 			walk->entry_count++;
 		}
