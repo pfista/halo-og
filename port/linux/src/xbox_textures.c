@@ -1119,8 +1119,31 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 
 void xgpu_texture_cache_begin_frame(void)
 {
+	static unsigned long asset_quality_seen;
+	unsigned long asset_quality_changes = asset_quality_begin_frame();
 	unsigned long index;
 
+	/* An accepted Asset Quality is drawn from the next frame: each bitmap
+	that has a high-res texture is found again as if its pixels had been
+	written (its own pixels may never have been uploaded: the texture stood
+	for them). The textures themselves are kept. Adapted from OpenCE b9e393c00. */
+	if (asset_quality_changes != asset_quality_seen)
+	{
+		asset_quality_seen = asset_quality_changes;
+		for (index = 0; index < TEXTURE_BUCKET_COUNT; index++)
+		{
+			struct texture_entry *entry;
+
+			for (entry = texture_buckets[index]; entry; entry = entry->next)
+			{
+				if (hud_hires_bitmap_at(entry->address, entry->description.width, entry->description.height))
+					entry->generation = 0;
+			}
+		}
+		/* (a recent lookup does not look at the generation) */
+		memset(recent_textures, 0, sizeof(recent_textures));
+		xgpu_gl_state_invalidate();
+	}
 	texture_frame++;
 	if (texture_frame % 600)
 		return;

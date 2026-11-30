@@ -51,6 +51,19 @@ int main(int argc,char **argv) {
     FILE *input=fopen(argv[1],"rb"),*output=fopen(path,"wb"); assert(input && output);
     for(int c;(c=fgetc(input))!=EOF;) assert(fputc(c,output)!=EOF);
     assert(!fclose(input) && !fclose(output));
+    if(!strcmp(argv[2],"asset")) {
+        /* The game draws a whole frame with one Asset Quality. An accepted change is taken up between
+         * frames, and counted once, so that a renderer's caches know what they hold is for the other choice. */
+        int first=asset_quality_upres();
+        assert(asset_quality_begin_frame()==0 && asset_quality_upres()==first);
+        assert(config_write_boolean("display.high_res_hud",!first));
+        assert(config_boolean("display.high_res_hud")==!first && asset_quality_upres()==first);
+        assert(asset_quality_begin_frame()==1 && asset_quality_upres()==!first);
+        assert(asset_quality_begin_frame()==1 && asset_quality_upres()==!first);
+        assert(config_write_boolean("display.high_res_hud",first));
+        assert(asset_quality_begin_frame()==2 && asset_quality_upres()==first);
+        puts("asset quality applied between frames"); return 0;
+    }
     if(!strcmp(argv[2],"failure") || !strcmp(argv[2],"number_failure")) assert(!chmod(path,0400));
     const char *names[]={argv[3]}; double values[]={strtod(argv[4],NULL)};
     int result=numeric ? config_write_numbers(names,values,1):config_write_boolean(argv[3],atoi(argv[4]));
@@ -1344,7 +1357,7 @@ static void settings_hud_staging(void) {
         short index=_ds_value_start+local*NUMBER_OF_DEVICE_SETTINGS+_device_setting_asset_quality;
         assert(hud && hud->visible && !hud->disabled);
         assert(wcsstr(device_settings.text[index],L"Original"));
-        assert(wcsstr(device_settings.text[_ds_help_start+_device_setting_asset_quality],L"Relaunch"));
+        assert(wcsstr(device_settings.text[_ds_help_start+_device_setting_asset_quality],L"Applies when accepted."));
         assert(game_settings_event(hud,_device_settings_next));
         assert(wcsstr(device_settings.text[index],L"Upres"));
         assert(!writes && settings_values[_device_setting_asset_quality]==0);
@@ -2095,6 +2108,19 @@ class ConfigBooleanPersistenceTests(unittest.TestCase):
         missing = '# video preferences\n[display]\nvsync = true\n'
         self.run_save(missing, missing.replace('[display]\n', '[display]\nhigh_res_hud = true\n'),
                       setting=setting, value=1, original_value=1)
+
+    def test_accepted_asset_quality_is_taken_up_between_frames(self):
+        for target, executable in self.executables.items():
+            for start in ("true", "false"):
+                with self.subTest(target=target, start=start), tempfile.TemporaryDirectory(dir=self.directory) as folder:
+                    fixture = Path(folder) / "existing.toml"
+                    fixture.write_text(f"[display]\nhigh_res_hud = {start}\n")
+                    environment = {k: v for k, v in os.environ.items() if not k.startswith("HALO_")}
+                    environment.update(HALO_SAVE_ROOT=folder, HALO_DATA_ROOT=folder)
+                    result = subprocess.run([str(executable), str(fixture), "asset", "display.high_res_hud", "0"],
+                                            env=environment, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stdout.strip(), "asset quality applied between frames")
 
     def test_retired_menu_repeat_setting_is_rejected_without_changing_file(self):
         setting = "input.fast_menu_repeat"

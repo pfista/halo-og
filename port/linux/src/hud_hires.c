@@ -74,12 +74,11 @@ long hud_hires_asset_fits(long asset, long width, long height)
 long hud_hires_override_find(unsigned long address, unsigned long width, unsigned long height,
 	unsigned long level0_size)
 {
-	static int enabled = -1;
 	long asset;
 
-	if (enabled < 0)
-		enabled = asset_quality_upres();
-	if (!enabled)
+	/* (asked again whenever the pixels are uploaded: a renderer forgets what
+	it found when Asset Quality changes, asset_quality_begin_frame) */
+	if (!asset_quality_upres())
 		return -1;
 	asset = hud_hires_asset_at(address, (long)width, (long)height);
 	if (asset < 0 || asset >= hud_hires_asset_count())
@@ -96,6 +95,13 @@ long hud_hires_override_find(unsigned long address, unsigned long width, unsigne
 		return -1;
 	}
 	return asset;
+}
+
+int hud_hires_bitmap_at(unsigned long address, unsigned long width, unsigned long height)
+{
+	long asset = hud_hires_asset_at(address, (long)width, (long)height);
+
+	return asset >= 0 && asset < hud_hires_asset_count();
 }
 
 int hud_hires_override_coverage(long asset)

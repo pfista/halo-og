@@ -62,6 +62,10 @@ texture was drawn for (another language's maps, which have their own text,
 or modified ones) */
 long hud_hires_override_find(unsigned long address, unsigned long width, unsigned long height,
 	unsigned long level0_size);
+/* whether the pixels at address are a bitmap's that has a texture, whatever
+Asset Quality says and whether or not they are the ones it was drawn for:
+the bitmaps a renderer must ask about again when Asset Quality changes */
+int hud_hires_bitmap_at(unsigned long address, unsigned long width, unsigned long height);
 /* Decode one embedded redraw for either renderer. Returns RGBA rows, top first,
  * owned by the caller (free after upload), or NULL on failure. Width and height
  * are the redraw's physical dimensions; original tag coordinates stay intact.
