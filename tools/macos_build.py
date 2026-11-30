@@ -437,6 +437,8 @@ def build_game(args):
         configure_args = ["--macos", "--android-guest-llvm-bin", llvm_bin, "--pgo", "off"]
         if args.renderer:
             configure_args += ["--macos-renderer", args.renderer]
+        if args.compiler_launcher:
+            configure_args += ["--compiler-launcher", args.compiler_launcher]
         run(sys.executable, "configure.py", *configure_args)
         ninja = shutil.which("ninja") or str(DEFAULT_BUILD / "toolchain/venv/bin/ninja")
         run(ninja, "-j", args.jobs, "macos_guest")
@@ -465,6 +467,8 @@ def main():
     parser.add_argument("--install", nargs="?", const=Path("/Applications"), type=Path,
                         metavar="DIRECTORY", help="Install in /Applications, or the given directory, for Spotlight")
     parser.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
+    parser.add_argument("--compiler-launcher", metavar="BINARY",
+                        help="A program that runs each compile of the game, such as ccache; see configure.py")
     args = parser.parse_args()
     if args.build_only and args.install:
         parser.error("--build-only cannot be combined with --install")
