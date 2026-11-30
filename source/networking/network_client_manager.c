@@ -2590,6 +2590,44 @@ void network_game_client_rejected_by_game(
 
 /* ---------- private code */
 
+/* port: whether a map's name, the part after its last backslash, is one of
+Windows' device names (con, prn, aux, nul, com0 to com9, lpt0 to lpt9),
+whatever follows a full stop or a space after it. Windows opens the device
+for a file of such a name in any folder, and a read from it can hang the
+game. Refused on every platform, so that a game's map is the same to all. */
+static boolean network_game_client_map_name_is_device(
+	char const *map_name)
+{
+	static char const *const devices[] = { "con", "prn", "aux", "nul", "com", "lpt" };
+	char const *leaf = strrchr(map_name, '\\');
+	size_t length;
+	long index;
+
+	leaf = leaf ? leaf + 1 : map_name;
+	length = strcspn(leaf, ". ");
+	for (index = 0; index < (long)NUMBEROF(devices); index++)
+	{
+		boolean numbered = index >= 4;
+		long letter;
+
+		if (length != (size_t)(numbered ? 4 : 3))
+			continue;
+		for (letter = 0; letter < 3; letter++)
+		{
+			char character = leaf[letter];
+
+			if (character >= 'A' && character <= 'Z')
+				character = (char)(character - 'A' + 'a');
+			if (character != devices[index][letter])
+				break;
+		}
+		if (letter == 3 && (!numbered || (leaf[3] >= '0' && leaf[3] <= '9')))
+			return TRUE;
+	}
+
+	return FALSE;
+}
+
 /* a map name from the host ends within its field and names a map in the maps
 folder: it goes into the map's path (cache_files_windows.c) */
 static boolean network_game_client_map_name_is_valid(
@@ -2600,7 +2638,8 @@ static boolean network_game_client_map_name_is_valid(
 	last backslash) */
 	return memchr(map_name, '\0', size) != NULL &&
 		!strchr(map_name, '/') &&
-		!strstr(map_name, "..");
+		!strstr(map_name, "..") &&
+		!network_game_client_map_name_is_device(map_name);
 }
 
 static boolean add_advertised_game(
