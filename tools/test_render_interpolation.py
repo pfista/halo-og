@@ -79,6 +79,9 @@ static boolean director_inhibited_facing(short index) { assert(index==0); return
 /* The object a cinematic's scripted camera point is placed relative to, if any. */
 static long relative_object=NONE;
 static long scripted_camera_object_relative_to(void) { return relative_object; }
+/* Whether that object is the unit a scripted first-person camera looks out of. */
+static boolean first_person_camera;
+static boolean scripted_camera_object_is_first_person_camera(long index) { assert(index==relative_object); return first_person_camera; }
 static boolean cinematic_in_progress(void) { return cinematic; }
 static long player_control_get_unit_index(short index) { (void)index; return 0; }
 static void player_control_get_facing_direction(short index,real_vector3d *forward) {
@@ -167,6 +170,7 @@ static void reset_fixture(unsigned long tick,boolean interpolation) {
     }
     interpolation_tick=tick; interpolation_frame=0;
     world_tick=tick; enabled=interpolation; object_present=TRUE; cinematic=TRUE; relative_object=NONE;
+    first_person_camera=FALSE;
     fixture_object.object.node_matrices.size=sizeof(raw_nodes);
     fixture_object.object.parent_object_index=NONE;
     fixture_object.object.first_child_object_index=NONE;
@@ -349,6 +353,19 @@ static void scripted_camera_rides_object(void) {
         "scripted camera left the object it rides");
     render_interpolation_frame_end();
 }
+static void scripted_first_person_camera_blends(void) {
+    reset_fixture(10,TRUE); relative_object=0; first_person_camera=TRUE; tracking_draw(.1f,TRUE,1);
+    advance(1); tracking_draw(.5f,TRUE,.5f);
+    /* The same snapped pose as the riding camera's case. This camera looks along its
+       unit's aim, which turns once a tick, so it is blended between its own two samples
+       as the player's camera is, not moved with the object. */
+    world_tick++; update_raw(); raw_nodes[1]=identity_at((real)world_tick*.25f+12); render_interpolation_tick();
+    struct observer_result observer=observer_at((real)world_tick*.25f);
+    clock_fraction=.5f; render_interpolation_frame_begin();
+    const struct observer_result *camera=render_interpolation_camera(0,&observer);
+    REQUIRE(close(camera->position.x,((real)world_tick-.5f)*.25f),"scripted first-person camera was not blended");
+    render_interpolation_frame_end();
+}
 int main(int argc,char **argv) {
     REQUIRE(argc==2,"one fixture case required");
     direct_enabled=!strcmp(argv[1],"direct-camera");
@@ -363,6 +380,7 @@ int main(int argc,char **argv) {
     else if(!strcmp(argv[1],"corrections")) corrected_tracking();
     else if(!strcmp(argv[1],"direct-camera")) direct_camera_override();
     else if(!strcmp(argv[1],"riding-camera")) scripted_camera_rides_object();
+    else if(!strcmp(argv[1],"first-person-camera")) scripted_first_person_camera_blends();
     else REQUIRE(FALSE,"unknown fixture case");
     reset_fixture(0,FALSE);
     return 0;
@@ -444,6 +462,9 @@ class RenderInterpolationTests(unittest.TestCase):
 
     def test_cinematic_camera_placed_from_an_object_stays_with_the_object_as_drawn(self):
         self.assert_case("riding-camera")
+
+    def test_scripted_first_person_camera_is_blended_between_its_own_samples(self):
+        self.assert_case("first-person-camera")
 
 
 if __name__ == "__main__":
