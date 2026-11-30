@@ -281,7 +281,7 @@ line. Each was read on November 30. Nine are in, one of them as three changes:
 | Overlong error line | `d9c43e347` | `9fe5e1640` | Adopted | A line longer than the console's buffer is cut instead of halting the game inside the error printer, and the log file is written first. |
 | Surface break without an effect | `d9c43e347` | `2b5493053` | Adopted | A break whose damage names no effect tag no longer reads the scenario as one. Unchanged for every break that has an effect. |
 | Score text | `bcb0e5e63` | `553bfc696` | Adapted | Copies of a map's score headings and the end-of-game title are bounded and terminated. Halo OG's own scoreboard rows already were. Community maps. |
-| Console and Escape | `6694d6180` | `c0e3b1f4f`, `5d0d42749` | Adapted | With the console open in the campaign, Escape restarted the level: the main loop reads Escape and End as its reset hotkeys. Escape now closes the console, the hotkeys are ignored while it is open and until the key is let go of, and keys held as it opens or closes count as released. The held-key mask is Halo OG's own, for its keyboard handling. |
+| Console and Escape | `6694d6180`, `d518f54a6` | `c0e3b1f4f`, `5d0d42749`, `bdfed6f49` | Adapted | With the console open in the campaign, Escape restarted the level: the main loop read the Xbox debug keyboard's End and Escape as restart hotkeys, and that keyboard reaches the game only through the console. The main loop no longer reads them, Escape closes the console, and keys held as it opens or closes count as released until let go of. The held-key mask is Halo OG's own, for its keyboard handling. |
 | Log messages | `65e690321` | `fb164b8e2` | Adopted | Messages that passed fewer values than their formats read, or the wrong ones, pass the right ones. A saved game's name is printed through `%s`. Original faults; only the log changes. |
 | Unset locals | `7df9be778` | `6e2187142` | Adapted | Variables left unset on paths that only assert start with a value, since a release build's assertions return. A map whose header gives a type no cache file is for is refused instead of copied to cache file -1. |
 | Halt screen | `48342f528` | `9c06baa4b` | Adapted | The halt screen starts with the release, platform and engine build, says where the log is, and lists the last eight errors newest first. The Xbox's line named only the January 2002 build. The console's `version` prints the same label. |
@@ -300,6 +300,15 @@ Nine are not taken:
 | `1e7946659` | config.toml with a section twice | OpenCE's settings table listed `[display]` twice. Halo OG's lists each section once. |
 | `5f1abf161`, `051b3aa69` | Broken lights array; held Enter across typing modes | Each builds on OpenCE code Halo OG does not have: its checkpoint image checks, and its keyboard menu handling. |
 
+The plan's three OpenGL fixes went in the same day. They reach Windows, Linux
+and Android; Metal is unchanged.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Vertices at the camera plane | `3d2c04d67` | `542a03f44` | Adapted | Desktop OpenGL rebuilt a vertex's position by multiplying by w again, which is lossy near the camera plane and leaves a vertex with no w at the clip-space origin: a streak from the first-person weapon to the middle of the screen. It now computes the position from the clip-space one, as Android and Metal did, and a vertex whose w is zero or not a number goes behind the camera, where the clipper takes its triangle as the Xbox's did. Metal's shaders are byte for byte the same. |
+| Vertex and index uploads | `764044d4f` | `cedd96907` | Adapted | An upload read its size rounded up to 16 bytes from the caller's data, past the end of it for most draws. Only the data's own bytes are read. |
+| Refused vertex shader | `577b45d50` | `b0ed78e6c` | Adapted | A vertex program the driver refuses is compiled once, not at every draw with its source logged each time. |
+
 Validation on November 30: the fixtures pass, with new ones for the body's
 pose (`tools/test_limp_body_moves.py`), the console's Escape
 (`tools/test_console_escape.py`, adapted from OpenCE's), the halt screen
@@ -309,8 +318,16 @@ controller settings fixture caught a fault in the first version of the
 held-key mask, which ignored a key held as the game started. The Mac app
 builds, the Pause walk passes, and a two-instance System Link match on one Mac
 (`tools/macos_multiplayer_smoke.py`) ends cleanly with both machines playing.
-Not watched: bodies after a grenade on a second machine's screen, and the halt
-screen itself, which needs a forced halt.
+The OpenGL changes have a fixture (`tools/test_gl_upload_bounds.py`) in which
+OpenGL is a stub that copies exactly the bytes it is told to, so the old
+over-read is an address sanitizer fault. The OpenGL renderer compiles in the
+Android configuration on a Mac, and the new vertex shader text passes the
+Khronos reference validator for desktop and ES
+(`tools/test_metal_vertex_shader.py`, when `glslangValidator` is installed).
+
+Not watched: bodies after a grenade on a second machine's screen, the halt
+screen itself, which needs a forced halt, and the OpenGL changes on a Windows,
+Linux or Android machine.
 
 ## Desktop OpenGL lens flare visibility
 
