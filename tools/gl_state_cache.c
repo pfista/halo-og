@@ -608,6 +608,9 @@ static void trace_draw(const char *kind, D3DPRIMITIVETYPE type, unsigned long co
 }
 #define gl_check_errors(where) ((void)0)
 
+/* how many times the renderer has looked a layout's vertex array up (counted by a line the test adds) */
+static unsigned long vertex_array_lookups;
+
 /* the vertex memory the renderer keeps a copy of in a buffer of its own
 (the mirror): here a buffer that holds all of it, for the streams a case says */
 enum { STREAM_REGION = 2048 };
@@ -1204,6 +1207,31 @@ static void case_vertex_streams(void)
 		device.streams[1].data += 8;
 		stream_draw("one stream moved", 1, 3, 5);
 		CHECK(calls.total == total + 1 && calls.vertex_layout == layout, "a moved stream made %lu calls", calls.total - total);
+	}
+	{
+		/* a declaration keeps the vertex array of its layout: drawn again
+		with the same streams set, in any order with others, it is not looked
+		up; with a stream taken away or given back it is, once */
+		unsigned long round, lookups;
+
+		for (round = 0; round < 100; round++)
+		{
+			if (round == 1)
+				lookups = vertex_array_lookups;
+			stream_draw("declarations in turn", 1, round % 8, 5);
+			stream_draw("declarations in turn", 0, round % 4, 7);
+			stream_draw("declarations in turn", 4, 0, 1 + round % 9);
+			stream_draw("declarations in turn", 3, 2, 3);
+		}
+		CHECK(vertex_array_lookups == lookups, "%lu lookups for declarations drawn before", vertex_array_lookups - lookups);
+		device.streams[1].data = 0;
+		stream_draw("a stream taken away", 1, 3, 5);
+		stream_draw("a stream taken away", 1, 4, 5);
+		CHECK(vertex_array_lookups == lookups + 1, "%lu lookups for a stream taken away", vertex_array_lookups - lookups);
+		device.streams[1].data = STREAM_REGION;
+		stream_draw("a stream given back", 1, 3, 5);
+		stream_draw("a stream given back", 1, 4, 5);
+		CHECK(vertex_array_lookups == lookups + 2, "%lu lookups for a stream given back", vertex_array_lookups - lookups);
 	}
 #endif
 }

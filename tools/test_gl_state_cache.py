@@ -30,6 +30,10 @@ def structure(source, name):
 
 def production(source):
     """The cached state setters, and what a draw binds: its textures, their samplers and its vertex streams."""
+    lookup = "static struct vertex_array_entry *vertex_array_get(const struct vertex_layout *layout)\n{\n"
+    if lookup in source:
+        # Counted, to show when a draw looks its layout's vertex array up and when it does not.
+        source = source.replace(lookup, lookup + "\tvertex_array_lookups++;\n")
     return "\n".join((
         between(source, "/* ---------- GL state cache", "/* ---------- vertical blank emulation */"),
         between(source, "/* ---------- per-draw state */", "static GLenum stencil_operation(DWORD operation)"),
@@ -144,7 +148,11 @@ class GlStateCacheTests(unittest.TestCase):
                  "\tbucket = &vertex_array_buckets[hash % VERTEX_ARRAY_BUCKET_COUNT];\n"
                  "\tfor (entry = *bucket; entry; entry = entry->next)\n\t{\n"
                  "\t\tif (entry->hash == hash)",
-                 "reads other bytes")):
+                 "reads other bytes"),
+                ("a declaration's vertex array kept when one of its streams is taken away",
+                 "if (!declaration->vertex_array || declaration->vertex_array_streams != streams_used)",
+                 "if (!declaration->vertex_array)",
+                 "reads an array no stream feeds")):
             with self.subTest(what=what):
                 self.assertEqual(code.count(whole), 1)
                 self.assertIn(reported, self.failure(code.replace(whole, broken), [], "vertex-streams"))
