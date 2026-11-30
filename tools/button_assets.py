@@ -343,8 +343,10 @@ def layout(arguments) -> None:
             "scale": SCALE,
             "crc": crc,
             # (the sprites it is drawn for; the game draws the sheet's other
-            # texels from the map's own art, enlarged: port/linux/src/hud_hires.h)
+            # texels from the map's own art, enlarged smoothly as the sheets
+            # with no redraw are: port/linux/src/hud_hires.h)
             "sprites": sprites,
+            "smooth": True,
         })
     LIST.write_text(json.dumps({"assets": entries}, indent=1) + "\n")
 
