@@ -233,8 +233,11 @@ what a player downloads and whether the game runs at all:
 
 To stay near a minute, the game's compile goes through
 [ccache](https://ccache.dev) (`tools/macos_build.py --compiler-launcher
-ccache`), and the cache is kept on the runner profile's cache volume with
-[Namespace's cache action](https://namespace.so/docs/reference/github-actions/nscloud-cache-action).
+ccache`), and its cache and the SDL3 build are kept in the Actions cache from
+one run to the next. (Not on the runner profile's cache volume, which holds
+only Homebrew's downloads: Namespace commits a volume on the Mac that ran the
+job and copies it to its other Macs in the background, so the next job often
+starts without it.)
 A run recompiles only the source files its commit changed. A change to a
 header that every file includes recompiles everything, as does a new version
 of the compiler, and the build step then takes the minute and a half it took
@@ -314,8 +317,8 @@ builds the SDL3 release pinned by checksum in
 release Homebrew had on November 30, 2026) with the deployment target given
 beside it, 26.0, and otherwise as Homebrew builds its own. The result goes to
 `build/macos/sdl3`, and `HALO_MACOS_SDL_PREFIX` points the app build at it.
-The runner keeps that folder on its cache volume; it is rebuilt when the pin,
-the build options or the compiler change.
+CI keeps that folder from run to run; it is rebuilt when the pin, the build
+options or the compiler change.
 
 The DMG job fails if the finished app asks for more than macOS 26.0, so a new
 runner image or a new library cannot raise it unnoticed.

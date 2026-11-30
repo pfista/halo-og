@@ -7,11 +7,10 @@ name: macOS DMG
 #
 # This is the one job on the paid Mac runner, and it is a build, not a test
 # suite. It is kept to about a minute:
-# - the game image compiles through ccache, whose cache lives on the
-#   runner's cache volume, so a change recompiles only the files it touched
-#   (a header included everywhere still recompiles everything);
-# - SDL3 is built once for macOS 26 and kept on the same volume, as are the
-#   downloads;
+# - the game image compiles through ccache, whose cache is kept from run to
+#   run, so a change recompiles only the files it touched (a header included
+#   everywhere still recompiles everything);
+# - SDL3 is built once for macOS 26 and kept, as are the downloads;
 # - the only checks are of what a player would download and whether the
 #   compiled game runs under the Mac host. The other Apple tests in tools/
 #   are run by hand (docs/apple-build.md, "Validation");
@@ -68,17 +67,38 @@ jobs:
       CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@v4
-      # After the checkout, which empties the workspace. The folders are
-      # links into the runner profile's cache volume; all are under build/,
-      # which Git ignores, so the source tree still counts as clean.
-      - name: Kept between runs
+      # What is kept from run to run, all after the checkout, which empties
+      # the workspace, and all under build/, which Git ignores, so the source
+      # tree still counts as clean.
+      #
+      # Homebrew's downloads are on the runner profile's cache volume. A job
+      # only finds them when it lands on a Mac that already has a copy:
+      # Namespace commits a volume on the machine that ran the job and hands
+      # it to its other machines in the background. That is fine for a
+      # download and not for what follows, which decides whether this job
+      # takes one minute or three.
+      - name: Homebrew downloads
         uses: namespacelabs/nscloud-cache-action@v1
         with:
           cache: brew
+      - name: Compiler version
+        id: compiler
+        run: echo "id=$(clang --version | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      # The compiled objects, in the Actions cache: found by key whichever
+      # machine runs the job. A pull request starts from main's.
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-macos-${{ github.sha }}
+          restore-keys: ccache-macos-
+      # SDL3 as tools/macos_sdl.py builds it, and the archives it and
+      # Sparkle are unpacked from
+      - uses: actions/cache@v4
+        with:
           path: |
-            build/ccache
             build/macos/sdl3
             build/macos/downloads
+          key: macos-sdl-${{ steps.compiler.outputs.id }}-${{ hashFiles('port/macos/dependencies.json', 'tools/macos_sdl.py') }}
       - name: Public toolchain
         # The image has Homebrew's python3 and cmake; the last lines say
         # which, since nothing here pins them. ccache is its own macOS
