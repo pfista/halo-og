@@ -1225,20 +1225,20 @@
       18,
       76
      ],
-     "svg": "hud__bitmaps__combined__hud_reticles__0.svg",
-     "source_scale": 4,
+     "svg": "hud2_left_reticles__reticle_30.svg",
+     "source_scale": 1.2325,
      "source": [
-      0,
-      264
+      1.6947,
+      1.3866
      ],
      "clip": [
       0,
-      264,
-      72,
-      304
+      0,
+      26,
+      10
      ],
      "kind": "alpha",
-     "score": 0.486
+     "score": 0.991
     },
     {
      "xbox": [
@@ -1575,20 +1575,20 @@
       64,
       64
      ],
-     "svg": "hud__bitmaps__combined__hud_reticles__10.svg",
-     "source_scale": 4,
+     "svg": "hud2_left_reticles__reticle_25.svg",
+     "source_scale": 1.37061,
      "source": [
-      1,
-      0
+      -7.881,
+      -3.4265
      ],
      "clip": [
       0,
       0,
-      256,
-      256
+      71,
+      79
      ],
      "kind": "alpha",
-     "score": 0.763
+     "score": 0.975
     }
    ]
   },

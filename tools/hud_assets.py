@@ -130,9 +130,7 @@ MATCH = 0.25
 
 # the reticle redraws that match the Xbox's exactly (the same design, only
 # the strokes' weight differs), by the sheet and sequence they draw: cut from
-# the PC HUD sheet's drawing, each at that drawing's own scale. The covenant
-# gun turret's (sequence 12) and the small chevron (14) keep the redraws
-# layout chose: the sheet's drawing of them is heavier than the Xbox's.
+# the PC HUD sheet's drawing, each at that drawing's own scale
 RETICLES = {
     HUD + "combined\\hud_reticles": {
         0: "reticle_20.svg",   # assault rifle
@@ -145,7 +143,9 @@ RETICLES = {
         8: "reticle_19.svg",   # pistol
         9: "reticle_27.svg",   # rocket launcher, wraith mortar
         10: "reticle_23.svg",  # shotgun
+        12: "reticle_25.svg",  # covenant gun turret
         13: "reticle_16.svg",  # ghost gun
+        14: "reticle_30.svg",  # (no weapon's; a small chevron)
     },
     HUD + "sniper\\hud_reticles_scope": {
         0: "reticle_18.svg",   # sniper rifle
