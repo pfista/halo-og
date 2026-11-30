@@ -29,25 +29,40 @@ def structure(source, name):
 
 
 def production(source):
-    """The cached state setters, and what a draw binds: its textures and their samplers."""
+    """The cached state setters, and what a draw binds: its textures, their samplers and its vertex streams."""
     return "\n".join((
         between(source, "/* ---------- GL state cache", "/* ---------- vertical blank emulation */"),
         between(source, "/* ---------- per-draw state */", "static GLenum stencil_operation(DWORD operation)"),
+        *(block(source, signature) for signature in (
+            "static void stream_reserve(unsigned long size)",
+            "static unsigned long stream_upload(const void *data, unsigned long size)",
+            "static unsigned long stream_upload_swizzled(",
+            "static unsigned long index_upload(const void *data, unsigned long size)",
+            "static void attribute_format(",
+            "static BOOL stream_has_colors(",
+            "static void setup_streams(unsigned long first, unsigned long count)",
+            "static GLenum primitive_mode(D3DPRIMITIVETYPE type)",
+            "static WORD *quad_indices(",
+            "void WINAPI D3DDevice_End(void)",
+        )),
     ))
 
 
-def configuration():
+def configuration(source):
     header = HEADER.read_text()
-    return "\n".join(structure(header, name) for name in ("xgpu_texture_description", "xgpu_render_target"))
+    return "\n".join((
+        *(structure(header, name) for name in ("xgpu_texture_description", "xgpu_render_target")),
+        *(structure(source, name) for name in ("vertex_element", "vertex_shader_object")),
+    ))
 
 
 @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "C compiler required")
 class GlStateCacheTests(unittest.TestCase):
-    CASES = ("textures", "samplers")
+    CASES = ("textures", "samplers", "vertex-streams")
 
     def build(self, folder, name, code, defines):
         compiler = shutil.which("clang") or shutil.which("cc")
-        (folder / "config.inc").write_text(configuration())
+        (folder / "config.inc").write_text(configuration(SOURCE.read_text()))
         (folder / "under_test.inc").write_text(code)
         executable = folder / (name + (".exe" if sys.platform == "win32" else ""))
         sanitize = [] if sys.platform == "win32" else ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
@@ -104,6 +119,35 @@ class GlStateCacheTests(unittest.TestCase):
         self.assertEqual(code.count(whole), 1)
         code = code.replace(whole, "\tinputs[9] = 0;\n")
         self.assertIn("border colour", self.failure(code, [], "samplers"))
+
+
+    def test_vertex_arrays_that_would_draw_from_the_wrong_place_fail(self):
+        code = production(SOURCE.read_text())
+        for what, whole, broken, reported in (
+                ("the index buffer taken as bound in a vertex array just switched to",
+                 "\t\tglBindVertexArray(entry->vertex_array);\n"
+                 "\t\t/* (the index buffer's binding is the vertex array's) */\n"
+                 "\t\tgl_state.element_array_buffer = (GLuint)-1;\n\t}\n\tcurrent_vertex_array = entry;",
+                 "\t\tglBindVertexArray(entry->vertex_array);\n\t}\n\tcurrent_vertex_array = entry;",
+                 "no buffer is bound"),
+                ("a stream that moved within its buffer left where it was",
+                 "if (vertex_binding->buffer != buffer || vertex_binding->offset != offset || vertex_binding->stride != stride)",
+                 "if (vertex_binding->buffer != buffer || vertex_binding->stride != stride)",
+                 "reads other bytes"),
+                ("two layouts of the same attributes given one vertex array",
+                 "\tfor (index = 0; index < sizeof(*layout); index++)\n"
+                 "\t\thash = (hash ^ bytes[index]) * 16777619UL;\n"
+                 "\tbucket = &vertex_array_buckets[hash % VERTEX_ARRAY_BUCKET_COUNT];\n"
+                 "\tfor (entry = *bucket; entry; entry = entry->next)\n\t{\n"
+                 "\t\tif (entry->hash == hash && !memcmp(&entry->layout, layout, sizeof(*layout)))",
+                 "\thash = layout->enabled;\n"
+                 "\tbucket = &vertex_array_buckets[hash % VERTEX_ARRAY_BUCKET_COUNT];\n"
+                 "\tfor (entry = *bucket; entry; entry = entry->next)\n\t{\n"
+                 "\t\tif (entry->hash == hash)",
+                 "reads other bytes")):
+            with self.subTest(what=what):
+                self.assertEqual(code.count(whole), 1)
+                self.assertIn(reported, self.failure(code.replace(whole, broken), [], "vertex-streams"))
 
 
 if __name__ == "__main__":

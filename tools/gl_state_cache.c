@@ -102,12 +102,32 @@ static DWORD D3D__TextureState[D3DTSS_MAXSTAGES][D3DTSS_MAX];
 static struct { BOOL copy_image, border_clamp, anisotropy; } xgpu_capabilities;
 #endif
 
+/* small, so that a sequence fills and orphans them many times */
+enum { STREAM_BUFFER_SIZE = 8192, INDEX_BUFFER_SIZE = 1024 };
+
 static struct
 {
 	D3DBaseTexture *textures[D3DTSS_MAXSTAGES];
 	D3DPalette *palettes[D3DTSS_MAXSTAGES];
 	GLuint samplers[D3DTSS_MAXSTAGES];
+	struct vertex_shader_object *vertex_shader;
+	struct { DWORD data; UINT stride; } streams[16];
+	float attributes[XGPU_VERTEX_ATTRIBUTE_COUNT][4];
+	BOOL immediate_active;
+	D3DPRIMITIVETYPE immediate_type;
+	float *immediate_vertices;
+	unsigned long immediate_count;
+	GLuint stream_buffer, index_buffer;
+	unsigned long stream_offset, index_offset;
 } device;
+
+static struct { unsigned long mirrored_bytes, streamed_bytes; } stats;
+
+/* the Xbox's memory, which vertex streams are addresses in */
+enum { PHYSICAL_MEMORY_SIZE = 1 << 16 };
+static unsigned char physical_memory[PHYSICAL_MEMORY_SIZE];
+#undef PLATFORM_PHYSICAL_TO_VIRTUAL
+#define PLATFORM_PHYSICAL_TO_VIRTUAL(address) ((void *)(physical_memory + (address)))
 
 static float dword_to_float(DWORD value)
 {
@@ -132,6 +152,9 @@ enum { UNITS = 8, NAMES = 4096 };
 static struct
 {
 	unsigned long active_texture, bind_texture, bind_textures, bind_sampler, sampler_parameter, generated_samplers;
+	/* calls that describe a vertex layout, and calls that point one at buffers */
+	unsigned long vertex_layout, vertex_buffer, vertex_arrays;
+	unsigned long total;
 } calls;
 
 static struct
@@ -150,8 +173,47 @@ static struct
 		GLfloat floats[GL_TEXTURE_MAX_ANISOTROPY - GL_TEXTURE_LOD_BIAS + 1];
 		GLfloat border[4];
 	} sampler_objects[NAMES];
+	/* buffer objects' storage */
+	struct buffer_object
+	{
+		unsigned char *bytes;
+		size_t size;
+	} buffers[NAMES];
+	GLuint array_buffer;
+	/* vertex array objects: which attributes read arrays, how, and from where.
+	Desktop GL gives each attribute a format and a binding, and each binding
+	a buffer; glVertexAttribPointer gives an attribute a binding of its own. */
+	struct vertex_array_object
+	{
+		BOOL made;
+		unsigned long enabled;
+		struct
+		{
+			GLint size;
+			GLenum type;
+			GLboolean normalized, integer;
+			GLuint relative_offset, binding;
+		} attributes[XGPU_VERTEX_ATTRIBUTE_COUNT];
+		struct
+		{
+			GLuint buffer;
+			size_t offset;
+			GLsizei stride;
+		} bindings[XGPU_VERTEX_ATTRIBUTE_COUNT];
+		GLuint element_buffer;
+	} vertex_arrays[NAMES];
+	GLuint vertex_array;
+	/* what an attribute reads when no array feeds it */
+	struct
+	{
+		BOOL integer;
+		GLfloat value[4];
+	} generic[XGPU_VERTEX_ATTRIBUTE_COUNT];
 	GLuint next_name;
 } gl = { .next_name = 1 };
+
+/* called by each draw the renderer makes, with the offset of its indices or -1 */
+static void (*draw_check)(GLenum mode, GLsizei count, intptr_t index_offset);
 
 static int target_index(GLenum target)
 {
@@ -169,22 +231,203 @@ static void glEnable(GLenum capability) { (void)capability; }
 static void glDisable(GLenum capability) { (void)capability; }
 static void glUseProgram(GLuint program) { (void)program; }
 static void glBindFramebuffer(GLenum target, GLuint framebuffer) { (void)target; (void)framebuffer; }
-static void glBindBuffer(GLenum target, GLuint buffer) { (void)target; (void)buffer; }
-static void glEnableVertexAttribArray(GLuint index) { (void)index; }
-static void glDisableVertexAttribArray(GLuint index) { (void)index; }
+
+static struct vertex_array_object *bound_vertex_array(void)
+{
+	CHECK(gl.vertex_array && gl.vertex_arrays[gl.vertex_array].made, "no vertex array is bound");
+	return &gl.vertex_arrays[gl.vertex_array];
+}
+
+static void glGenVertexArrays(GLsizei count, GLuint *arrays)
+{
+	while (count--)
+	{
+		unsigned long index;
+
+		*arrays = new_name();
+		gl.vertex_arrays[*arrays].made = TRUE;
+		/* (each attribute starts on the binding of its own number) */
+		for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+			gl.vertex_arrays[*arrays].attributes[index].binding = (GLuint)index;
+		arrays++;
+		calls.vertex_arrays++;
+		calls.total++;
+	}
+}
+
+static void glBindVertexArray(GLuint array)
+{
+	CHECK(array < NAMES && gl.vertex_arrays[array].made, "vertex array %u was never made", array);
+	gl.vertex_array = array;
+	calls.total++;
+}
+
+static void glGenBuffers(GLsizei count, GLuint *buffers)
+{
+	while (count--)
+		*buffers++ = new_name();
+}
+
+static void glBindBuffer(GLenum target, GLuint buffer)
+{
+	CHECK(buffer < NAMES, "buffer %u", buffer);
+	if (target == GL_ARRAY_BUFFER)
+		gl.array_buffer = buffer;
+	else if (target == GL_ELEMENT_ARRAY_BUFFER)
+		/* (the index buffer's binding belongs to the vertex array) */
+		bound_vertex_array()->element_buffer = buffer;
+	else
+		CHECK(0, "buffer target %x", target);
+	calls.total++;
+}
+
+static struct buffer_object *bound_buffer(GLenum target)
+{
+	GLuint buffer = target == GL_ARRAY_BUFFER ? gl.array_buffer : bound_vertex_array()->element_buffer;
+
+	CHECK(target == GL_ARRAY_BUFFER || target == GL_ELEMENT_ARRAY_BUFFER, "buffer target %x", target);
+	CHECK(buffer, "no buffer is bound to %x", target);
+	return &gl.buffers[buffer];
+}
+
+/* new storage: what was there is gone */
+static void glBufferData(GLenum target, GLsizeiptr size, const void *data, GLenum usage)
+{
+	struct buffer_object *buffer = bound_buffer(target);
+
+	(void)usage;
+	CHECK(!data, "the renderer only allocates with glBufferData");
+	free(buffer->bytes);
+	buffer->bytes = calloc(1, (size_t)size);
+	buffer->size = (size_t)size;
+	calls.total++;
+}
+
+static void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void *data)
+{
+	struct buffer_object *buffer = bound_buffer(target);
+
+	CHECK(offset >= 0 && size >= 0 && (size_t)offset + (size_t)size <= buffer->size, "a write past a buffer's end");
+	memcpy(buffer->bytes + offset, data, (size_t)size);
+	calls.total++;
+}
+
+#ifdef HALO_ANDROID
+static void host_gl_buffer_write(unsigned int target, unsigned int offset, unsigned int size, const void *data)
+{
+	glBufferSubData(target, (GLintptr)offset, (GLsizeiptr)size, data);
+}
+#endif
+
+static void glEnableVertexAttribArray(GLuint index)
+{
+	bound_vertex_array()->enabled |= 1UL << index;
+	calls.vertex_layout++;
+	calls.total++;
+}
+
+static void glDisableVertexAttribArray(GLuint index)
+{
+	bound_vertex_array()->enabled &= ~(1UL << index);
+	calls.vertex_layout++;
+	calls.total++;
+}
+
+static void vertex_attribute_format(GLuint index, GLint size, GLenum type, GLboolean normalized, GLboolean integer,
+	GLuint relative_offset)
+{
+	struct vertex_array_object *array = bound_vertex_array();
+
+	CHECK(index < XGPU_VERTEX_ATTRIBUTE_COUNT, "attribute %u", index);
+	array->attributes[index].size = size;
+	array->attributes[index].type = type;
+	array->attributes[index].normalized = normalized;
+	array->attributes[index].integer = integer;
+	array->attributes[index].relative_offset = relative_offset;
+	calls.vertex_layout++;
+	calls.total++;
+}
+
+static void glVertexAttribFormat(GLuint index, GLint size, GLenum type, GLboolean normalized, GLuint relative_offset)
+{
+	vertex_attribute_format(index, size, type, normalized, GL_FALSE, relative_offset);
+}
+
+static void glVertexAttribIFormat(GLuint index, GLint size, GLenum type, GLuint relative_offset)
+{
+	vertex_attribute_format(index, size, type, GL_FALSE, GL_TRUE, relative_offset);
+}
+
+static void glVertexAttribBinding(GLuint index, GLuint binding)
+{
+	CHECK(index < XGPU_VERTEX_ATTRIBUTE_COUNT && binding < XGPU_VERTEX_ATTRIBUTE_COUNT, "attribute %u binding %u", index, binding);
+	bound_vertex_array()->attributes[index].binding = binding;
+	calls.vertex_layout++;
+	calls.total++;
+}
+
+static void glBindVertexBuffer(GLuint binding, GLuint buffer, GLintptr offset, GLsizei stride)
+{
+	struct vertex_array_object *array = bound_vertex_array();
+
+	CHECK(binding < XGPU_VERTEX_ATTRIBUTE_COUNT && buffer < NAMES && offset >= 0, "binding %u buffer %u", binding, buffer);
+	array->bindings[binding].buffer = buffer;
+	array->bindings[binding].offset = (size_t)offset;
+	array->bindings[binding].stride = stride;
+	calls.vertex_buffer++;
+	calls.total++;
+}
+
+/* (an attribute pointed the older way reads the array buffer through a binding of its own) */
+static void vertex_attribute_pointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLboolean integer,
+	GLsizei stride, const void *offset)
+{
+	struct vertex_array_object *array = bound_vertex_array();
+
+	vertex_attribute_format(index, size, type, normalized, integer, 0);
+	array->attributes[index].binding = index;
+	array->bindings[index].buffer = gl.array_buffer;
+	array->bindings[index].offset = (size_t)offset;
+	array->bindings[index].stride = stride;
+}
+
 static void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride,
 	const void *offset)
 {
-	(void)index; (void)size; (void)type; (void)normalized; (void)stride; (void)offset;
+	vertex_attribute_pointer(index, size, type, normalized, GL_FALSE, stride, offset);
 }
+
 static void glVertexAttribIPointer(GLuint index, GLint size, GLenum type, GLsizei stride, const void *offset)
 {
-	(void)index; (void)size; (void)type; (void)stride; (void)offset;
+	vertex_attribute_pointer(index, size, type, GL_FALSE, GL_TRUE, stride, offset);
 }
-static void glVertexAttrib4fv(GLuint index, const GLfloat *value) { (void)index; (void)value; }
+
+static void glVertexAttrib4fv(GLuint index, const GLfloat *value)
+{
+	gl.generic[index].integer = FALSE;
+	memcpy(gl.generic[index].value, value, sizeof(gl.generic[index].value));
+	calls.total++;
+}
+
 static void glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GLuint z, GLuint w)
 {
-	(void)index; (void)x; (void)y; (void)z; (void)w;
+	CHECK(!x && !y && !z && !w, "the renderer only sets the integer zero");
+	gl.generic[index].integer = TRUE;
+	calls.total++;
+}
+
+static void glDrawArrays(GLenum mode, GLint first, GLsizei count)
+{
+	CHECK(first == 0, "the renderer draws arrays from their start");
+	if (draw_check)
+		draw_check(mode, count, -1);
+}
+
+static void glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *offset)
+{
+	CHECK(type == GL_UNSIGNED_SHORT, "index type %x", type);
+	if (draw_check)
+		draw_check(mode, count, (intptr_t)offset);
 }
 
 static void glActiveTexture(GLenum unit)
@@ -353,6 +596,36 @@ static GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, G
 		xgpu_gl_state_invalidate();
 	}
 	return texture->name;
+}
+
+/* ---------- what a draw needs besides its streams */
+
+struct program_entry;
+static struct program_entry *prepare_draw(BOOL immediate) { (void)immediate; return (struct program_entry *)&device; }
+static void trace_draw(const char *kind, D3DPRIMITIVETYPE type, unsigned long count, const float *first_vertex)
+{
+	(void)kind; (void)type; (void)count; (void)first_vertex;
+}
+#define gl_check_errors(where) ((void)0)
+
+/* the vertex memory the renderer keeps a copy of in a buffer of its own
+(the mirror): here a buffer that holds all of it, for the streams a case says */
+enum { STREAM_REGION = 2048 };
+static GLuint mirror_buffer;
+static BOOL stream_mirrored[16];
+
+static BOOL mirror_range(unsigned long address, unsigned long size, GLuint *buffer, unsigned long *offset,
+	unsigned long *generation)
+{
+	unsigned long start = address - (unsigned long)(uintptr_t)physical_memory;
+
+	(void)generation;
+	CHECK(start < PHYSICAL_MEMORY_SIZE && size <= PHYSICAL_MEMORY_SIZE - start, "a stream outside memory");
+	if (!stream_mirrored[start / STREAM_REGION])
+		return FALSE;
+	*buffer = mirror_buffer;
+	*offset = start;
+	return TRUE;
 }
 
 #include "under_test.inc"
@@ -622,6 +895,319 @@ static void case_samplers(BOOL optional_features)
 		calls.sampler_parameter - parameters);
 }
 
+/* ---------- vertex streams
+
+Each attribute a draw's declaration feeds from a stream must read, vertex by
+vertex, the bytes the game has at that stream's vertices; the others read
+their constant. This reads through OpenGL as a draw would: the vertex
+array's attribute, its binding, the buffer's storage. */
+
+static struct vertex_shader_object declarations[6];
+
+static void element_add(struct vertex_shader_object *declaration, unsigned char reg, unsigned char stream,
+	unsigned char type, unsigned char bytes, unsigned short offset)
+{
+	struct vertex_element *element = &declaration->elements[declaration->element_count++];
+
+	element->reg = reg;
+	element->stream = stream;
+	element->type = type;
+	element->bytes = bytes;
+	element->offset = offset;
+	if (type == D3DVSDT_NORMPACKED3)
+		declaration->packed_mask |= 1UL << reg;
+}
+
+static void streams_initialize(void)
+{
+	GLuint array;
+	unsigned long index;
+
+	for (index = 0; index < PHYSICAL_MEMORY_SIZE; index++)
+		physical_memory[index] = (unsigned char)(index * 2654435761u >> 13);
+	glGenVertexArrays(1, &array);
+	glBindVertexArray(array);
+	glGenBuffers(1, &device.stream_buffer);
+	glGenBuffers(1, &device.index_buffer);
+	glGenBuffers(1, &mirror_buffer);
+	glBindBuffer(GL_ARRAY_BUFFER, mirror_buffer);
+	glBufferData(GL_ARRAY_BUFFER, PHYSICAL_MEMORY_SIZE, NULL, GL_STREAM_DRAW);
+	glBufferSubData(GL_ARRAY_BUFFER, 0, PHYSICAL_MEMORY_SIZE, physical_memory);
+	glBindBuffer(GL_ARRAY_BUFFER, device.stream_buffer);
+	glBufferData(GL_ARRAY_BUFFER, STREAM_BUFFER_SIZE, NULL, GL_STREAM_DRAW);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, device.index_buffer);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, INDEX_BUFFER_SIZE, NULL, GL_STREAM_DRAW);
+	xgpu_gl_state_invalidate();
+
+	/* a model's vertex: position, packed normal, colour, texture coordinates, node indices */
+	element_add(&declarations[0], 0, 0, D3DVSDT_FLOAT3, 12, 0);
+	element_add(&declarations[0], 1, 0, D3DVSDT_NORMPACKED3, 4, 12);
+	element_add(&declarations[0], 2, 0, D3DVSDT_D3DCOLOR, 4, 16);
+	element_add(&declarations[0], 3, 0, D3DVSDT_FLOAT2, 8, 20);
+	element_add(&declarations[0], 4, 0, D3DVSDT_SHORT2, 4, 28);
+	/* two streams: the second holds only texture coordinates */
+	element_add(&declarations[1], 0, 0, D3DVSDT_FLOAT3, 12, 0);
+	element_add(&declarations[1], 2, 0, D3DVSDT_D3DCOLOR, 4, 12);
+	element_add(&declarations[1], 3, 0, D3DVSDT_FLOAT2, 8, 16);
+	element_add(&declarations[1], 5, 1, D3DVSDT_FLOAT2, 8, 0);
+	element_add(&declarations[2], 0, 0, D3DVSDT_FLOAT4, 16, 0);
+	/* another declaration with the first one's layout */
+	declarations[3] = declarations[0];
+	element_add(&declarations[4], 0, 2, D3DVSDT_NORMSHORT3, 6, 0);
+	element_add(&declarations[4], 7, 2, D3DVSDT_PBYTE4, 4, 8);
+	element_add(&declarations[4], 9, 3, D3DVSDT_FLOAT1, 4, 0);
+	/* the first one's elements at other offsets: the same attributes, another layout */
+	element_add(&declarations[5], 0, 0, D3DVSDT_FLOAT3, 12, 4);
+	element_add(&declarations[5], 1, 0, D3DVSDT_NORMPACKED3, 4, 0);
+	element_add(&declarations[5], 2, 0, D3DVSDT_D3DCOLOR, 4, 28);
+	element_add(&declarations[5], 3, 0, D3DVSDT_FLOAT2, 8, 16);
+	element_add(&declarations[5], 4, 0, D3DVSDT_SHORT2, 4, 24);
+	for (index = 0; index < XGPU_VERTEX_ATTRIBUTE_COUNT; index++)
+		device.attributes[index][3] = 1.0f;
+}
+
+/* what an element's type is to OpenGL, stated apart from the renderer */
+static void expected_format(unsigned char type, GLint *size, GLenum *gl_type, GLboolean *normalized, GLboolean *integer,
+	unsigned long *bytes)
+{
+	*normalized = GL_FALSE;
+	*integer = GL_FALSE;
+	switch (type)
+	{
+	case D3DVSDT_FLOAT1: case D3DVSDT_FLOAT2: case D3DVSDT_FLOAT3: case D3DVSDT_FLOAT4:
+		*size = type - D3DVSDT_FLOAT1 + 1; *gl_type = GL_FLOAT; *bytes = 4 * (unsigned long)*size; break;
+	case D3DVSDT_D3DCOLOR:
+		/* desktop GL reads the colour's bytes in place as BGRA; ES reads RGBA, so the upload swaps red and blue */
+#ifdef HALO_ANDROID
+		*size = 4;
+#else
+		*size = GL_BGRA;
+#endif
+		*gl_type = GL_UNSIGNED_BYTE; *normalized = GL_TRUE; *bytes = 4; break;
+	case D3DVSDT_SHORT2: *size = 2; *gl_type = GL_SHORT; *bytes = 4; break;
+	case D3DVSDT_NORMSHORT3: *size = 3; *gl_type = GL_SHORT; *normalized = GL_TRUE; *bytes = 6; break;
+	case D3DVSDT_NORMPACKED3: *size = 1; *gl_type = GL_UNSIGNED_INT; *integer = GL_TRUE; *bytes = 4; break;
+	case D3DVSDT_PBYTE4: *size = 4; *gl_type = GL_UNSIGNED_BYTE; *normalized = GL_TRUE; *bytes = 4; break;
+	default: CHECK(0, "element type %u", type);
+	}
+}
+
+/* the bytes OpenGL would read for a vertex of an attribute */
+static const unsigned char *attribute_bytes(const char *what, unsigned long attribute, unsigned long vertex, unsigned long bytes)
+{
+	const struct vertex_array_object *array = bound_vertex_array();
+	GLuint binding = array->attributes[attribute].binding;
+	const struct buffer_object *buffer = &gl.buffers[array->bindings[binding].buffer];
+	size_t offset = array->bindings[binding].offset + array->attributes[attribute].relative_offset +
+		vertex * (size_t)array->bindings[binding].stride;
+
+	CHECK(array->bindings[binding].buffer && buffer->bytes, "%s: attribute %lu reads no buffer", what, attribute);
+	CHECK(offset + bytes <= buffer->size, "%s: attribute %lu reads past its buffer", what, attribute);
+	return buffer->bytes + offset;
+}
+
+static void check_streams(const char *what, unsigned long first, unsigned long count)
+{
+	const struct vertex_shader_object *declaration = device.vertex_shader;
+	const struct vertex_array_object *array = bound_vertex_array();
+	unsigned long attribute, index, vertex;
+
+	for (attribute = 0; attribute < XGPU_VERTEX_ATTRIBUTE_COUNT; attribute++)
+	{
+		const struct vertex_element *element = NULL;
+		GLint size;
+		GLenum type;
+		GLboolean normalized, integer;
+		unsigned long bytes;
+
+		for (index = 0; index < declaration->element_count; index++)
+		{
+			if (declaration->elements[index].reg == attribute && device.streams[declaration->elements[index].stream].data)
+				element = &declaration->elements[index];
+		}
+		if (!element)
+		{
+			CHECK(!(array->enabled & (1UL << attribute)), "%s: attribute %lu reads an array no stream feeds", what, attribute);
+			if (declaration->packed_mask & (1UL << attribute))
+				CHECK(gl.generic[attribute].integer, "%s: attribute %lu is not the integer zero", what, attribute);
+			else
+				CHECK(!gl.generic[attribute].integer && !memcmp(gl.generic[attribute].value, device.attributes[attribute],
+					sizeof(device.attributes[attribute])), "%s: attribute %lu constant", what, attribute);
+			continue;
+		}
+		expected_format(element->type, &size, &type, &normalized, &integer, &bytes);
+		CHECK(array->enabled & (1UL << attribute), "%s: attribute %lu reads no array", what, attribute);
+		CHECK(array->attributes[attribute].size == size && array->attributes[attribute].type == type &&
+			array->attributes[attribute].normalized == normalized && array->attributes[attribute].integer == integer,
+			"%s: attribute %lu format", what, attribute);
+		for (vertex = 0; vertex < count; vertex++)
+		{
+			const unsigned char *read = attribute_bytes(what, attribute, vertex, bytes);
+			unsigned char wanted[16];
+
+			memcpy(wanted, physical_memory + device.streams[element->stream].data +
+				(first + vertex) * device.streams[element->stream].stride + element->offset, bytes);
+#ifdef HALO_ANDROID
+			if (element->type == D3DVSDT_D3DCOLOR)
+			{
+				unsigned char blue = wanted[0];
+
+				wanted[0] = wanted[2];
+				wanted[2] = blue;
+			}
+#endif
+			CHECK(!memcmp(read, wanted, bytes), "%s: attribute %lu reads other bytes at vertex %lu", what, attribute, vertex);
+		}
+	}
+}
+
+static void stream_draw(const char *what, unsigned long declaration, unsigned long first, unsigned long count)
+{
+	device.vertex_shader = &declarations[declaration];
+	setup_streams(first, count);
+	check_streams(what, first, count);
+}
+
+/* an indexed draw's indices, uploaded: the bound vertex array must have them */
+static void index_draw(const char *what)
+{
+	WORD indices[12];
+	unsigned long index, count = 3 + random_below(10), offset;
+	const struct buffer_object *buffer;
+
+	for (index = 0; index < count; index++)
+		indices[index] = (WORD)random_below(65536);
+	offset = index_upload(indices, count * sizeof(WORD));
+	CHECK(bound_vertex_array()->element_buffer == device.index_buffer, "%s: the vertex array has index buffer %u", what,
+		bound_vertex_array()->element_buffer);
+	buffer = &gl.buffers[device.index_buffer];
+	CHECK(offset + count * sizeof(WORD) <= buffer->size && !memcmp(buffer->bytes + offset, indices, count * sizeof(WORD)),
+		"%s: indices", what);
+}
+
+static unsigned long immediate_draws;
+
+/* an immediate draw: every attribute is four floats of each vertex */
+static void immediate_check(GLenum mode, GLsizei count, intptr_t index_offset)
+{
+	unsigned long attribute, vertex;
+
+	(void)mode;
+	immediate_draws++;
+	for (attribute = 0; attribute < XGPU_VERTEX_ATTRIBUTE_COUNT; attribute++)
+	{
+		const struct vertex_array_object *array = bound_vertex_array();
+
+		CHECK(array->enabled & (1UL << attribute), "immediate: attribute %lu reads no array", attribute);
+		CHECK(array->attributes[attribute].size == 4 && array->attributes[attribute].type == GL_FLOAT &&
+			!array->attributes[attribute].integer, "immediate: attribute %lu format", attribute);
+		for (vertex = 0; vertex < device.immediate_count; vertex++)
+		{
+			CHECK(!memcmp(attribute_bytes("immediate", attribute, vertex, 16),
+				device.immediate_vertices + (vertex * XGPU_VERTEX_ATTRIBUTE_COUNT + attribute) * 4, 16),
+				"immediate: attribute %lu reads other bytes at vertex %lu", attribute, vertex);
+		}
+	}
+	if (index_offset >= 0)
+	{
+		/* quads, as two triangles each */
+		const struct buffer_object *buffer = &gl.buffers[bound_vertex_array()->element_buffer];
+		WORD first[6];
+
+		CHECK(bound_vertex_array()->element_buffer == device.index_buffer && count == (GLsizei)(device.immediate_count / 4 * 6),
+			"immediate: quad indices");
+		memcpy(first, buffer->bytes + index_offset, sizeof(first));
+		CHECK(first[0] == 0 && first[1] == 1 && first[2] == 2 && first[3] == 0 && first[4] == 2 && first[5] == 3,
+			"immediate: the first quad's triangles");
+	}
+}
+
+static void immediate_draw(void)
+{
+	static float vertices[8 * XGPU_VERTEX_ATTRIBUTE_COUNT * 4];
+	unsigned long index, drawn = immediate_draws;
+
+	device.immediate_count = 4 * (1 + random_below(2));
+	for (index = 0; index < device.immediate_count * XGPU_VERTEX_ATTRIBUTE_COUNT * 4; index++)
+		vertices[index] = (float)random_below(1000);
+	device.immediate_vertices = vertices;
+	device.immediate_type = random_below(2) ? D3DPT_QUADLIST : D3DPT_TRIANGLEFAN;
+	draw_check = immediate_check;
+	D3DDevice_End();
+	draw_check = NULL;
+	CHECK(immediate_draws == drawn + 1, "the immediate draw drew %lu times", immediate_draws - drawn);
+}
+
+static void streams_place(void)
+{
+	unsigned long stream;
+
+	for (stream = 0; stream < 4; stream++)
+	{
+		device.streams[stream].data = (DWORD)(stream * STREAM_REGION + 4 * random_below(4));
+		device.streams[stream].stride = stream == 0 ? 32 : stream == 1 ? 8 : stream == 2 ? 12 : 4;
+		stream_mirrored[stream] = random_below(2);
+	}
+	/* (a declaration drawn without one of its streams reads that attribute's constant) */
+	if (!random_below(5))
+		device.streams[1].data = 0;
+	if (!random_below(7))
+		device.streams[3].data = 0;
+}
+
+static void stream_sequence(unsigned long draws)
+{
+	unsigned long draw;
+
+	for (draw = 0; draw < draws; draw++)
+	{
+		if (!random_below(3))
+			streams_place();
+		if (!random_below(4))
+			device.attributes[random_below(XGPU_VERTEX_ATTRIBUTE_COUNT)][random_below(4)] = (float)random_below(8);
+		if (!random_below(60))
+			xgpu_gl_state_invalidate();
+		stream_draw("sequence", random_below(6), random_below(8), 1 + random_below(12));
+		if (!random_below(2))
+			index_draw("sequence");
+		if (!random_below(6))
+			immediate_draw();
+	}
+}
+
+static void case_vertex_streams(void)
+{
+	streams_initialize();
+	streams_place();
+	stream_sequence(40000);
+#ifndef HALO_ANDROID
+	{
+		/* every layout has been drawn: none is described to OpenGL again */
+		unsigned long layout = calls.vertex_layout, arrays = calls.vertex_arrays, total, stream;
+
+		CHECK(arrays > 4 && arrays < 32, "%lu vertex arrays", arrays);
+		stream_sequence(40000);
+		CHECK(calls.vertex_layout == layout && calls.vertex_arrays == arrays,
+			"layouts drawn before made %lu layout calls and %lu vertex arrays", calls.vertex_layout - layout,
+			calls.vertex_arrays - arrays);
+		/* a draw like the one before it changes nothing; one whose stream
+		starts elsewhere moves that stream's binding and no more */
+		for (stream = 0; stream < 4; stream++)
+		{
+			device.streams[stream].data = (DWORD)(stream * STREAM_REGION);
+			stream_mirrored[stream] = TRUE;
+		}
+		stream_draw("first of three", 1, 3, 5);
+		total = calls.total;
+		stream_draw("the same again", 1, 3, 5);
+		CHECK(calls.total == total, "a repeated draw made %lu calls", calls.total - total);
+		device.streams[1].data += 8;
+		stream_draw("one stream moved", 1, 3, 5);
+		CHECK(calls.total == total + 1 && calls.vertex_layout == layout, "a moved stream made %lu calls", calls.total - total);
+	}
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	CHECK(argc == 2, "usage: gl_state_cache <case>");
@@ -631,6 +1217,8 @@ int main(int argc, char **argv)
 		case_samplers(TRUE);
 	else if (!strcmp(argv[1], "samplers-without-extensions"))
 		case_samplers(FALSE);
+	else if (!strcmp(argv[1], "vertex-streams"))
+		case_vertex_streams();
 	else
 		CHECK(0, "unknown case %s", argv[1]);
 	return 0;
