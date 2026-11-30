@@ -167,6 +167,18 @@ static const struct config_setting config_settings[] =
 		"Sound effects and multiplayer announcer volume, 0.0 to 1.0." },
 	{ "audio.dialogue_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Unit and scripted dialogue volume, 0.0 to 1.0." },
+	{ "audio.reverb", _config_boolean, "false", "HALO_REVERB", _environment_value, _platform_all,
+		"Reverberate the world's sounds as the place the player is in does (the\n"
+		"maps' sound environments). The Xbox ran such a reverb; this one is\n"
+		"modelled, not measured against it, so false, the default, keeps the\n"
+		"sounds dry as before." },
+	{ "audio.muffling", _config_boolean, "false", "HALO_MUFFLING", _environment_value, _platform_all,
+		"Dull a sound that is behind a wall as well as making it quieter.\n"
+		"false, the default, only makes it quieter, as before." },
+	{ "audio.resampler", _config_string, "\"sinc\"", "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
+		"How sounds are converted to the output's sample rate: \"sinc\" (the\n"
+		"default) for band-limited interpolation, or \"linear\" for the\n"
+		"earlier, brighter and grittier conversion." },
 	{ "audio.timer_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Optional Performance Build timer recordings volume, 0.0 to 1.0." },
 	{ "audio.timer_countdown", _config_boolean, "true", NULL, _environment_value, _platform_all,
