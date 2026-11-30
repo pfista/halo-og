@@ -43,7 +43,11 @@ jobs:
       - name: Prepare dependencies
         run: python3 tools/macos_setup.py
       - name: Prepare installer tools
-        run: python3 -m pip install -r tools/macos-dmg-requirements.txt
+        # (the second line: a python3 that is Homebrew's, as in apple.yml)
+        run: |
+          command -v python3 && python3 --version
+          python3 -m pip install -r tools/macos-dmg-requirements.txt ||
+            python3 -m pip install --user --break-system-packages -r tools/macos-dmg-requirements.txt
       - name: Build app without bundled game data
         # Optimized and ad-hoc signed, with Halo's public update feed and key
         # embedded so a published build installs later releases. Run numbers

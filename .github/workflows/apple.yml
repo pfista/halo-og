@@ -59,7 +59,14 @@ jobs:
           python3 tools/macos_build.py --plugin-only
           python3 tools/ios_build.py --plugin-only
       - name: HUD fixture dependencies
-        run: python3 -m pip install Pillow
+        # On the Namespace image the first python3 on the path is Homebrew's,
+        # ahead of the one setup-python installs, and its pip installs only
+        # into a virtual environment or the user's own site. The second line
+        # is for that case; the tests below run with the same python3.
+        run: |
+          command -v python3 && python3 --version
+          python3 -m pip install Pillow ||
+            python3 -m pip install --user --break-system-packages Pillow
       - name: Shared HUD assets, settings and desktop OpenGL references
         run: |
           python3 -m unittest tools.test_hud_platform_build tools.test_hud_hires_pixels tools.test_hud_hires_tags tools.test_device_settings tools.test_menu_assets tools.test_text_hires tools.test_metal_text_atlas
