@@ -49,7 +49,7 @@ were diff-reviewed and remain unintegrated; their runtime behavior is unvalidate
 | `3304965653692fc2f4cbea84f1bea2bb7d0f2bdd` | Exclude test-harness repair for the deferred upstream lobby feature. |
 | `c3adcfe5bf917922d732f2551341b1ad00977867` | Exclude unrelated release-ZIP compression change from this core-fix port. |
 | `46edf53657227837bee89a98d5e25f265f929922` | Exclude PC pause menu/settings artwork and workflow. |
-| `2e3841ff7d7fe32647fe71014da51e2566f37f8e` | Exclude optional replacement shotgun-meter artwork alignment from the stock-HUD baseline. |
+| `2e3841ff7d7fe32647fe71014da51e2566f37f8e` | Excluded in October as optional replacement shotgun-meter artwork. Adopted on November 30, with Upres the default: see [Upres HUD](#upres-hud). |
 | `1a15a171ac7e030f108352c88b81d32ba6cccf9b` | Exclude vehicle-seat repair for unadopted unarmed-action rules; its failure mechanism is absent locally. |
 | `39350fb81fda3bdf08693961d4ff2cece603e7f3` | Exclude overhead-label/motion-sensor relationship changes. |
 | `ce77db8404ba8cbaa102da79c45462edfbfec697` | Exclude cryotube crash repair for unadopted unarmed-melee borrowing; the added helper is absent locally. |
@@ -415,6 +415,57 @@ there, and the log has no halt. Nobody played it.
 Not watched or heard: the new mixer by ear, bodies after a grenade on a second
 machine's screen, the halt screen itself, which needs a forced halt, and the
 OpenGL and Windows changes on a Windows, Linux or Android machine.
+
+### Upres HUD
+
+Taken on November 30 from the last group of OpenCE's CC0-era HUD work. Every
+row changes only what Asset Quality: Upres draws. Original draws the maps' own
+art as before, the game still sizes and places everything from its tags, and
+nothing is sent to other machines. The owner was shown each visual choice as a
+sheet with the Xbox original beside every candidate; the sheets are kept with
+the adoption research notes (`opence-upres-hud-2026-11-30`).
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Reticles | `9da2a45ff` | `9a311c146` | Adopted in part | Eleven reticles are the PC HUD sheet's own drawing, fitted to the Xbox sprite: the assault rifle's arcs were about twice as heavy as the Xbox's, and the rocket launcher's reticle had no Upres art. The Shade's and the small chevron keep the earlier redraw, which is closer to the Xbox's weight. |
+| Sniper reticle and zoom labels | `9da2a45ff`, part of `f8b3eecb3` | `df88e767a` | Adopted; labels written | The reticle is the PC sheet's circle. OpenCE set the 2x and 10x labels in Overpass; here each is outlined from its own texels in the map, as the fonts are. OpenCE's later rounded diamond is not taken: the Xbox sprite is a circle. |
+| Shotgun shell meter | `2e3841ff7` | `29bd67ff9` | Adopted | The Upres shells sat 8 Xbox pixels right of the Xbox's. Reverses the October exclusion. |
+| Buttons in game prompts and menu text | `c72962a73`, `775015e87`, part of `f8b3eecb3` | `042f8f4b7` | Adopted in another form | The Xbox tints one white oval with a cut-out letter. That stencil is redrawn inside the two message icon sheets, so tint, size and place stay the map's. A texture may now be drawn for only some of a sheet's sprites, over the sheet's own art enlarged by the game; OpenCE's placeholder bitmap and its new drawing code are not used. |
+| Button styles and their setting | `4773c351d`, `f80bd1521`, `c794406c2`, `e7d334c66` | — | Exclude | Separate coloured button pictures in three styles depart from the Xbox's tinted stencil, and the Gems pictures came as supplied artwork with no stated author. The row above covers what they were for. |
+| Trigger and thumbstick pictures | `5f4beed53` | — | Exclude | Supplied artwork with no stated author, lettered in a typeface that could not be identified. Those sprites are the map's own art, enlarged. |
+| Menu button keys | `c72962a73`, `775015e87` | `c7cb4913d` | Adopted | Redraws by saulob of the A, B, X and Y beside the menus' key labels and the smaller A and B. Their letters are drawn shapes placed where the map's are, not a typeface's. |
+| Labels, warnings and message pictures | `f8b3eecb3` | `67cdf51a7` | Adopted in another form | Ten sheets with no redraw are drawn from their own art enlarged four times with Catmull-Rom interpolation. Each is listed with its pixel checksum like any redraw, made once by a function both renderers share, and no picture of it is stored. |
+| Vehicle wrench and health outlines | `f8b3eecb3` | — | Defer | A sharp outline in place of the icon on the five campaign vehicle labels. It is a different shape from the Xbox icon and has not been seen in a campaign game here. |
+| Flashlight meter fill | `f8b3eecb3` | — | Exclude | OpenCE's fill is thinner and shorter than the Xbox's; Halo OG's matches the Xbox sheet. |
+| Health segment and bullet thresholds | `c40d7b22f`, `a56488379`, `be69b5abc`, `ebe691792`, part of `f8b3eecb3` | — | Defer | Halo OG's Upres health bar lights the right segments at every value tried, at 480 and 1440 lines on Metal; what remains is a faint speck or two beside the bar at some values. The fix reads thresholds unfiltered from a new texture channel and needs shader text for both OpenGL and Metal, so it waits for a change of its own. |
+| Asset Quality without a relaunch | `b9e393c00` | `e4896b00a` | Adopted in another form | The choice is taken up between frames, so one frame is drawn with one choice, and each renderer then asks again which bitmaps have a texture. On Metal a bitmap first drawn through its HUD texture now has its own pixels uploaded when it is next drawn as itself. |
+
+Validation on November 30, on an Apple M5 Max: the Mac guest builds, and
+`d3d8_gl.c`, `xbox_textures.c`, `hud_hires.c` and `port_config.c` compile in
+the guest-only OpenGL configuration. Forty-one of the 45 test modules that
+name a changed file pass; the other four (`test_metal_hud_hires_fixtures`,
+`test_metal_live_build_proof`, `test_metal_live_resolution` and
+`test_metal_native_draw_state`) fail the same way without these changes. New
+checks cover textures made with a bitmap's own art, the first mip level both
+renderers read it from, the frame boundary of Asset Quality, Metal uploading a
+bitmap's own pixels after its HUD texture stops standing for it, and the
+checksum and size of every listed bitmap against local English maps.
+
+Isolated Metal sessions on Blood Gulch CTF at 1440 and 480 lines showed the
+assault rifle's and pistol's reticles, the health bar at nine values, a
+vehicle prompt's button, and the reticle warnings sheet drawn from its
+enlarged art. Original uploaded no replacement picture. The menu walk passed
+on its five tours (35 screens) with the reworded help text, and Asset Quality
+was switched to Original and back in one session with the buttons and text
+following each time.
+
+Not done: the sniper rifle's and rocket launcher's reticles and the scope
+labels in a live game (the test player cannot be handed those weapons), the
+campaign vehicle labels and the other enlarged sheets on screen, any OpenGL
+run (Windows, Linux, Android), iPhone, split screen, and a comparison with an
+Xbox. The new PNGs drawn here (`sniper__hud_reticles_scope__0`,
+`hud_msg_icons__0`) used resvg-py; OpenCE's were drawn with rsvg-convert and
+are kept byte for byte.
 
 ## Desktop OpenGL lens flare visibility
 

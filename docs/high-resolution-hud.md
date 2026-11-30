@@ -2,29 +2,73 @@
 
 Choose **Settings → Game Settings → Video → Asset Quality**, then select
 **Original** or **Upres**. The same control is available through Game Settings in
-Pause. Accept saves the choice; Cancel discards it. Quit and reopen Halo to apply
-the saved choice. Upres is the default since 0.7; Original keeps the maps' own
-artwork.
+Pause. Accept saves the choice and the game draws with it from the next frame;
+Cancel discards it. Upres is the default since 0.7; Original keeps the maps'
+own artwork.
 
 The setting retains `display.high_res_hud` in `config.toml` as a legacy key, so
 an existing enabled HUD preference becomes Upres without a migration write.
-That one preference controls HUD redraws, scalable font glyphs and menu title
-artwork together. Both ANGLE and native
+That one preference controls HUD redraws, controller buttons, scalable font
+glyphs and menu title artwork together. Both ANGLE and native
 Metal on Mac, plus Linux, Windows, Android and iOS, use the same embedded assets
 and shared menu/save boundary. This
 changes local presentation, without changing simulation, gameplay or networking.
 
-Upres uses the existing 69 embedded HUD sheets in `port/assets/hud`:
-66 are eight times their original dimensions and three are four times. They
-cover shield/health and ammo meters, counters, panels, radar, reticles, waypoints,
-damage arrows and scope artwork. The game retains the original tag-based size,
-position and texture layout. Larger textures use linear filtering and mipmaps.
+Upres uses 71 embedded HUD sheets in `port/assets/hud`: 68 are eight times
+their original dimensions and three are four times. They cover shield/health
+and ammo meters, counters, panels, radar, reticles, waypoints, damage arrows and
+scope artwork. The game retains the original tag-based size, position and
+texture layout. Larger textures use linear filtering and mipmaps.
 
-These assets are hand-drawn SVG reconstructions of Halo PC HUD artwork, remapped
-and aligned to the Xbox sheets by `tools/hud_assets.py`. They are authored
-redraws, rather than recovered high-resolution Bungie originals. The original
-message artwork remains. PC scope labels that differ from Xbox and
-language-specific message artwork are deliberately excluded.
+These assets are hand-drawn SVG reconstructions of Halo PC HUD artwork by
+MrBruh, based on reference photos by Aerocatia, remapped and aligned to the
+Xbox sheets by `tools/hud_assets.py`. They are authored redraws, rather than
+recovered high-resolution Bungie originals.
+
+Eleven reticles are the PC HUD sheet's own drawing where it matches the Xbox
+sprite, each fitted to that sprite's size and place (OpenCE `9da2a45ff`): the
+assault rifle, pistol, shotgun, plasma pistol, plasma rifle, needler, rocket
+launcher and Wraith, Banshee, Ghost, the reticle with no weapon and the unused
+flamethrower's. The Shade's reticle and the small chevron keep the earlier
+redraw, which is closer to the Xbox's weight; the Warthog's and Scorpion's have
+no exact match on the sheet. The sniper rifle's sheet holds its reticle, the PC
+sheet's circle, and the scope's 2x and 10x labels. No redraw has those labels
+(the PC's say 2x and 8x), so each is outlined from its own texels in the map,
+the way the fonts are rebuilt; no typeface is used.
+
+## Controller buttons and sheets without a redraw
+
+`port/assets/buttons` holds eight more textures, made by
+`tools/button_assets.py` from redraws by saulob (OpenCE `c72962a73`,
+`775015e87`): the A, B, X and Y beside the menus' key labels, the smaller A and
+B of the dialogs, Pause and the settings pages, and the buttons of the two
+message icon sheets. The letters are drawn shapes fitted to the map's own
+letters, not a typeface's.
+
+In a game the Xbox draws a prompt's button from one white oval with the letter
+cut out, tinted with the colour the map gives that button. The Upres button is
+that same stencil redrawn inside the sheet the game already draws, so its tint,
+size and place stay the map's. OpenCE's separate coloured button pictures, its
+three button styles and its trigger and thumbstick pictures are not used.
+
+The message icon sheets also hold pictures and words that have no redraw. A
+texture drawn for only some of a sheet's sprites is laid over the sheet's own
+art, which the game enlarges when it first draws the sheet. Ten sheets have no
+redraw at all and are drawn from their own art enlarged four times with
+Catmull-Rom interpolation (adapted from OpenCE `f8b3eecb3`): the five campaign
+vehicle labels, the warnings under the reticle and the remaining message
+pictures. This straightens edges a little; it adds no detail. None of the
+maps' art is stored in the game's files, and each of these textures is still
+made only for a bitmap with the expected pixel checksum.
+
+Before and after, from a live game on Metal at 1440 lines:
+
+![Reticles in Original, Upres before and Upres now](images/upres-hud-reticles.png)
+
+![Buttons in a prompt and in the menus, before and now](images/upres-hud-buttons.png)
+
+What was taken from OpenCE, what was left out and why, and what was checked
+are in [the fidelity policy](xbox-fidelity.md#upres-hud).
 
 ## Fonts and menu artwork
 
@@ -77,8 +121,10 @@ themselves is planned. Asset provenance and license notices are in
 No upstream menu definitions, navigation, PC menu layout or postgame report
 redraws are imported. The postgame report retains its original panel and layout;
 its text follows the same optional font substitution as other text using the
-supported tags. Changing the option requires a relaunch so all replacements
-remain consistent throughout the session.
+supported tags. The game takes up an accepted choice between frames, so every
+replacement in a frame belongs to one choice: each renderer then asks again
+which bitmaps have a texture, and keeps the textures it has already made
+(adapted from OpenCE `b9e393c00`).
 
 Only a bitmap with the expected original dimensions and pixel checksum can use
 its replacement. Modified or localized bitmaps retain their own artwork. A
