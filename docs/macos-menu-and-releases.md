@@ -13,7 +13,10 @@ template PDF.
 ## GitHub Actions DMG
 
 The [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)
-builds on relevant `main` pushes and manual runs. It produces the
+builds on relevant `main` pushes and manual runs, on a Namespace Mac runner
+that only the repository's owner can start
+([who can start the Mac jobs](apple-build.md#who-can-start-the-mac-jobs)). It
+produces the
 `halo-macos-arm64-dmg` artifact with the DMG, installation notes, build provenance
 and checksums. Use [player installation](playtesting.md#mac) for download/run
 instructions. Artifacts expire after 14 days.

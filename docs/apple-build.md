@@ -204,6 +204,50 @@ The UI check requires a WindowServer session. For the iPhone compiler/runtime
 path, also run `ios_build.py --plugin-only` and `test_ios_runtime.py` from `tools/`.
 Check [Apple CI](../.github/workflows/apple.yml) for the current automated suite.
 
+### Who can start the Mac jobs
+
+The Mac jobs run on a [Namespace](https://namespace.so) runner, the profile
+`namespace-profile-macos`, which is paid for from the owner's Namespace
+account. This repository is public, so they are set up to start only for the
+owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
+everyone.
+
+Four jobs use the Mac runner: `runtime` in `apple.yml`, `dmg` in
+`macos-dmg.yml`, and the Mac leg of the matrix in `community-packages.yml` and
+`community-toolchain.yml`. Each has the same condition, and starts only when
+all of these hold:
+
+- the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
+  a runner they do not have;
+- the person who caused the run, and the person who started or re-ran it, is
+  the repository's owner;
+- for a pull request, its branch is in this repository, not in a fork.
+
+Otherwise `runtime` and `dmg` are skipped, and the two matrix jobs run without
+their Mac leg. A skipped job counts as passed.
+
+The condition lives in the workflow files, and a pull request from a fork can
+change those files. What stops that is a repository setting, not the files:
+**Settings, Actions, General, Approval for running fork pull request
+workflows** is set to **Require approval for all external contributors**. No
+workflow runs for a pull request from outside the repository until the owner
+approves it. Before approving one, read its changes to `.github/workflows`: a
+changed `runs-on` or a removed `if` there is what would reach the Mac runner.
+
+Only the owner has write access today. For anyone later given write access,
+the condition skips the Mac jobs on their pushes and manual runs, since they
+are not the owner. It does not stop them deliberately: a person who can push a
+branch can also push a changed workflow file. Write access is trust with the
+runner.
+
+To check the setting:
+
+```sh
+gh api repos/pfista/halo-og/actions/permissions/fork-pr-contributor-approval
+```
+
+It should print `all_external_contributors`.
+
 Real gameplay, rendering and multiplayer probes require separately supplied
 maps, fresh output folders and isolated saves. Use the
 [Mac performance guide](../port/macos/README.md#performance-checks),

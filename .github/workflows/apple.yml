@@ -27,7 +27,19 @@ jobs:
   runtime:
     # ARM64 guest probes execute on Apple Silicon. These tests use authored
     # fixtures and public dependencies; no maps, Xbox SDK or signing account.
-    runs-on: macos-26
+    #
+    # The Mac runner is Namespace's, paid for by the repository's owner, so
+    # only the owner starts it: their pushes, their pull requests from branches
+    # of this repository and their manual runs or re-runs. Anything else,
+    # a pull request from a fork included, skips the job. See
+    # docs/apple-build.md, "Who can start the Mac jobs".
+    if: >-
+      ${{ github.repository == 'pfista/halo-og' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: namespace-profile-macos
     timeout-minutes: 30
     env:
       HALO_MACOS_LLVM_BIN: /opt/homebrew/opt/llvm@22/bin
