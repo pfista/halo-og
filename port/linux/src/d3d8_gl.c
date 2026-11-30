@@ -311,6 +311,9 @@ struct render_target_entry
 	struct render_target_entry *next_in_bucket;
 	struct xgpu_render_target target;
 	unsigned long last_rendered;
+	/* render_target_write_serial at its latest draw or clear (bind_targets):
+	differs from what was noted earlier once it has been drawn into since */
+	unsigned long long written;
 };
 
 /* every draw looks up its targets and whether its textures are render
@@ -1096,7 +1099,8 @@ static void screen_render_targets_retire(long old_width)
 }
 #endif
 
-struct xgpu_render_target *xgpu_render_target_find(unsigned long data)
+/* the color target with this physical address that was drawn into latest */
+static struct render_target_entry *render_target_find(unsigned long data)
 {
 	struct render_target_entry *entry, *best = NULL;
 
@@ -1105,7 +1109,14 @@ struct xgpu_render_target *xgpu_render_target_find(unsigned long data)
 		if (entry->target.data == data && !entry->target.depth && (!best || entry->last_rendered > best->last_rendered))
 			best = entry;
 	}
-	return best ? &best->target : NULL;
+	return best;
+}
+
+struct xgpu_render_target *xgpu_render_target_find(unsigned long data)
+{
+	struct render_target_entry *entry = render_target_find(data);
+
+	return entry ? &entry->target : NULL;
 }
 
 static GLuint framebuffer_get(GLuint color, GLuint depth)
@@ -1136,6 +1147,10 @@ static GLuint framebuffer_get(GLuint color, GLuint depth)
 	return entry->framebuffer;
 }
 
+/* counts the draws and clears into color targets (render_target_entry.written).
+64 bits: a busy frame adds thousands, and 32 would come round within the hour. */
+static unsigned long long render_target_write_serial;
+
 /* the pixels per unit of the bound targets (render_target_get) */
 static float target_scale[2] = { 1.0f, 1.0f };
 
@@ -1157,7 +1172,12 @@ static BOOL bind_targets(BOOL *has_depth)
 	if (!color && !depth)
 		return FALSE;
 	if (color)
+	{
 		color->last_rendered = device.frame + 1;
+		/* (every draw and clear binds its targets here, and nothing else
+		changes a target's pixels: mip_composite_get relies on that) */
+		color->written = ++render_target_write_serial;
+	}
 	/* viewports and clears are in the targets' units (render_target_get) */
 	target_scale[0] = color ? color->target.scale[0] : depth->target.scale[0];
 	target_scale[1] = color ? color->target.scale[1] : depth->target.scale[1];
@@ -2606,13 +2626,23 @@ static void configure_sampler(int stage, BOOL mipmapped, BOOL hires)
 The game renders some textures one mip level at a time, each level being a
 surface of its own (the water's ripple map). Sampling such a texture needs
 every level in one GL texture, so the levels' render targets are copied into
-a mipmapped composite whenever it is bound. */
+a mipmapped composite. Every draw of the water binds it, on some maps (a30)
+more than once a frame, so the copies (and the mipmaps of the levels the game
+did not render) are made again only once one of the levels' targets has been
+drawn into or cleared since they were last made. */
+
+#define MIP_COMPOSITE_LEVELS 16
 
 struct mip_composite
 {
 	struct mip_composite *next;
 	unsigned long data, width, height, levels;
 	GLuint texture;
+	/* the levels last copied, and each one's target's texture and write
+	serial (render_target_entry.written) then */
+	unsigned long rendered_levels;
+	GLuint level_sources[MIP_COMPOSITE_LEVELS];
+	unsigned long long level_written[MIP_COMPOSITE_LEVELS];
 };
 
 static struct mip_composite *mip_composites;
@@ -2649,7 +2679,9 @@ static void copy_level_by_blit(GLuint source, GLuint destination, GLint level, G
 static GLuint mip_composite_get(const struct xgpu_texture_description *description, unsigned long data)
 {
 	struct mip_composite *composite;
+	struct render_target_entry *targets[MIP_COMPOSITE_LEVELS];
 	unsigned long level, rendered_levels = 0;
+	BOOL changed;
 
 	for (composite = mip_composites; composite; composite = composite->next)
 	{
@@ -2677,34 +2709,58 @@ static GLuint mip_composite_get(const struct xgpu_texture_description *descripti
 
 			glTexImage2D(GL_TEXTURE_2D, (GLint)level, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
 		}
+		/* (nothing copied yet: no number of levels matches) */
+		composite->rendered_levels = ~0UL;
 		composite->next = mip_composites;
 		mip_composites = composite;
 	}
-	for (level = 0; level < description->levels; level++)
+	/* the levels the game has rendered, from the largest down */
+	for (level = 0; level < description->levels && level < MIP_COMPOSITE_LEVELS; level++)
 	{
 		unsigned long width = description->width >> level ? description->width >> level : 1;
 		unsigned long height = description->height >> level ? description->height >> level : 1;
-		struct xgpu_render_target *target =
-			xgpu_render_target_find(data + xgpu_texture_level_offset(description, level));
+		struct render_target_entry *entry = render_target_find(data + xgpu_texture_level_offset(description, level));
 
-		if (!target || target->width != width || target->height != height ||
-			target->gl_width != width || target->gl_height != height)
+		if (!entry || entry->target.width != width || entry->target.height != height ||
+			entry->target.gl_width != width || entry->target.gl_height != height)
 			break;
+		targets[level] = entry;
+		rendered_levels++;
+	}
+	changed = rendered_levels != composite->rendered_levels;
+	for (level = 0; level < rendered_levels && !changed; level++)
+	{
+		changed = targets[level]->target.texture != composite->level_sources[level] ||
+			targets[level]->written != composite->level_written[level];
+	}
+#if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
+	/* (a captured frame records every copy it depends on) */
+	changed = TRUE;
+#endif
+	if (!changed)
+		return composite->texture;
+	composite->rendered_levels = rendered_levels;
+	for (level = 0; level < rendered_levels; level++)
+	{
+		struct xgpu_render_target *target = &targets[level]->target;
+		GLsizei width = (GLsizei)target->width, height = (GLsizei)target->height;
+
+		composite->level_sources[level] = target->texture;
+		composite->level_written[level] = targets[level]->written;
 #ifdef HALO_ANDROID
 		if (!xgpu_capabilities.copy_image)
 		{
-			copy_level_by_blit(target->texture, composite->texture, (GLint)level, (GLsizei)width, (GLsizei)height);
+			copy_level_by_blit(target->texture, composite->texture, (GLint)level, width, height);
 		}
 		else
 #endif
 		{
 			glCopyImageSubData(target->texture, GL_TEXTURE_2D, 0, 0, 0, 0,
-				composite->texture, GL_TEXTURE_2D, (GLint)level, 0, 0, 0, (GLsizei)width, (GLsizei)height, 1);
+				composite->texture, GL_TEXTURE_2D, (GLint)level, 0, 0, 0, width, height, 1);
 #if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
-			metal_frame_copy(target->texture, composite->texture, (GLint)level, (GLsizei)width, (GLsizei)height, FALSE);
+			metal_frame_copy(target->texture, composite->texture, (GLint)level, width, height, FALSE);
 #endif
 		}
-		rendered_levels++;
 	}
 	glBindTexture(GL_TEXTURE_2D, composite->texture);
 	/* levels the game did not render come from the ones it did */

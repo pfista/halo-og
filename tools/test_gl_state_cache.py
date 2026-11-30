@@ -36,6 +36,13 @@ def production(source):
         source = source.replace(lookup, lookup + "\tvertex_array_lookups++;\n")
     return "\n".join((
         between(source, "/* ---------- GL state cache", "/* ---------- vertical blank emulation */"),
+        # The render targets: finding one, and binding a draw's or a clear's.
+        between(source, "struct render_target_entry\n{", "/* ---------- the device */"),
+        block(source, "static struct render_target_entry *render_target_get(const D3DSurface *surface)"),
+        block(source, "static struct render_target_entry *render_target_find(unsigned long data)"),
+        block(source, "struct xgpu_render_target *xgpu_render_target_find(unsigned long data)"),
+        "static unsigned long long render_target_write_serial;",
+        block(source, "static BOOL bind_targets(BOOL *has_depth)"),
         between(source, "/* ---------- per-draw state */", "static GLenum stencil_operation(DWORD operation)"),
         *(block(source, signature) for signature in (
             "static void stream_reserve(unsigned long size)",
@@ -62,7 +69,7 @@ def configuration(source):
 
 @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "C compiler required")
 class GlStateCacheTests(unittest.TestCase):
-    CASES = ("textures", "samplers", "vertex-streams")
+    CASES = ("textures", "samplers", "vertex-streams", "rendered-levels")
 
     def build(self, folder, name, code, defines):
         compiler = shutil.which("clang") or shutil.which("cc")
@@ -98,7 +105,7 @@ class GlStateCacheTests(unittest.TestCase):
 
     def test_gles_renderer(self):
         self.run_cases(production(SOURCE.read_text()), ["-DHALO_ANDROID=1"],
-                       (*self.CASES, "samplers-without-extensions"))
+                       (*self.CASES, "samplers-without-extensions", "rendered-levels-by-blit"))
 
     def test_a_texture_bound_as_it_is_found_fails(self):
         # The order this replaced: each stage's texture bound as soon as it was found.
@@ -163,6 +170,14 @@ class GlStateCacheTests(unittest.TestCase):
             with self.subTest(what=what):
                 self.assertEqual(code.count(whole), 1)
                 self.assertIn(reported, self.failure(code.replace(whole, broken), [], "vertex-streams"))
+
+
+    def test_a_rendered_texture_left_as_it_was_after_a_level_was_drawn_into_fails(self):
+        # A level's surface drawn into without that being noted leaves the bound texture behind it.
+        code = production(SOURCE.read_text())
+        noted = "\t\tcolor->written = ++render_target_write_serial;\n"
+        self.assertEqual(code.count(noted), 1)
+        self.assertIn("its surface", self.failure(code.replace(noted, ""), [], "rendered-levels"))
 
 
 if __name__ == "__main__":

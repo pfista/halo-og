@@ -69,6 +69,7 @@ enum
 	GL_DRAW_FRAMEBUFFER_BINDING, GL_COLOR_ATTACHMENT0, GL_COLOR_BUFFER_BIT, GL_SCISSOR_TEST,
 	GL_ARRAY_BUFFER = 0x400, GL_ELEMENT_ARRAY_BUFFER, GL_STREAM_DRAW,
 	GL_FLOAT = 0x500, GL_UNSIGNED_INT, GL_UNSIGNED_BYTE, GL_SHORT, GL_UNSIGNED_SHORT, GL_RGBA, GL_RGBA8,
+	GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8,
 #ifndef HALO_ANDROID
 	GL_BGRA,
 #endif
@@ -119,7 +120,14 @@ static struct
 	unsigned long immediate_count;
 	GLuint stream_buffer, index_buffer;
 	unsigned long stream_offset, index_offset;
+	D3DSurface *render_target, *depth_stencil;
+	unsigned long frame;
 } device;
+
+/* the screen, for the render targets that are its size (none here) */
+enum { SCREEN_HEIGHT = 480, SECONDARY_TARGET_WIDTH = 320, SECONDARY_TARGET_HEIGHT = 240 };
+static float screen_scale[2] = { 1.0f, 1.0f }, target_scale[2] = { 1.0f, 1.0f };
+static long halo_screen_width(void) { return 640; }
 
 static struct { unsigned long mirrored_bytes, streamed_bytes; } stats;
 
@@ -152,6 +160,8 @@ enum { UNITS = 8, NAMES = 4096 };
 static struct
 {
 	unsigned long active_texture, bind_texture, bind_textures, bind_sampler, sampler_parameter, generated_samplers;
+	/* copies of a level into another texture, and mipmap generations */
+	unsigned long level_copies, mipmaps;
 	/* calls that describe a vertex layout, and calls that point one at buffers */
 	unsigned long vertex_layout, vertex_buffer, vertex_arrays;
 	unsigned long total;
@@ -165,6 +175,13 @@ static struct
 	GLuint samplers[UNITS];
 	/* the target a texture was made for */
 	GLenum texture_target[NAMES];
+	/* what each level of a texture holds: a number that every draw into it,
+	copy and mipmap generation changes, standing for its pixels */
+	unsigned long texture_contents[NAMES][16];
+	GLint texture_base_level[NAMES];
+	/* framebuffers: the texture level each one draws into or is read from */
+	struct { GLuint texture; GLint level; } framebuffers[NAMES];
+	GLuint read_framebuffer, draw_framebuffer;
 	/* each sampler object's parameters, by GL_TEXTURE_MIN_FILTER and so on */
 	struct sampler_object
 	{
@@ -230,7 +247,14 @@ static GLuint new_name(void)
 static void glEnable(GLenum capability) { (void)capability; }
 static void glDisable(GLenum capability) { (void)capability; }
 static void glUseProgram(GLuint program) { (void)program; }
-static void glBindFramebuffer(GLenum target, GLuint framebuffer) { (void)target; (void)framebuffer; }
+static void glBindFramebuffer(GLenum target, GLuint framebuffer)
+{
+	CHECK(framebuffer < NAMES, "framebuffer %u", framebuffer);
+	if (target != GL_DRAW_FRAMEBUFFER)
+		gl.read_framebuffer = framebuffer;
+	if (target != GL_READ_FRAMEBUFFER)
+		gl.draw_framebuffer = framebuffer;
+}
 
 static struct vertex_array_object *bound_vertex_array(void)
 {
@@ -533,40 +557,95 @@ static void glSamplerParameterfv(GLuint sampler, GLenum name, const GLfloat *val
 	calls.sampler_parameter++;
 }
 
-static void glTexParameteri(GLenum target, GLenum name, GLint value) { (void)target; (void)name; (void)value; }
+/* what one level's contents become when a smaller level is made from them */
+static unsigned long contents_reduced(unsigned long contents, unsigned long levels_down)
+{
+	return contents * 31 + levels_down;
+}
+
+static void glTexParameteri(GLenum target, GLenum name, GLint value)
+{
+	if (name == GL_TEXTURE_BASE_LEVEL)
+		gl.texture_base_level[gl.textures[gl.active_unit][target_index(target)]] = value;
+}
+
 static void glTexImage2D(GLenum target, GLint level, GLint format, GLsizei width, GLsizei height, GLint border,
 	GLenum source_format, GLenum type, const void *pixels)
 {
-	(void)target; (void)level; (void)format; (void)width; (void)height; (void)border; (void)source_format;
-	(void)type; (void)pixels;
+	(void)format; (void)width; (void)height; (void)border; (void)source_format; (void)type; (void)pixels;
+	CHECK(level >= 0 && level < 16, "level %d", level);
+	/* (new storage, holding nothing) */
+	gl.texture_contents[gl.textures[gl.active_unit][target_index(target)]][level] = 0;
 }
-static void glGenerateMipmap(GLenum target) { (void)target; }
+
+/* every level below the base level, from the base level */
+static void glGenerateMipmap(GLenum target)
+{
+	GLuint texture = gl.textures[gl.active_unit][target_index(target)];
+	GLint level, base = gl.texture_base_level[texture];
+
+	CHECK(texture, "no texture to make mipmaps of");
+	for (level = base + 1; level < 16; level++)
+		gl.texture_contents[texture][level] = contents_reduced(gl.texture_contents[texture][base], (unsigned long)(level - base));
+	calls.mipmaps++;
+}
+
 static void glCopyImageSubData(GLuint source, GLenum source_target, GLint source_level, GLint source_x, GLint source_y,
 	GLint source_z, GLuint destination, GLenum destination_target, GLint destination_level, GLint x, GLint y, GLint z,
 	GLsizei width, GLsizei height, GLsizei depth)
 {
-	(void)source; (void)source_target; (void)source_level; (void)source_x; (void)source_y; (void)source_z;
-	(void)destination; (void)destination_target; (void)destination_level; (void)x; (void)y; (void)z;
-	(void)width; (void)height; (void)depth;
+	(void)source_target; (void)source_x; (void)source_y; (void)source_z; (void)destination_target; (void)x; (void)y;
+	(void)z; (void)width; (void)height; (void)depth;
+	CHECK(source && source < NAMES && destination && destination < NAMES && source_level >= 0 && source_level < 16 &&
+		destination_level >= 0 && destination_level < 16, "a copy between textures %u and %u", source, destination);
+	gl.texture_contents[destination][destination_level] = gl.texture_contents[source][source_level];
+	calls.level_copies++;
 }
+
+/* (a framebuffer for a color texture is known by the texture's name here) */
+static GLuint framebuffer_get(GLuint color, GLuint depth)
+{
+	(void)depth;
+	if (color)
+	{
+		gl.framebuffers[color].texture = color;
+		gl.framebuffers[color].level = 0;
+	}
+	return color;
+}
+
 #ifdef HALO_ANDROID
-static void glGetIntegerv(GLenum name, GLint *value) { (void)name; *value = 0; }
+static void glGetIntegerv(GLenum name, GLint *value)
+{
+	*value = name == GL_READ_FRAMEBUFFER_BINDING ? (GLint)gl.read_framebuffer :
+		name == GL_DRAW_FRAMEBUFFER_BINDING ? (GLint)gl.draw_framebuffer : 0;
+}
+
 static void glGenFramebuffers(GLsizei count, GLuint *framebuffers)
 {
 	while (count--)
 		*framebuffers++ = new_name();
 }
+
 static void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum texture_target, GLuint texture, GLint level)
 {
-	(void)target; (void)attachment; (void)texture_target; (void)texture; (void)level;
+	GLuint framebuffer = target == GL_READ_FRAMEBUFFER ? gl.read_framebuffer : gl.draw_framebuffer;
+
+	(void)attachment; (void)texture_target;
+	gl.framebuffers[framebuffer].texture = texture;
+	gl.framebuffers[framebuffer].level = level;
 }
+
 static void glBlitFramebuffer(GLint x0, GLint y0, GLint x1, GLint y1, GLint destination_x0, GLint destination_y0,
 	GLint destination_x1, GLint destination_y1, GLbitfield mask, GLenum filter)
 {
 	(void)x0; (void)y0; (void)x1; (void)y1; (void)destination_x0; (void)destination_y0; (void)destination_x1;
 	(void)destination_y1; (void)mask; (void)filter;
+	CHECK(gl.framebuffers[gl.read_framebuffer].texture && gl.framebuffers[gl.draw_framebuffer].texture, "a blit without textures");
+	gl.texture_contents[gl.framebuffers[gl.draw_framebuffer].texture][gl.framebuffers[gl.draw_framebuffer].level] =
+		gl.texture_contents[gl.framebuffers[gl.read_framebuffer].texture][gl.framebuffers[gl.read_framebuffer].level];
+	calls.level_copies++;
 }
-static GLuint framebuffer_get(GLuint color, GLuint depth) { (void)depth; return color; }
 #endif
 
 /* ---------- the game's textures */
@@ -590,17 +669,35 @@ static struct game_texture
 
 static void xgpu_gl_state_invalidate(void);
 
-static struct xgpu_render_target *xgpu_render_target_find(unsigned long data) { (void)data; return NULL; }
+/* a texture the game renders, each of its levels a surface of its own (the
+water's ripple map): the texture's and its largest level's address are the
+same, and the smaller levels follow */
+enum { RENDERED_TEXTURE_FORMAT = 0x7700, RENDERED_SIZE = 64, RENDERED_LEVELS = 5, RENDERED_ADDRESS = 0x8000, RENDERED_LEVEL_BYTES = 0x1000 };
+static D3DBaseTexture rendered_texture = { .Data = RENDERED_ADDRESS, .Format = RENDERED_TEXTURE_FORMAT };
+static D3DSurface rendered_levels[RENDERED_LEVELS];
+
 static unsigned long xgpu_texture_level_offset(const struct xgpu_texture_description *description, unsigned long level)
 {
-	(void)description; (void)level;
-	return 0;
+	(void)description;
+	return level * RENDERED_LEVEL_BYTES;
 }
 
 static void xgpu_texture_describe(DWORD format, DWORD size, struct xgpu_texture_description *description)
 {
-	(void)format; (void)size;
+	(void)size;
 	memset(description, 0, sizeof(*description));
+	if (format == RENDERED_TEXTURE_FORMAT)
+	{
+		description->width = description->height = RENDERED_SIZE;
+		description->levels = RENDERED_LEVELS;
+	}
+}
+
+/* (a surface's Size is its width, and it is square) */
+static void surface_dimensions(const D3DSurface *surface, unsigned long *width, unsigned long *height, BOOL *depth)
+{
+	*width = *height = surface->Size;
+	*depth = FALSE;
 }
 
 static GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *target,
@@ -1313,6 +1410,116 @@ static void case_vertex_streams(void)
 #endif
 }
 
+/* ---------- a texture rendered a level at a time
+
+Bound as a texture, it must hold what its levels' surfaces hold at that
+moment, and below the last level the game renders, what mipmaps of that
+level would be: whether or not it was put together again for this bind. */
+
+static unsigned long draw_serial;
+
+/* a draw or a clear into one of the levels: the renderer binds its targets, then OpenGL writes */
+static void rendered_level_draw(unsigned long level)
+{
+	BOOL has_depth;
+
+	device.render_target = &rendered_levels[level];
+	device.depth_stencil = NULL;
+	CHECK(bind_targets(&has_depth), "no target for level %lu", level);
+	CHECK(gl.framebuffers[gl.draw_framebuffer].texture, "nothing to draw into");
+	gl.texture_contents[gl.framebuffers[gl.draw_framebuffer].texture][0] = ++draw_serial;
+}
+
+static void rendered_texture_bind(const char *what, unsigned long rendered)
+{
+	struct nv2a_pixel_shader_key key;
+	float texture_scale[4][4];
+	DWORD texture_lod_bias[4];
+	unsigned long level;
+	GLuint bound;
+
+	memset(&key, 0, sizeof(key));
+	device.textures[1] = &rendered_texture;
+	D3D__RenderState[D3DRS_PSTEXTUREMODES] = 1u << 5;
+	bind_textures(&key, texture_scale, texture_lod_bias);
+	bound = gl.textures[1][0];
+	CHECK(bound && key.sampler_type[1] == _xgpu_sampler_2d, "%s: nothing bound", what);
+	for (level = 0; level < RENDERED_LEVELS; level++)
+	{
+		/* (a level the game does not render comes from the smallest one it does) */
+		unsigned long source = level < rendered ? level : rendered - 1;
+		unsigned long wanted = gl.texture_contents[xgpu_render_target_find(rendered_levels[source].Data)->texture][0];
+
+		if (level >= rendered)
+			wanted = contents_reduced(wanted, level - source);
+		CHECK(gl.texture_contents[bound][level] == wanted, "%s: level %lu holds %lu, its surface %lu", what, level,
+			gl.texture_contents[bound][level], wanted);
+	}
+}
+
+static void case_rendered_levels(BOOL copy_image)
+{
+	unsigned long level, rendered = 3, draw, copies, mipmaps, binds_unchanged = 0, binds = 0;
+	BOOL drawn = TRUE;
+
+	textures_initialize();
+	glGenSamplers(D3DTSS_MAXSTAGES, device.samplers);
+#ifdef HALO_ANDROID
+	/* (OpenGL ES 3.0 and 3.1 without the extension copy a level by a blit) */
+	xgpu_capabilities.copy_image = copy_image;
+#else
+	(void)copy_image;
+#endif
+	for (level = 0; level < RENDERED_LEVELS; level++)
+	{
+		rendered_levels[level].Data = RENDERED_ADDRESS + level * RENDERED_LEVEL_BYTES;
+		rendered_levels[level].Size = RENDERED_SIZE >> level;
+	}
+	/* the game renders the three largest levels at first */
+	for (level = 0; level < rendered; level++)
+		rendered_level_draw(level);
+	for (draw = 0; draw < 20000; draw++)
+	{
+		switch (random_below(8))
+		{
+		case 0: case 1:
+			rendered_level_draw(random_below(rendered));
+			drawn = TRUE;
+			break;
+		case 2:
+			/* a level rendered for the first time (then all of them) */
+			if (rendered < RENDERED_LEVELS && !random_below(200))
+			{
+				rendered_level_draw(rendered++);
+				drawn = TRUE;
+			}
+			break;
+		case 3:
+			if (!random_below(20))
+				xgpu_gl_state_invalidate();
+			break;
+		default:
+			copies = calls.level_copies;
+			mipmaps = calls.mipmaps;
+			rendered_texture_bind("sequence", rendered);
+			binds++;
+			if (!drawn)
+			{
+				/* nothing drawn into a level since the last bind: nothing to put together */
+				CHECK(calls.level_copies == copies && calls.mipmaps == mipmaps,
+					"an unchanged texture was put together again (%lu copies)", calls.level_copies - copies);
+				binds_unchanged++;
+			}
+			else
+				CHECK(calls.level_copies == copies + rendered, "%lu copies for %lu levels", calls.level_copies - copies, rendered);
+			drawn = FALSE;
+			break;
+		}
+	}
+	CHECK(rendered == RENDERED_LEVELS && binds_unchanged > binds / 4, "%lu levels, %lu of %lu binds unchanged", rendered,
+		binds_unchanged, binds);
+}
+
 int main(int argc, char **argv)
 {
 	CHECK(argc == 2, "usage: gl_state_cache <case>");
@@ -1324,6 +1531,10 @@ int main(int argc, char **argv)
 		case_samplers(FALSE);
 	else if (!strcmp(argv[1], "vertex-streams"))
 		case_vertex_streams();
+	else if (!strcmp(argv[1], "rendered-levels"))
+		case_rendered_levels(TRUE);
+	else if (!strcmp(argv[1], "rendered-levels-by-blit"))
+		case_rendered_levels(FALSE);
 	else
 		CHECK(0, "unknown case %s", argv[1]);
 	return 0;
