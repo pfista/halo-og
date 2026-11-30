@@ -25,7 +25,7 @@ parser.add_argument(
 parser.add_argument(
     "--compiler-launcher",
     metavar="BINARY",
-    help="a program that runs each compile, such as ccache "
+    help="a program that runs each compile, such as ccache: the game's, and SDL's for Android "
     "(links and the Android host's few units run the compiler directly)",
 )
 parser.add_argument(
