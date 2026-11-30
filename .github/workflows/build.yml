@@ -166,6 +166,15 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The image has an Android NDK too, and configure.py writes every
+      # port's rules: finding one, it would clone SDL for the Android build,
+      # half a minute for a build this job never runs. Empty hides it.
+      ANDROID_NDK_HOME: ''
+      ANDROID_NDK_ROOT: ''
+      ANDROID_NDK: ''
+      ANDROID_HOME: ''
+      ANDROID_SDK_ROOT: ''
     steps:
       - name: Install the toolchain
         shell: pwsh
