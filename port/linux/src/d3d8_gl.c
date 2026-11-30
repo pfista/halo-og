@@ -461,10 +461,14 @@ struct gl_device
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 	struct flare_query_batch flare_batches[FLARE_BATCH_COUNT];
 	unsigned flare_read_bank, flare_write_bank, flare_sealed_banks;
-	unsigned long long flare_tests_ended[LENS_FLARE_OCCLUSION_SLOT_COUNT];
-	unsigned long long flare_tests_counted[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 	GLuint flare_pixels[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 #endif
+#endif
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	/* per flare slot: how many tests have ended in it, and which of them
+	the count it now gives is from (halo_flare_visibility.h) */
+	unsigned long long flare_tests_ended[LENS_FLARE_OCCLUSION_SLOT_COUNT];
+	unsigned long long flare_tests_counted[LENS_FLARE_OCCLUSION_SLOT_COUNT];
 #endif
 
 	unsigned long frame;
@@ -1702,7 +1706,7 @@ void WINAPI D3DDevice_InsertCallback(D3DCALLBACKTYPE type, D3DCALLBACK callback,
 
 /* ---------- visibility (occlusion) tests */
 
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 unsigned long long xgpu_visibility_tests_ended(unsigned long index)
 {
 	return device.flare_tests_ended[index];
@@ -1712,7 +1716,9 @@ unsigned long long xgpu_visibility_test_counted(unsigned long index)
 {
 	return device.flare_tests_counted[index];
 }
+#endif
 
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 /* The query a test that begins now runs on: the next of the frame's bank, or
 0 while every bank waits for the GPU or this one is full (the test then runs
 on the scratch query and its count is dropped). */
@@ -1823,6 +1829,10 @@ HRESULT WINAPI D3DDevice_EndVisibilityTest(DWORD index)
 		return S_OK;
 	device.visibility_test_active = FALSE;
 	index %= VISIBILITY_TEST_SLOTS;
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		device.flare_tests_ended[index]++;
+#endif
 #ifdef HALO_ANDROID
 	if (xgpu_capabilities.atomic_counters)
 	{
@@ -1841,10 +1851,6 @@ HRESULT WINAPI D3DDevice_EndVisibilityTest(DWORD index)
 	or the screen's alike */
 	device.query_area[index] = target_scale[0] * target_scale[1];
 #ifndef HALO_ANDROID
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
-	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
-		device.flare_tests_ended[index]++;
-#endif
 	if (device.visibility_results)
 	{
 		device.query_pending[index] = TRUE;
@@ -1950,6 +1956,10 @@ HRESULT WINAPI D3DDevice_GetVisibilityTestResult(DWORD index, UINT *result, ULON
 		/* reading the buffer waits for the draws that counted */
 		samples = host_gl_read_buffer_word(device.visibility_counters,
 			(unsigned int)(device.counter_of_slot[index] * sizeof(GLuint)));
+#ifdef HALO_GL_FLARE_OWNERSHIP
+		if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+			device.flare_tests_counted[index] = device.flare_tests_ended[index];
+#endif
 		if (result)
 			*result = samples;
 		return S_OK;
@@ -1994,10 +2004,11 @@ HRESULT WINAPI D3DDevice_GetVisibilityTestResult(DWORD index, UINT *result, ULON
 		samples = VISIBILITY_ALL_SAMPLES;
 #else
 	samples = visibility_unscaled(samples, device.query_area[index]);
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#endif
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	/* (read at once, the count is the slot's latest test's) */
 	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
 		device.flare_tests_counted[index] = device.flare_tests_ended[index];
-#endif
 #endif
 	if (result)
 		*result = samples;

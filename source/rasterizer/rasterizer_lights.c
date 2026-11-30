@@ -358,7 +358,7 @@ static struct rasterizer_lens_flare_submit_parameters local_lens_flare_parameter
 static long local_lens_flare_count = 0;
 extern short global_screenshot_count;
 
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 /* OpenCE 6f1a31d6 and cdd43c65. Keep the result of an asynchronous query
    with the flare and split-screen pane that submitted it. */
 enum
@@ -451,7 +451,7 @@ static byte *lens_flare_occlusion_test_results_get(
 		[lens_flare_parameters->compressed_window_index & _lens_flare_window_index_mask];
 }
 
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 /* port: the occlusion test of the flare at lens_flare_index in the frame's
 list: its slot (above), the one it had if it has one, else one no flare has
 been tested in for a while; else LENS_FLARE_OCCLUSION_UNREAD_INDEX */
@@ -609,7 +609,7 @@ void rasterizer_lights_reset_for_new_map(
 		sizeof(local_lens_flare_occlusion_test_results));
 	memset(local_lens_flare_occlusion_test_results2, 0, sizeof(local_lens_flare_occlusion_test_results2));
 	local_lens_flare_count = 0;
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 	memset(lens_flare_occlusion_slots, 0, sizeof(lens_flare_occlusion_slots));
 #endif
 
@@ -663,7 +663,7 @@ void rasterizer_lens_flare_submit(
 					lens_flare_parameters_get((short)local_lens_flare_count++);
 
 				memcpy(lens_flare_parameters, parameters, sizeof(*lens_flare_parameters));
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 				local_lens_flare_occlusion_tests[local_lens_flare_count-1]= NONE;
 #endif
 
@@ -744,7 +744,7 @@ void rasterizer_lights_begin_for_new_frame(
 
 			if (lens_flare_parameters->internal__occlusion_pixels>0)
 			{
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 				long visible_pixels= lens_flare_occlusion_visible_pixels(lens_flare_index);
 				long occlusion_pixels= lens_flare_parameters->internal__occlusion_pixels;
 				if (visible_pixels==NONE)
@@ -799,7 +799,7 @@ void rasterizer_lights_begin_for_new_frame(
 
 		local_lens_flare_count= 0;
 	}
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 	lens_flare_occlusion_frame++;
 #endif
 
@@ -968,14 +968,14 @@ void rasterizer_lens_flares_submit_occlusion_tests(
 					break;
 				}
 
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 				local_lens_flare_occlusion_tests[lens_flare_index] = lens_flare_occlusion_test_index(lens_flare_index);
 #endif
 				lens_flare_parameters->internal__occlusion_pixels =
 					rasterizer_widget_submit_occlusion_test(
 						&occlusion_point,
 						occlusion_radius,
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+#ifdef HALO_GL_FLARE_OWNERSHIP
 						local_lens_flare_occlusion_tests[lens_flare_index]);
 #else
 						lens_flare_index);
