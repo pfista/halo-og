@@ -1231,6 +1231,33 @@ static BOOL bind_targets(BOOL *has_depth)
 
 /* ---------- device creation */
 
+#ifdef HALO_ANDROID
+/* How indexed draws are given their base vertex: glDrawElementsBaseVertex is
+OpenGL ES 3.2's, and ANGLE and many Android drivers report 3.0 or 3.1 and
+offer it as an extension, under another name. The renderer calls the pointer
+it has, so that becomes the extension's. Returns where it comes from; with
+"none", each indexed draw rebases and uploads its indices. */
+static const char *base_vertex_select(BOOL es32)
+{
+	xgpu_capabilities.base_vertex = es32 && halo_glDrawElementsBaseVertex != NULL;
+	if (xgpu_capabilities.base_vertex)
+		return "core";
+	if (host_gl_has_extension("GL_EXT_draw_elements_base_vertex") && halo_glDrawElementsBaseVertexEXT)
+	{
+		halo_glDrawElementsBaseVertex = halo_glDrawElementsBaseVertexEXT;
+		xgpu_capabilities.base_vertex = TRUE;
+		return "GL_EXT_draw_elements_base_vertex";
+	}
+	if (host_gl_has_extension("GL_OES_draw_elements_base_vertex") && halo_glDrawElementsBaseVertexOES)
+	{
+		halo_glDrawElementsBaseVertex = halo_glDrawElementsBaseVertexOES;
+		xgpu_capabilities.base_vertex = TRUE;
+		return "GL_OES_draw_elements_base_vertex";
+	}
+	return "none";
+}
+#endif
+
 static void gl_initialize(void)
 {
 	GLint major = 0, minor = 0;
@@ -1248,6 +1275,7 @@ static void gl_initialize(void)
 #ifdef HALO_ANDROID
 	{
 		BOOL es32 = major > 3 || (major == 3 && minor >= 2);
+		const char *base_vertex_source;
 
 		/* clip control is emulated in the vertex shader (nv2a_vsh.c) */
 		xgpu_capabilities.copy_image = es32 || host_gl_has_extension("GL_EXT_copy_image") ||
@@ -1255,7 +1283,7 @@ static void gl_initialize(void)
 		xgpu_capabilities.border_clamp = es32 || host_gl_has_extension("GL_EXT_texture_border_clamp") ||
 			host_gl_has_extension("GL_OES_texture_border_clamp");
 		xgpu_capabilities.anisotropy = host_gl_has_extension("GL_EXT_texture_filter_anisotropic");
-		xgpu_capabilities.base_vertex = es32;
+		base_vertex_source = base_vertex_select(es32);
 		xgpu_capabilities.shading_language = major > 3 || (major == 3 && minor >= 1) ? "310 es" : "300 es";
 		if (major > 3 || (major == 3 && minor >= 1))
 		{
@@ -1268,9 +1296,11 @@ static void gl_initialize(void)
 			(host_gl_has_extension("GL_EXT_texture_compression_dxt1") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt3") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt5"));
-		platform_log("OpenGL ES %d.%d: copy image %d, border clamp %d, anisotropy %d, S3TC %d, sample counting %d",
+		platform_log("OpenGL ES %d.%d: copy image %d, border clamp %d, anisotropy %d, S3TC %d, sample counting %d, "
+			"base vertex %d (%s)",
 			(int)major, (int)minor, xgpu_capabilities.copy_image, xgpu_capabilities.border_clamp,
-			xgpu_capabilities.anisotropy, xgpu_capabilities.s3tc, xgpu_capabilities.atomic_counters);
+			xgpu_capabilities.anisotropy, xgpu_capabilities.s3tc, xgpu_capabilities.atomic_counters,
+			xgpu_capabilities.base_vertex, base_vertex_source);
 	}
 #else
 	if (config_boolean("debug.gl_debug"))

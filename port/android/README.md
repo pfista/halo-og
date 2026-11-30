@@ -251,8 +251,11 @@ functions of OpenGL ES 3.2 if they are available:
 - The upload changes the byte order of `D3DCOLOR` vertex attributes.
 - Dynamic vertex and index data goes into a ring of three buffers, one for
   each frame. On Mali, other methods used too much memory.
-- On OpenGL ES 3.2, indexed draws use a base vertex. Before 3.2, the CPU
-  changes the indices.
+- On OpenGL ES 3.2, indexed draws use a base vertex. So do 3.0 and 3.1 where
+  the driver lists `GL_EXT_draw_elements_base_vertex` or
+  `GL_OES_draw_elements_base_vertex`. Without any of them the CPU changes
+  the indices and uploads them at each draw. The log line "OpenGL ES ...
+  base vertex" says which is used.
 - On OpenGL ES 3.1 and later, the visibility tests (lens flares) count
   samples with an atomic counter, as the NV2A did. OpenGL ES 3.0 tells only
   if a sample is visible. The GPU copies the counters at the end of each
