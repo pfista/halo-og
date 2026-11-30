@@ -577,9 +577,12 @@ def generate_android_build(n: Writer, sln: Any) -> None:
 
     # SDL's own files go through the --compiler-launcher too: they are the
     # same from one build to the next, and compiling them is most of a
-    # minute on a four-core machine.
+    # minute on a four-core machine. Without SDL's precompiled header, which
+    # ccache will not cache a compile that uses; the library comes out the
+    # same, byte for byte, either way.
     launcher = compile_launcher(sln).strip()
-    sdl_launcher = f"-DCMAKE_C_COMPILER_LAUNCHER={launcher} -DCMAKE_CXX_COMPILER_LAUNCHER={launcher} " if launcher else ""
+    sdl_launcher = (f"-DCMAKE_C_COMPILER_LAUNCHER={launcher} -DCMAKE_CXX_COMPILER_LAUNCHER={launcher} "
+                    "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON " if launcher else "")
     n.rule(
         name="android_sdl3",
         command=(f"cmake -S {SDL_DIR} -B {sdl_build} -G Ninja "
