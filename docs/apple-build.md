@@ -167,7 +167,8 @@ Generated game binaries stay under `build/` and must not be committed. The
 [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)
 builds a separate downloadable artifact from the committed source and public
 dependencies, with no game data or private SDK inputs. It audits the bundle
-before packaging and retains the DMG artifact for 14 days. This CI download is
+before packaging and retains the DMG artifact for 14 days (3 for a pull
+request's). This CI download is
 separate from the Developer ID and Sparkle release process. Manual testing
 publication can promote those audited CI outputs to a GitHub prerelease with
 tagged direct download links, without personal signing credentials or game data.
@@ -204,7 +205,41 @@ python3 tools/test_macos_menu.py --check-ui
 
 The UI check requires a WindowServer session. For the iPhone compiler/runtime
 path, also run `ios_build.py --plugin-only` and `test_ios_runtime.py` from `tools/`.
-Check [Apple CI](../.github/workflows/apple.yml) for the current automated suite.
+
+These are run by hand, before a change that touches what they cover. CI runs
+only the few listed under [What CI does on the Mac](#what-ci-does-on-the-mac).
+
+### What CI does on the Mac
+
+One job, `dmg` in [`macos-dmg.yml`](../.github/workflows/macos-dmg.yml),
+builds the Mac app and its DMG. It runs for a pull request that changes
+`source/`, `port/`, `tools/` or `configure.py`, so a change that breaks the Mac
+build is caught before it merges, and for `main`, whose DMG is the one a
+testing release publishes. The DMG is an artifact of every run.
+
+It is a build, not a test suite. The owner pays for the runner by the minute,
+and testing is mostly done by playing. The checks it keeps are the ones about
+what a player downloads and whether the game runs at all:
+
+| Check | What a failure would mean |
+| --- | --- |
+| Package rules (`test_macos_native_package`, `test_macos_dmg`, `test_macos_menu.ReleaseBoundary`, `test_community_packages`, `test_macos_content_tools`) | The app or DMG holds something it must not, or is signed in the wrong order |
+| `tools/test_macos_release_updates.py` | The app reads the list of releases wrongly and offers no update, or the wrong one |
+| `tools/test_macos_runtime.py --standalone` | Code compiled the way the game is does not load or run under the Mac host |
+| The audit of the finished DMG, in the workflow | A broken signature, a wrong architecture or a missing update key |
+
+To stay near a minute, the game's compile goes through
+[ccache](https://ccache.dev) (`tools/macos_build.py --compiler-launcher
+ccache`), and the cache is kept on the runner profile's cache volume with
+[Namespace's cache action](https://namespace.so/docs/reference/github-actions/nscloud-cache-action).
+A run recompiles only the source files its commit changed. A change to a
+header that every file includes recompiles everything, as does a new version
+of the compiler.
+
+The iPhone app is not built in CI. Build it on your own Mac
+([iPhone guide](../port/ios/README.md#build)). Nothing in CI compiles the
+iPhone game image or app, so a change that breaks only the iPhone build shows
+when someone next builds it.
 
 ### Who can start the Mac jobs
 
@@ -214,10 +249,9 @@ account. This repository is public, so they are set up to start only for the
 owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
 everyone.
 
-Four jobs use the Mac runner: `runtime` in `apple.yml`, `dmg` in
-`macos-dmg.yml`, and the Mac leg of the matrix in `community-packages.yml` and
-`community-toolchain.yml`. Each has the same condition, and starts only when
-all of these hold:
+Two jobs use the Mac runner: `dmg` in `macos-dmg.yml`, and the Mac leg of the
+matrix in `community-toolchain.yml`, a workflow that runs only when started by
+hand. Each has the same condition, and starts only when all of these hold:
 
 - the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
   a runner they do not have;
@@ -225,8 +259,8 @@ all of these hold:
   the repository's owner;
 - for a pull request, its branch is in this repository, not in a fork.
 
-Otherwise `runtime` and `dmg` are skipped, and the two matrix jobs run without
-their Mac leg. A skipped job counts as passed.
+Otherwise `dmg` is skipped, and the matrix job runs without its Mac leg. A
+skipped job counts as passed.
 
 The condition lives in the workflow files, and a pull request from a fork can
 change those files. What stops that is a repository setting, not the files:
@@ -271,10 +305,9 @@ offered a build that needs macOS 27 and stays on the last one that runs
 there. A build for an older macOS needs an SDL3 built for it, chosen with
 `HALO_MACOS_SDL_PREFIX`.
 
-The DMG job's last step passes only on `main`: it checks the build against
-the public source identity, which exists only there. A manual run on another
-branch fails at that step after the DMG is built and audited, and its message
-prints the app's `Info.plist`, `LSMinimumSystemVersion` included.
+Only `main`'s builds carry the public source identity that release discovery
+compares, and the DMG job's last step requires it there. A pull request's or
+another branch's build has none, and the step checks that it is absent.
 
 Real gameplay, rendering and multiplayer probes require separately supplied
 maps, fresh output folders and isolated saves. Use the

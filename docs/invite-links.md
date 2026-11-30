@@ -40,8 +40,8 @@ The Android lifecycle check requires a JDK and executes the production Java
 writer and launcher methods. Linux additionally launches a temporary harmless
 probe through `gio` to verify desktop `Exec` parsing. Windows registers a
 disposable test scheme and opens its probe through `ShellExecute`, then removes
-the test registration. The Build and Apple CI jobs run the applicable checks
-on their native runners.
+the test registration. CI does not run these; run them on the platform you
+changed.
 
 For actual iOS URI delivery, build the simulator host and run:
 
