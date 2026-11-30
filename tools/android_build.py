@@ -201,6 +201,14 @@ def _musl_sources() -> List[Path]:
     return sources
 
 
+def _compiler_version(command: List[Any]) -> Optional[bytes]:
+    """What a compiler says its version is, or None when it cannot be asked."""
+    try:
+        return subprocess.check_output([str(part) for part in command], stderr=subprocess.STDOUT)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def guest_compile_launcher(sln: Any, guest_cc: str, native_metal: bool) -> str:
     """What a guest source file's compile command starts with: the
     --compiler-launcher, told what it cannot see for itself, or nothing.
@@ -221,13 +229,11 @@ def guest_compile_launcher(sln: Any, guest_cc: str, native_metal: bool) -> str:
     launcher = compile_launcher(sln)
     if not launcher:
         return ""
-    identity = hashlib.sha256()
-    try:
-        identity.update(subprocess.check_output([*shlex.split(guest_cc), "--version"], stderr=subprocess.STDOUT))
-    except (OSError, subprocess.CalledProcessError) as error:
-        print(f"Guest compiles go without {launcher.strip()}: cannot ask {guest_cc} for its version ({error})",
-              file=sys.stderr)
+    version = _compiler_version([*shlex.split(guest_cc), "--version"])
+    if version is None:
+        print(f"Guest compiles go without {launcher.strip()}: cannot ask {guest_cc} for its version", file=sys.stderr)
         return ""
+    identity = hashlib.sha256(version)
     parts = [Path("tools/guest_cc.py"), Path("tools/android_asm_convert.py")]
     if native_metal:
         parts += [Path(shlex.split(guest_cc)[0]), Path("port/macos/compiler/guest_rebase.cpp")]
@@ -583,9 +589,14 @@ def generate_android_build(n: Writer, sln: Any) -> None:
     launcher = compile_launcher(sln).strip()
     sdl_launcher = (f"-DCMAKE_C_COMPILER_LAUNCHER={launcher} -DCMAKE_CXX_COMPILER_LAUNCHER={launcher} "
                     "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON " if launcher else "")
+    # ccache knows a compiler by its size and time, and the NDK's clang has a
+    # different time on each of GitHub's runners: nothing cached on one was
+    # found on the next. Its version stands in.
+    ndk_version = _compiler_version([ndk_bin / "clang", "--version"]) if launcher else None
+    sdl_cache = f"export CCACHE_COMPILERCHECK=string:{hashlib.sha256(ndk_version).hexdigest()} && " if ndk_version else ""
     n.rule(
         name="android_sdl3",
-        command=(f"cmake -S {SDL_DIR} -B {sdl_build} -G Ninja "
+        command=(f"{sdl_cache}cmake -S {SDL_DIR} -B {sdl_build} -G Ninja "
                  f"-DCMAKE_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake "
                  f"-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-{ANDROID_API} -DCMAKE_BUILD_TYPE=Release "
                  f"{sdl_launcher}"
