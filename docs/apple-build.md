@@ -237,7 +237,14 @@ ccache`), and the cache is kept on the runner profile's cache volume with
 [Namespace's cache action](https://namespace.so/docs/reference/github-actions/nscloud-cache-action).
 A run recompiles only the source files its commit changed. A change to a
 header that every file includes recompiles everything, as does a new version
-of the compiler.
+of the compiler, and the build step then takes the minute and a half it took
+before there was a cache.
+
+[Namespace bills](https://namespace.so/pricing) whole minutes, and counts a
+job that ends within 75 seconds as one minute. That is the number to keep the
+job under: a step that adds ten seconds to every run can double what each run
+costs. Every push to an open pull request that touches those folders is a
+run, so push to one in batches.
 
 The iPhone app is not built in CI. Build it on your own Mac
 ([iPhone guide](../port/ios/README.md#build)). Nothing in CI compiles the
