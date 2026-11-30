@@ -10,7 +10,8 @@ name: macOS DMG
 # - the game image compiles through ccache, whose cache lives on the
 #   runner's cache volume, so a change recompiles only the files it touched
 #   (a header included everywhere still recompiles everything);
-# - the downloads are kept on the same volume;
+# - SDL3 is built once for macOS 26 and kept on the same volume, as are the
+#   downloads;
 # - the only checks are of what a player would download and whether the
 #   compiled game runs under the Mac host. The other Apple tests in tools/
 #   are run by hand (docs/apple-build.md, "Validation");
@@ -59,6 +60,9 @@ jobs:
     timeout-minutes: 20
     env:
       HALO_MACOS_LLVM_BIN: /opt/homebrew/opt/llvm@22/bin
+      # SDL3 built for macOS 26 by tools/macos_sdl.py, not Homebrew's, which
+      # is built for the runner's own macOS
+      HALO_MACOS_SDL_PREFIX: ${{ github.workspace }}/build/macos/sdl3
       CCACHE_DIR: ${{ github.workspace }}/build/ccache
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_MAXSIZE: 1G
@@ -73,12 +77,13 @@ jobs:
           cache: brew
           path: |
             build/ccache
+            build/macos/sdl3
             build/macos/downloads
       - name: Public toolchain
         # (python3 here is Homebrew's, which the image has)
         run: |
           test "$(uname -m)" = arm64
-          brew install llvm@22 lld@22 sdl3 ninja ccache
+          brew install llvm@22 lld@22 ninja cmake ccache
           printf '%s\n' /opt/homebrew/opt/lld@22/bin >> "$GITHUB_PATH"
           command -v python3 && python3 --version
       - name: Prepare dependencies
@@ -86,6 +91,7 @@ jobs:
         # environment or the user's own site)
         run: |
           python3 tools/macos_setup.py
+          python3 tools/macos_sdl.py
           python3 -m pip install -r tools/macos-dmg-requirements.txt ||
             python3 -m pip install --user --break-system-packages -r tools/macos-dmg-requirements.txt
       - name: Build app without bundled game data
@@ -136,6 +142,10 @@ jobs:
           contents = app / "Contents"
           info = plistlib.loads((contents / "Info.plist").read_bytes())
           assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Halo OG", info
+          # Builds are made on macOS 27 and must still open on macOS 26. A
+          # library built for the runner's own macOS would raise this.
+          minimum = tuple(int(part) for part in info["LSMinimumSystemVersion"].split("."))
+          assert minimum <= (26, 0), f"The app needs macOS {info['LSMinimumSystemVersion']}; it must open on 26.0"
           if is_halo_main_ci():
               # Only main's builds are published: they carry the source they
               # were built from, which release discovery compares.
@@ -153,6 +163,9 @@ jobs:
           assert "Renderer: native Metal" in build_info.splitlines()
           libraries = subprocess.check_output(["otool", "-L", contents / "MacOS/halo"], text=True)
           assert "/Metal.framework/" in libraries and "libEGL" not in libraries and "libGLES" not in libraries, libraries
+          # Every library is macOS's own or inside the app, never a path on the build machine.
+          linked = [line.split()[0] for line in libraries.splitlines()[1:]]
+          assert all(name.startswith(("/System/Library/", "/usr/lib/", "@rpath/")) for name in linked), libraries
           output = Path("dist/macos")
           (output / "BuildInfo.txt").write_text(build_info)
           notes = (

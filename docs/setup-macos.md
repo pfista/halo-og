@@ -1,6 +1,6 @@
 # Getting started on Mac
 
-You need an **Apple Silicon Mac running macOS 27 or later**, your own original
+You need an **Apple Silicon Mac running macOS 26 or later**, your own original
 Xbox Halo: Combat Evolved disc image (`.iso` or `.xiso`), an Internet connection,
 and several GB of free space. Use **USA NTSC** game data for community maps.
 PC, Custom Edition, Anniversary, and MCC files will not work.

@@ -1,5 +1,11 @@
 {
   "llvm_major": 22,
+  "sdl": {
+    "version": "3.4.20",
+    "macos": "26.0",
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20.tar.gz",
+    "sha256": "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f"
+  },
   "sparkle": {
     "version": "2.10.0",
     "url": "https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-2.10.0.tar.xz",

@@ -132,7 +132,7 @@ version before 1.0, such as any 0.6.x. Releases of different lines cannot join
 each other; see [protocol compatibility](xbox-fidelity.md#protocol-compatibility).
 Metadata extracts the actual network version from the selected source instead of
 assuming it from the tag name.
-The DMG is Apple Silicon/macOS 27+, ad-hoc signed and unnotarized. Windows builds
+The DMG is Apple Silicon/macOS 26+, ad-hoc signed and unnotarized. Windows builds
 are portable x86 executables; Linux builds still need the documented 32-bit
 OpenGL/SDL/audio runtime dependencies. Android signing depends on the existing
 CI signing configuration. Build success does not establish cross-platform play.
@@ -351,11 +351,13 @@ re-verifies checksum, certificate signature, stapled ticket and Sparkle
 signature, then uploads in the same order as above.
 
 The app and feed report the minimum OS required by their bundled Mach-O code.
-CI's Homebrew SDL3 is the build for macOS 27, so published builds require
-macOS 27.0 ([why](apple-build.md#the-runners-macos-version-sets-the-dmgs-minimum));
-this build is Apple Silicon.
-Older targets need a compatible SDL3 build selected with the existing
-`HALO_MACOS_SDL_PREFIX` option, followed by validation on those Macs.
+CI builds on macOS 27 with an SDL3 built for macOS 26, so published builds
+require macOS 26.0
+([how](apple-build.md#builds-are-made-on-macos-27-and-run-on-macos-26)); this
+build is Apple Silicon.
+Older targets need an SDL3 built for them, by changing the macOS version beside
+the SDL pin in `port/macos/dependencies.json`, followed by validation on those
+Macs.
 
 The audit rejects disc images/maps, XBE/debug/SDK inputs, private signing inputs,
 external symlinks and unexpected resources. It establishes a packaging boundary,

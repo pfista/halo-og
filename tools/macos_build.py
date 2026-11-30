@@ -91,9 +91,11 @@ def build_host(jobs=1):
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for _ in pool.map(lambda command: run(*command), compiles):
             pass
+    # The search path for SDL is for an SDL3 that names itself by @rpath, as
+    # one built by tools/macos_sdl.py does; packaging takes the path out.
     run("clang++", "-arch", "arm64", "-mmacosx-version-min=14.0", *objects, f"-L{SDL / 'lib'}", "-lSDL3",
         f"-F{sparkle.parent}", "-framework", "Sparkle", "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore",
-        f"-Wl,-rpath,{sparkle.parent}",
+        f"-Wl,-rpath,{sparkle.parent}", f"-Wl,-rpath,{SDL / 'lib'}",
         "-o", BUILD / "halo")
 
 
@@ -205,6 +207,7 @@ def package_into(app, data_root, *, sign_identity, release, version, build, upda
         shutil.rmtree(sparkle)
     shutil.copytree(sparkle_source, sparkle, symlinks=True)
     run("install_name_tool", "-delete_rpath", str(sparkle_source.parent), executable)
+    run("install_name_tool", "-delete_rpath", str(SDL / "lib"), executable)
     # Store the independently supplied data location as a configuration file;
     # external symlinks would invalidate a strictly signed app bundle.
     data_link = resources / "GameData"

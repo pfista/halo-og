@@ -48,7 +48,10 @@ Already have LLVM 22 at `/opt/homebrew/opt/llvm`? Use that keg for
 if unavailable, installing `uv` enables its local Zig/LLD fallback. Ninja can
 come from Homebrew or that fallback environment.
 
-The build uses public dependencies including SDL3 3.4.16 and musl 1.2.5.
+The build fetches its public dependencies. The game image is compiled against
+SDL3 3.4.16's headers and musl 1.2.5. The Mac app bundles Homebrew's SDL3, or,
+for the builds CI publishes, SDL3 3.4.20 built from source for macOS 26 (see
+[below](#builds-are-made-on-macos-27-and-run-on-macos-26)).
 Standalone OpenGL reference checks on an Apple Silicon development machine
 require `python3 tools/macos_setup.py --gl-reference`. That option adds the
 pinned ANGLE test dependency. [Dependency checksums](../port/macos/dependencies.json)
@@ -112,10 +115,10 @@ is not a prerequisite for these native builds.
   checks without device signing; it does not establish device performance.
 
 The tested devices are an M5 Mac on macOS 26.5.1 and an iPhone 17 Pro Max on
-iOS 26.6.2. The bundled SDL3 is Homebrew's build for the macOS it was installed
-on, and packaging makes its requirement the app's minimum version: macOS 27.0
-for the builds CI publishes (see "The runner's macOS version sets the DMG's
-minimum" below). The iPhone build targets iOS 26+.
+iOS 26.6.2. Packaging makes the highest macOS version any bundled library asks
+for the app's minimum: macOS 26.0 for the builds CI publishes, which bundle an
+SDL3 built for it (see "Builds are made on macOS 27 and run on macOS 26"
+below). The iPhone build targets iOS 26+.
 Other OS/device combinations have not been exhaustively tested.
 
 ## Development workflow
@@ -226,7 +229,7 @@ what a player downloads and whether the game runs at all:
 | Package rules (`test_macos_native_package`, `test_macos_dmg`, `test_macos_menu.ReleaseBoundary`, `test_community_packages`, `test_macos_content_tools`) | The app or DMG holds something it must not, or is signed in the wrong order |
 | `tools/test_macos_release_updates.py` | The app reads the list of releases wrongly and offers no update, or the wrong one |
 | `tools/test_macos_runtime.py --standalone` | Code compiled the way the game is does not load or run under the Mac host |
-| The audit of the finished DMG, in the workflow | A broken signature, a wrong architecture or a missing update key |
+| The audit of the finished DMG, in the workflow | A broken signature, a wrong architecture, a missing update key, a library that is neither macOS's own nor inside the app, or an app that no longer opens on macOS 26 |
 
 To stay near a minute, the game's compile goes through
 [ccache](https://ccache.dev) (`tools/macos_build.py --compiler-launcher
@@ -284,26 +287,41 @@ gh api repos/pfista/halo-og/actions/permissions/fork-pr-contributor-approval
 
 It should print `all_external_contributors`.
 
-### The runner's macOS version sets the DMG's minimum
+### Builds are made on macOS 27 and run on macOS 26
 
-Published Mac builds require **macOS 27**. The owner chose that on November
-30, 2026, when the Mac jobs moved to the Namespace runner, whose image is
-macOS 27. Halo OG 0.7.0 and earlier were built on macOS 26 and run there.
+Published Mac builds are made on macOS 27, the Namespace runner's image, and
+open on **macOS 26** and later. They are tested on macOS 27. Nobody has run
+one on a macOS 26 Mac since the builds moved to that image, so a report from
+one is worth having.
 
-The number is not written anywhere in the build. The app's minimum macOS
-version is the highest one any of its binaries asks for, and Homebrew's SDL3
-asks for the macOS it was built for. Homebrew gives a runner the build for
-that runner's own macOS, so the image decides the result:
+The app's minimum macOS version is not a setting. Packaging reads it from the
+bundled binaries and takes the highest (`LSMinimumSystemVersion`; the update
+feed repeats it, so a player is not offered a build their macOS cannot open).
+The host is built for macOS 14 and Sparkle for 12, so SDL3 decides. Homebrew
+gives a Mac the SDL3 built for that Mac's own macOS: on the runner, one that
+asks for macOS 27.
 
-| Runner image | Homebrew build | DMG requires |
-| --- | --- | --- |
-| macOS 26 (Tahoe), as GitHub's `macos-26` was | `arm64_tahoe` | macOS 26.0 |
-| macOS 27 (Golden Gate), the Namespace profile's | `arm64_golden_gate` | macOS 27.0 |
+So CI does not bundle Homebrew's SDL3. [`tools/macos_sdl.py`](../tools/macos_sdl.py)
+builds the SDL3 release pinned by checksum in
+[`port/macos/dependencies.json`](../port/macos/dependencies.json) (3.4.20, the
+release Homebrew had on November 30, 2026) with the deployment target given
+beside it, 26.0, and otherwise as Homebrew builds its own. The result goes to
+`build/macos/sdl3`, and `HALO_MACOS_SDL_PREFIX` points the app build at it.
+The runner keeps that folder on its cache volume; it is rebuilt when the pin,
+the build options or the compiler change.
 
-The same number goes into the update feed, so a player on macOS 26 is not
-offered a build that needs macOS 27 and stays on the last one that runs
-there. A build for an older macOS needs an SDL3 built for it, chosen with
-`HALO_MACOS_SDL_PREFIX`.
+The DMG job fails if the finished app asks for more than macOS 26.0, so a new
+runner image or a new library cannot raise it unnoticed.
+
+A local build bundles Homebrew's SDL3 and so asks for your own macOS, which
+suits a build you run yourself. To make one that opens on macOS 26, do as CI
+does:
+
+```sh
+python3 tools/macos_sdl.py
+export HALO_MACOS_SDL_PREFIX="$PWD/build/macos/sdl3"
+python3 tools/macos_build.py
+```
 
 Only `main`'s builds carry the public source identity that release discovery
 compares, and the DMG job's last step requires it there. A pull request's or
