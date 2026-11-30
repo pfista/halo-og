@@ -331,6 +331,8 @@ static struct particle_datum particle={0,10,77,0};
 static struct particle_definition particle_definition;
 static struct { long frame_index; } render;
 static real particles_leftover_ticks;
+/* (the last step's length, by which a particle is first drawn a tick old: test_particle_first_drawn) */
+static real particles_last_step=1.0f/TICKS_PER_SECOND;
 static long particles_update_ticks,particles_tick_frame_head;
 static long particles_tick_frame_indices[MAXIMUM_PARTICLE_UNRENDERED_FRAME_COUNT+1];
 static struct particle_datum *particle_get(long index) { assert(index==first_particle);return &particle; }
