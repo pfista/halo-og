@@ -388,6 +388,13 @@ symbols in this file:
 #include "text/draw_string.h"
 #include "text/font_group.h"
 #include "tag_files/files.h"
+
+/* port: the release a native build is, for the version command and the halt
+screen */
+#if defined(HALO_WINDOWS) || defined(HALO_ANDROID) || defined(__linux__)
+#include "halo_og_version.h"
+#define HALO_NATIVE_BUILD_INFO 1
+#endif
 #include "../../port/linux/src/metal_frame_timing.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "camera/first_person_camera.h"
@@ -1703,10 +1710,105 @@ void main_crash(
 	return;
 }
 
+#ifdef HALO_NATIVE_BUILD_INFO
+/* The Xbox's version string names the game this was rebuilt from, not the
+build that is running. A native build names itself first, so a screenshot of
+the halt screen tells which release it came from. */
+static void main_native_build_label(
+	char *label,
+	size_t capacity)
+{
+	char const *platform;
+
+#if defined(HALO_IOS)
+	platform = "iPhone";
+#elif defined(HALO_MACOS)
+	platform = "Mac";
+#elif defined(HALO_ANDROID)
+	platform = "Android";
+#elif defined(HALO_WINDOWS)
+	platform = "Windows";
+#else
+	platform = "Linux";
+#endif
+	_snprintf(label, capacity - 1, "Halo OG %s (%s), engine %s", HALO_OG_VERSION, platform,
+		HALO_OG_ENGINE_BUILD_NUMBER);
+	label[capacity - 1] = 0;
+}
+
+/* The error buffer keeps its newest lines at its end, and the halt screen
+draws from the top: the last eight lines, newest first, each cut to fit, so
+that the failure shows even when older messages would run off the screen. */
+static char const *main_native_error_tail(
+	char const *messages)
+{
+	enum { MAX_LINES = 8, MAX_LINE_BYTES = 110 };
+	static char const dropped[] = "[...too many errors to print...]";
+	static char recent[MAX_LINES * (MAX_LINE_BYTES + 5) + 1];
+	char const *lines[MAX_LINES];
+	size_t lengths[MAX_LINES];
+	char const *cursor;
+	size_t used = 0;
+	unsigned int count = 0;
+	unsigned int index;
+
+	for (cursor = messages; *cursor; )
+	{
+		char const *start = cursor;
+		size_t length;
+
+		while (*cursor && *cursor != '\r' && *cursor != '\n')
+			cursor++;
+		length = (size_t)(cursor - start);
+		while (*cursor == '\r' || *cursor == '\n')
+			cursor++;
+		if (!length || (length >= sizeof(dropped) - 1 && !strncmp(start, dropped, sizeof(dropped) - 1)))
+			continue;
+		if (count == MAX_LINES)
+		{
+			for (index = 1; index < MAX_LINES; index++)
+			{
+				lines[index - 1] = lines[index];
+				lengths[index - 1] = lengths[index];
+			}
+			count--;
+		}
+		lines[count] = start;
+		lengths[count++] = length;
+	}
+	if (!count)
+		return "No recent messages.\r\n";
+	for (index = count; index > 0; index--)
+	{
+		size_t length = lengths[index - 1];
+		size_t copied = length < MAX_LINE_BYTES ? length : MAX_LINE_BYTES;
+
+		memcpy(recent + used, lines[index - 1], copied);
+		used += copied;
+		if (copied < length)
+		{
+			memcpy(recent + used, "...", 3);
+			used += 3;
+		}
+		recent[used++] = '\r';
+		recent[used++] = '\n';
+	}
+	recent[used] = 0;
+	return recent;
+}
+#endif
+
 void main_print_version(
 	void)
 {
+#ifdef HALO_NATIVE_BUILD_INFO
+	char label[96];
+
+	main_native_build_label(label, sizeof(label));
+	console_printf(FALSE, "%s", label);
+#else
 	console_printf(FALSE, "halobeta xbox 01.01.14.2342 Jan 14 2002 12:49:20");
+#endif
 	return;
 }
 
@@ -2928,6 +3030,9 @@ void halt_and_catch_fire(
 	struct scenario *scenario;
 	struct rasterizer_frame_begin_parameters frame_parameters;
 	struct rasterizer_window_begin_parameters window_parameters;
+#ifdef HALO_NATIVE_BUILD_INFO
+	char banner[256];
+#endif
 
 	if (!global_screenshot_count.halt_recursion_lock)
 	{
@@ -2954,6 +3059,16 @@ void halt_and_catch_fire(
 				FONT_GROUP_TAG,
 				"old tags\\internal system plain");
 		}
+#ifdef HALO_NATIVE_BUILD_INFO
+		{
+			char label[96];
+
+			main_native_build_label(label, sizeof(label));
+			_snprintf(banner, sizeof(banner) - 1,
+				"%s\r\nFull log: debug.txt in the game data folder\r\nRecent messages, newest first:", label);
+			banner[sizeof(banner) - 1] = 0;
+		}
+#endif
 
 		while (TRUE)
 		{
@@ -3009,14 +3124,22 @@ void halt_and_catch_fire(
 					NULL,
 					&cursor,
 					-4,
+#ifdef HALO_NATIVE_BUILD_INFO
+					banner);
+#else
 					"halobeta xbox 01.01.14.2342 built at: Jan 14 2002 12:49:20");
+#endif
 				bounds.y0 = cursor.y - 1;
 				rasterizer_draw_string(
 					&bounds,
 					NULL,
 					&cursor,
 					-4,
+#ifdef HALO_NATIVE_BUILD_INFO
+					main_native_error_tail(error_get()));
+#else
 					error_get());
+#endif
 			}
 
 			rasterizer_transparent_geometry_draw(TRUE);
