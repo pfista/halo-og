@@ -1727,14 +1727,25 @@ static unsigned long palette_hash(const D3DCOLOR *palette) {
 /* One immutable native GPU texture per embedded HUD sheet, independent of the
  * map's source address. Each source still has to pass its tag/size/CRC check.
  * Only an enabled, matching HUD bitmap reaches this allocation/upload path. */
-static struct native_resource *hud_texture_get(long asset) {
+static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *texture,unsigned long source_bytes) {
     struct native_resource *entry;
     if (texture_cache_enabled && !resource_index_ready) resource_cache_rebuild();
     for (entry=texture_cache_enabled ? hud_resource_buckets[hud_resource_bucket(asset)]:resources;
         entry;entry=texture_cache_enabled ? entry->hud_cache_next:entry->next)
         if (entry->description.hires && !entry->text_atlas && entry->hud_asset==asset) return entry;
     unsigned long width=0,height=0;
-    unsigned char *pixels=hud_hires_override_pixels(asset,&width,&height);
+    unsigned char *pixels;
+    if (hud_hires_override_needs_original(asset)) {
+        /* Drawn for part of the bitmap, or not at all: the rest is the map's own
+         * art, enlarged. The source passed its CRC check, so these pixels are the
+         * ones every copy of the bitmap has and the result is cached like a redraw. */
+        unsigned long original_width=0,original_height=0;
+        unsigned char *original=xgpu_texture_level0_rgba(texture->Format,texture->Size,
+            PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data),source_bytes,&original_width,&original_height);
+        if (!original) return NULL;
+        pixels=hud_hires_override_pixels_over(asset,original,original_width,original_height,&width,&height);
+        free(original);
+    } else pixels=hud_hires_override_pixels(asset,&width,&height);
     if (!pixels) return NULL;
     if (!width || !height || width>8192 || height>8192 ||
         (width&(width-1)) || (height&(height-1))) {
@@ -1946,7 +1957,7 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
             unsigned long level0_size=original.levels>1 ?
                 xgpu_texture_level_offset(&original,1):xgpu_texture_face_size(&original);
             long asset=hud_hires_override_find(watched_address,original.width,original.height,level0_size);
-            if (asset>=0) entry->hud_override=hud_texture_get(asset);
+            if (asset>=0) entry->hud_override=hud_texture_get(asset,texture,layout.source_total_size);
         }
         entry->hud_generation=generation;entry->hud_checked=TRUE;
     }

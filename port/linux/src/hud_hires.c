@@ -6,13 +6,19 @@ uploaded, and each one's GL texture.
 
 Which bitmap is at an address the game knows (from the loaded map's tags:
 port/linux/game/hud_hires_tags.c). Each texture is decoded from its PNG when
-first drawn and kept: up to 69 of them, about 225 MB with their mip levels,
-though a game draws only some (the scopes' only when zoomed).
+first drawn and kept: about 90 of the HUD's and the buttons', some 245 MB
+with their mip levels, though a game draws only some (the scopes' only when
+zoomed), and the menus' titles.
 Both renderers upload these pixels with linear filtering and mip levels,
 as the redraws are larger than they appear.
 
-The PNGs are the ones tools/hud_assets.py writes, so only what it writes is
-read: 8-bit RGBA, not interlaced, its data inflated with the game's zlib.
+The PNGs are the ones tools/hud_assets.py and tools/button_assets.py write,
+so only what they write is read: 8-bit RGBA, not interlaced, its data
+inflated with the game's zlib.
+
+A texture drawn for only some of its bitmap, or with no drawing, is made
+with the bitmap's own art (hud_hires_override_pixels_over): the art is
+enlarged to the texture's size and the PNG's cells are laid over it.
 */
 
 #include "hud_hires.h"
@@ -30,7 +36,7 @@ read: 8-bit RGBA, not interlaced, its data inflated with the game's zlib.
 /* the game's (port/linux/game/hud_hires_tags.c) */
 long hud_hires_asset_at(unsigned long address, long width, long height);
 
-#define MAXIMUM_TEXTURES 128
+#define MAXIMUM_TEXTURES HUD_HIRES_MAXIMUM_TEXTURES
 
 static struct
 {
@@ -95,6 +101,12 @@ long hud_hires_override_find(unsigned long address, unsigned long width, unsigne
 int hud_hires_override_coverage(long asset)
 {
 	return asset >= 0 && asset < hud_hires_asset_count() && hud_hires_embedded[asset].coverage;
+}
+
+int hud_hires_override_needs_original(long asset)
+{
+	return asset >= 0 && asset < hud_hires_asset_count() &&
+		(hud_hires_embedded[asset].cell_count || !hud_hires_embedded[asset].png);
 }
 
 /* ---------- decoding */
@@ -222,7 +234,8 @@ unsigned char *hud_hires_override_pixels(long asset, unsigned long *width, unsig
 
 	if (width) *width = 0;
 	if (height) *height = 0;
-	if (!width || !height || asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed)
+	if (!width || !height || asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed ||
+		hud_hires_override_needs_original(asset))
 		return NULL;
 	embedded = &hud_hires_embedded[asset];
 	pixels = png_decode(embedded);
@@ -237,28 +250,191 @@ unsigned char *hud_hires_override_pixels(long asset, unsigned long *width, unsig
 	return pixels;
 }
 
-#if !defined(HALO_MACOS_NATIVE_METAL)
-unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
+/* ---------- the bitmap's own art, enlarged */
+
+/* how much each of the four texels around a point counts: the point is t of
+the way from the second to the third. Linear is what the game's own filter
+shows of a bitmap drawn larger than it is; Catmull-Rom (adapted from OpenCE
+f8b3eecb3) keeps edges straighter. Texel centres stay at (x + 0.5), so the
+art stays where the bitmap's is. */
+static void enlarge_weights(float t, int smooth, float *weights)
+{
+	if (smooth)
+	{
+		float square = t * t, cube = square * t;
+
+		weights[0] = -0.5f * t + square - 0.5f * cube;
+		weights[1] = 1.0f - 2.5f * square + 1.5f * cube;
+		weights[2] = 0.5f * t + 2.0f * square - 1.5f * cube;
+		weights[3] = -0.5f * square + 0.5f * cube;
+	}
+	else
+	{
+		weights[0] = 0.0f;
+		weights[1] = 1.0f - t;
+		weights[2] = t;
+		weights[3] = 0.0f;
+	}
+}
+
+/* each texel of a row or column of `size` enlarged `scale` times: the first
+of its four source texels (clamped to the edge when read) and their weights */
+static int enlarge_taps(unsigned long size, unsigned long scale, int smooth, long **first, float **weights)
+{
+	unsigned long index;
+
+	*first = malloc(size * scale * sizeof(**first));
+	*weights = malloc(size * scale * 4 * sizeof(**weights));
+	if (!*first || !*weights)
+		return 0;
+	for (index = 0; index < size * scale; index++)
+	{
+		float position = ((float)index + 0.5f) / (float)scale - 0.5f;
+		long whole = (long)position;
+
+		if (position < (float)whole)
+			whole--;
+		(*first)[index] = whole - 1;
+		enlarge_weights(position - (float)whole, smooth, *weights + index * 4);
+	}
+	return 1;
+}
+
+/* RGBA rows enlarged scale times each way (rows first, then columns); NULL
+without memory */
+static unsigned char *enlarge_pixels(const unsigned char *rgba, unsigned long width, unsigned long height,
+	unsigned long scale, int smooth)
+{
+	unsigned long out_width = width * scale, out_height = height * scale, x, y, channel;
+	long *first_x = NULL, *first_y = NULL;
+	float *weights_x = NULL, *weights_y = NULL;
+	float *rows = malloc(out_width * height * 4 * sizeof(*rows));
+	unsigned char *out = malloc(out_width * out_height * 4);
+	int tap;
+
+	if (!rows || !out || !enlarge_taps(width, scale, smooth, &first_x, &weights_x) ||
+		!enlarge_taps(height, scale, smooth, &first_y, &weights_y))
+	{
+		free(out);
+		out = NULL;
+		goto done;
+	}
+	for (y = 0; y < height; y++)
+	{
+		for (x = 0; x < out_width; x++)
+		{
+			float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+			for (tap = 0; tap < 4; tap++)
+			{
+				long column = first_x[x] + tap;
+				const unsigned char *texel;
+
+				if (column < 0) column = 0;
+				if (column >= (long)width) column = (long)width - 1;
+				texel = rgba + (y * width + (unsigned long)column) * 4;
+				for (channel = 0; channel < 4; channel++)
+					sum[channel] += (float)texel[channel] * weights_x[x * 4 + tap];
+			}
+			memcpy(rows + (y * out_width + x) * 4, sum, sizeof(sum));
+		}
+	}
+	for (y = 0; y < out_height; y++)
+	{
+		for (x = 0; x < out_width; x++)
+		{
+			float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+			for (tap = 0; tap < 4; tap++)
+			{
+				long row = first_y[y] + tap;
+				const float *texel;
+
+				if (row < 0) row = 0;
+				if (row >= (long)height) row = (long)height - 1;
+				texel = rows + ((unsigned long)row * out_width + x) * 4;
+				for (channel = 0; channel < 4; channel++)
+					sum[channel] += texel[channel] * weights_y[y * 4 + tap];
+			}
+			for (channel = 0; channel < 4; channel++)
+				out[(y * out_width + x) * 4 + channel] = (unsigned char)(sum[channel] < 0.0f ? 0.0f :
+					sum[channel] > 255.0f ? 255.0f : sum[channel] + 0.5f);
+		}
+	}
+
+done:
+	free(rows);
+	free(first_x);
+	free(first_y);
+	free(weights_x);
+	free(weights_y);
+	return out;
+}
+
+unsigned char *hud_hires_override_pixels_over(long asset, const unsigned char *original,
+	unsigned long original_width, unsigned long original_height, unsigned long *width, unsigned long *height)
 {
 	const struct hud_hires_embedded *embedded;
-	unsigned char *pixels;
+	unsigned char *pixels, *redraw = NULL;
+	unsigned long scale, cell, row;
+
+	if (width) *width = 0;
+	if (height) *height = 0;
+	if (!width || !height || !original || !hud_hires_override_needs_original(asset) || textures[asset].failed)
+		return NULL;
+	embedded = &hud_hires_embedded[asset];
+	/* (hud_hires_asset_fits, said again of the pixels given here) */
+	if (!original_width || !original_height || embedded->width % original_width ||
+		embedded->height % original_height || embedded->width / original_width < 2 ||
+		embedded->width / original_width != embedded->height / original_height)
+		return NULL;
+	scale = embedded->width / original_width;
+	if (embedded->png)
+	{
+		redraw = png_decode(embedded);
+		if (!redraw)
+		{
+			platform_log("high-res hud: could not decode the texture for %s bitmap %d", embedded->tag,
+				embedded->bitmap);
+			textures[asset].failed = 1;
+			return NULL;
+		}
+	}
+	pixels = enlarge_pixels(original, original_width, original_height, scale, embedded->smooth);
+	if (!pixels)
+	{
+		free(redraw);
+		return NULL;
+	}
+	for (cell = 0; redraw && cell < embedded->cell_count; cell++)
+	{
+		const unsigned short *bounds = embedded->cells + cell * 4;
+		unsigned long left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3];
+
+		if (left >= right || top >= bottom || right > original_width || bottom > original_height)
+			continue;
+		for (row = top * scale; row < bottom * scale; row++)
+			memcpy(pixels + (row * embedded->width + left * scale) * 4,
+				redraw + (row * embedded->width + left * scale) * 4, (right - left) * scale * 4);
+	}
+	free(redraw);
+	*width = embedded->width;
+	*height = embedded->height;
+	return pixels;
+}
+
+#if !defined(HALO_MACOS_NATIVE_METAL)
+/* the asset's GL texture made of these pixels (freed here), and kept */
+static unsigned int override_upload(long asset, unsigned char *pixels, unsigned long width, unsigned long height,
+	unsigned long *levels)
+{
 	unsigned long largest;
-	unsigned long width, height;
 	GLuint texture;
 
-	if (asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed)
-		return 0;
-	if (textures[asset].texture)
-	{
-		*levels = textures[asset].levels;
-		return textures[asset].texture;
-	}
-	embedded = &hud_hires_embedded[asset];
-	pixels = hud_hires_override_pixels(asset, &width, &height);
 	if (!pixels)
 		return 0;
 	textures[asset].levels = 1;
-	for (largest = embedded->width > embedded->height ? embedded->width : embedded->height; largest > 1; largest >>= 1)
+	for (largest = width > height ? width : height; largest > 1; largest >>= 1)
 		textures[asset].levels++;
 	glGenTextures(1, &texture);
 	glBindTexture(GL_TEXTURE_2D, texture);
@@ -266,7 +442,7 @@ unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, (GLint)textures[asset].levels - 1);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)embedded->width, (GLsizei)embedded->height, 0,
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)width, (GLsizei)height, 0,
 		GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 	glGenerateMipmap(GL_TEXTURE_2D);
 	xgpu_gl_state_invalidate();
@@ -276,5 +452,35 @@ unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
 	platform_log("high-res hud: OpenGL asset %ld uploaded %lux%lu, %lu mip levels",
 		asset, width, height, textures[asset].levels);
 	return texture;
+}
+
+unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
+{
+	unsigned long width, height;
+
+	if (asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed)
+		return 0;
+	if (textures[asset].texture)
+	{
+		*levels = textures[asset].levels;
+		return textures[asset].texture;
+	}
+	return override_upload(asset, hud_hires_override_pixels(asset, &width, &height), width, height, levels);
+}
+
+unsigned int hud_hires_override_texture_over(long asset, const unsigned char *original,
+	unsigned long original_width, unsigned long original_height, unsigned long *levels)
+{
+	unsigned long width, height;
+
+	if (asset < 0 || asset >= hud_hires_asset_count() || textures[asset].failed)
+		return 0;
+	if (textures[asset].texture)
+	{
+		*levels = textures[asset].levels;
+		return textures[asset].texture;
+	}
+	return override_upload(asset, hud_hires_override_pixels_over(asset, original, original_width,
+		original_height, &width, &height), width, height, levels);
 }
 #endif

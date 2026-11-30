@@ -86,7 +86,8 @@ class TextureCopyTests(unittest.TestCase):
         source = cls.directory/'copy.c'
         source.write_text(cls.prefix + f'#include "{ROOT}/port/linux/src/xbox_textures.c"\n'
                           + f'#include "{ROOT}/port/linux/src/xbox_dxt.h"\n'
-                          + """void decode_dxt(int kind, const uint8_t *source, uint32_t width, uint32_t height,
+                          + """void level0_free(void *pixels) { free(pixels); }
+                           void decode_dxt(int kind, const uint8_t *source, uint32_t width, uint32_t height,
                                uint32_t pitch, uint32_t *dest, uint32_t stride) {
                                dxt_decode_bgra_slice(kind, source, width, height, pitch, dest, stride);
                            }""")
@@ -103,6 +104,11 @@ class TextureCopyTests(unittest.TestCase):
         cls.lib.xgpu_texture_mip_copy.argtypes = [C.c_uint32, C.c_uint32, C.c_void_p, C.c_ulong,
             C.c_void_p, C.c_ulong, C.c_ulong, C.c_ulong, C.c_int, C.c_void_p, C.c_ulong, C.POINTER(Layout)]
         cls.lib.xgpu_texture_mip_copy.restype = C.c_int
+        cls.lib.xgpu_texture_level0_rgba.argtypes = [C.c_uint32, C.c_uint32, C.c_void_p, C.c_ulong,
+            C.POINTER(C.c_ulong), C.POINTER(C.c_ulong)]
+        cls.lib.xgpu_texture_level0_rgba.restype = C.c_void_p
+        cls.lib.level0_free.argtypes = [C.c_void_p]
+        cls.lib.level0_free.restype = None
 
     @classmethod
     def tearDownClass(cls):
@@ -206,6 +212,38 @@ class TextureCopyTests(unittest.TestCase):
                     status,data,layout=self.copy(header(0x06,width,height,levels),bytes(raw),level=level)
                     self.assertEqual(status,OK);self.assertEqual(data,expected)
                     self.assertEqual(layout.source_total_size,len(raw))
+
+    def test_level0_rgba_gives_hud_sheets_first_level_and_refuses_other_textures(self):
+        def level0(fmt, raw, size=0, source_bytes=None):
+            width, height = C.c_ulong(77), C.c_ulong(77)
+            source = C.create_string_buffer(raw, max(1, len(raw)))
+            pointer = self.lib.xgpu_texture_level0_rgba(fmt, size, source,
+                len(raw) if source_bytes is None else source_bytes, C.byref(width), C.byref(height))
+            if not pointer:
+                return None
+            data = C.string_at(pointer, width.value*height.value*4)
+            self.lib.level0_free(pointer)
+            return width.value, height.value, data
+        # The HUD's two sheet formats, swizzled, with a second level that must not be read as the first.
+        for fmt, texel in ((0x1a, 2), (0x01, 1)):
+            for width, height in ((8, 4), (4, 8), (16, 16)):
+                with self.subTest(fmt=fmt, width=width, height=height):
+                    raw = bytearray(width*height*texel); expected = bytearray()
+                    for y in range(height):
+                        for x in range(width):
+                            grey, alpha = (x*13+y*7+1) & 255, (x*5+y*29+3) & 255
+                            at = morton(x, y, width, height)*texel
+                            raw[at:at+texel] = bytes([grey, alpha]) if texel == 2 else bytes([grey])
+                            expected.extend((grey, grey, grey, alpha) if texel == 2 else (grey,)*4)
+                    raw.extend(b'\xee'*(width*height*texel//4))
+                    self.assertEqual(level0(header(fmt, width, height, 2), bytes(raw)), (width, height, bytes(expected)))
+                    # Too little memory behind the texture is refused, not read past.
+                    self.assertIsNone(level0(header(fmt, width, height, 2), bytes(raw), source_bytes=width*height*texel-1))
+        # Not a plain 2D picture: block compressed, palettized (no palette is given) or a cube.
+        self.assertIsNone(level0(header(0x0c, 8, 8), bytes(32)))
+        self.assertIsNone(level0(header(0x0b, 8, 8), bytes(64)))
+        self.assertIsNone(level0(header(0x06, 8, 8, cube=True), bytes(8*8*4*6)))
+        self.assertIsNone(self.lib.xgpu_texture_level0_rgba(header(0x1a, 8, 8), 0, C.create_string_buffer(128), 128, None, None))
 
     def test_p8_uses_current_palette_each_call(self):
         raw=bytes([0,255,7,43])

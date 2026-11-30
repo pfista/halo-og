@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Embeds the high-res HUD textures (port/assets/hud, made by
 tools/hud_assets.py), the menus' titles (port/assets/titles, made by
-tools/title_assets.py) and the fonts the text is drawn with
+tools/title_assets.py), the controller button pictures (port/assets/buttons,
+made by tools/button_assets.py) and the fonts the text is drawn with
 (port/assets/fonts) in the game as C data:
 
     python tools/embed_assets.py OUTPUT.c
 
 writes OUTPUT.c with each PNG and the bitmap it stands for (its tag, index
-and the checksum of its pixels, from port/assets/hud/layout.json and
-port/assets/titles/titles.json), as
+and the checksum of its pixels, from port/assets/hud/layout.json,
+port/assets/titles/titles.json and port/assets/buttons/buttons.json), as
 port/linux/src/hud_hires.h declares them. The builds generate it
 (hud_assets_build, called by tools/linux_build.py, windows_build.py and
 android_build.py), so the PNGs are the committed source and Android needs
@@ -30,6 +31,8 @@ HUD_ASSETS = Path("port/assets/hud")
 LAYOUT = HUD_ASSETS / "layout.json"
 TITLE_ASSETS = Path("port/assets/titles")
 TITLE_LIST = TITLE_ASSETS / "titles.json"
+BUTTON_ASSETS = Path("port/assets/buttons")
+BUTTON_LIST = BUTTON_ASSETS / "buttons.json"
 FONT_ASSETS = Path("port/assets/fonts")
 FONT_LIST = FONT_ASSETS / "fonts.json"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -47,19 +50,38 @@ def textures() -> List[tuple]:
     """The textures: each one's folder, its entry in its list, and whether
     it is a title."""
     result = []
-    for folder, listing, title in ((HUD_ASSETS, LAYOUT, False), (TITLE_ASSETS, TITLE_LIST, True)):
+    for folder, listing, title in ((HUD_ASSETS, LAYOUT, False), (TITLE_ASSETS, TITLE_LIST, True),
+                                   (BUTTON_ASSETS, BUTTON_LIST, False)):
         if (ROOT / listing).is_file():
             result += [(folder, asset, title) for asset in json.loads((ROOT / listing).read_text())["assets"]]
     return result
 
 
+def texture_file(asset: dict) -> str:
+    """The PNG an entry is drawn from: its own, another entry's ("file": a
+    drawing several bitmaps share), or none (an entry with "enlarge", whose
+    texture is its bitmap's own art enlarged: port/linux/src/hud_hires.h)."""
+    if "enlarge" in asset:
+        return ""
+    return asset.get("file", asset["name"]) + ".png"
+
+
+def texture_cells(asset: dict) -> List[int]:
+    """The parts of its bitmap an entry's PNG is drawn for, as left, top,
+    right and bottom in the bitmap's texels: its sprites' cells, or its
+    "over" cells (a drawing laid over part of the bitmap's art); none when
+    it is drawn for all of it."""
+    cells = [sprite["cell"] for sprite in asset.get("sprites", [])] + asset.get("over", [])
+    return [value for cell in cells for value in cell]
+
+
 def hud_asset_inputs() -> List[Path]:
     """The files the generated source is made from."""
-    inputs = [listing for listing in (LAYOUT, TITLE_LIST, FONT_LIST) if (ROOT / listing).is_file()]
+    inputs = [listing for listing in (LAYOUT, TITLE_LIST, BUTTON_LIST, FONT_LIST) if (ROOT / listing).is_file()]
     if not inputs:
         return []
-    return [*inputs, *(folder / f"{asset['name']}.png" for folder, asset, _ in textures()),
-            *(FONT_ASSETS / name for name in font_files())]
+    files = sorted({folder / texture_file(asset) for folder, asset, _ in textures() if texture_file(asset)})
+    return [*inputs, *files, *(FONT_ASSETS / name for name in font_files())]
 
 
 def hud_configure_inputs() -> List[Path]:
@@ -67,7 +89,8 @@ def hud_configure_inputs() -> List[Path]:
     folders, for files added or removed), not each file, which a change of a
     list may rename or remove."""
     inputs = []
-    for folder, listing in ((HUD_ASSETS, LAYOUT), (TITLE_ASSETS, TITLE_LIST), (FONT_ASSETS, FONT_LIST)):
+    for folder, listing in ((HUD_ASSETS, LAYOUT), (TITLE_ASSETS, TITLE_LIST), (BUTTON_ASSETS, BUTTON_LIST),
+                            (FONT_ASSETS, FONT_LIST)):
         if (ROOT / listing).is_file():
             inputs += [folder, listing]
     return inputs
@@ -117,26 +140,45 @@ def main() -> None:
         "",
     ]
     table = []
+    embedded = {}
     for index, (folder, asset, title) in enumerate(textures()):
-        name = f"{asset['name']}.png"
-        data = (ROOT / folder / name).read_bytes()
-        width, height = png_size(data, name)
-        scale = asset["scale"]
-        if (width, height) != (asset["width"] * scale, asset["height"] * scale):
-            sys.exit(f"{name}: {width}x{height}, not {scale}x its bitmap's {asset['width']}x{asset['height']}")
-        lines.append(f"static const unsigned int asset{index}[] = {{")
-        lines.extend(words(data))
-        lines.append("};")
-        lines.append("")
+        name = texture_file(asset)
+        scale = asset.get("enlarge", asset.get("scale"))
+        width, height = asset["width"] * scale, asset["height"] * scale
+        data_name, size = "0", 0
+        if name:
+            data = (ROOT / folder / name).read_bytes()
+            if png_size(data, name) != (width, height):
+                sys.exit(f"{name}: {'x'.join(map(str, png_size(data, name)))}, not {scale}x "
+                         f"{asset['name']}'s {asset['width']}x{asset['height']}")
+            # (a PNG several entries are drawn from is embedded once)
+            if (folder, name) not in embedded:
+                embedded[(folder, name)] = f"asset{index}"
+                lines.append(f"static const unsigned int asset{index}[] = {{")
+                lines.extend(words(data))
+                lines.append("};")
+                lines.append("")
+            data_name, size = embedded[(folder, name)], len(data)
+        cells = texture_cells(asset)
+        if any(not 0 <= value <= 65535 for value in cells):
+            sys.exit(f"{asset['name']}: a cell is outside its bitmap")
+        cells_name = "0"
+        if cells:
+            cells_name = f"cells{index}"
+            lines.append(f"static const unsigned short cells{index}[] = {{ {', '.join(map(str, cells))} }};")
+            lines.append("")
         tag = asset["tag"].replace("\\", "\\\\")
         coverage = int(any(cell["kind"] == "meter" for cell in asset.get("cells", [])))
         table.append(f'\t{{ "{tag}", {asset["bitmap"]}, {width}, {height}, 0x{asset["crc"]:08x}u, {coverage}, '
-                     f'{int(title)}, asset{index}, {len(data)} }},')
+                     f'{int(title)}, {cells_name}, {len(cells) // 4}, {int(bool(asset.get("smooth")))}, '
+                     f'{data_name}, {size} }},')
     lines.append("const struct hud_hires_embedded hud_hires_embedded[] =")
     lines.append("{")
     lines.extend(table)
     lines.append("};")
     lines.append(f"const unsigned int hud_hires_embedded_count = {len(table)};")
+    # (hud_hires.c keeps this many textures at most, and would not draw the rest)
+    lines.append(f"typedef char hud_hires_embedded_fits[{len(table)} <= HUD_HIRES_MAXIMUM_TEXTURES ? 1 : -1];")
     lines.append("")
     # the fonts, and which draws each font tag (text_hires.h)
     lines.append('#include "text_hires.h"')

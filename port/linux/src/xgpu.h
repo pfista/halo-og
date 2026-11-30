@@ -212,6 +212,12 @@ enum xgpu_texture_copy_status xgpu_texture_mip_copy(DWORD format_word, DWORD siz
 	const void *source, unsigned long source_bytes, const D3DCOLOR *palette, unsigned long palette_entries,
 	unsigned long face, unsigned long level, enum xgpu_texture_copy_order order,
 	void *destination, unsigned long destination_bytes, struct xgpu_texture_mip_layout *layout);
+/* The first mip level of a 2D texture that is neither palettized nor block
+compressed, as RGBA rows, top first, in memory the caller frees; NULL for any
+other texture or without memory. For the high-res HUD textures that are made
+with their bitmap's own art (hud_hires.h). */
+unsigned char *xgpu_texture_level0_rgba(DWORD format_word, DWORD size_word, const void *source,
+	unsigned long source_bytes, unsigned long *width, unsigned long *height);
 
 /* Separate volume API preserves the 2D/cube layout and rejection contract.
 The source is a swizzled 3D allocation. source_image_pitch is its logical

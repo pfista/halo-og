@@ -1,0 +1,196 @@
+{
+ "assets": [
+  {
+   "name": "hud_msg_icons_sm__0",
+   "tag": "ui\\hud\\bitmaps\\hud_msg_icons_sm",
+   "bitmap": 0,
+   "width": 128,
+   "height": 128,
+   "format": "a8y8",
+   "scale": 8,
+   "crc": 2908635490,
+   "sprites": [
+    {
+     "sequence": 0,
+     "cell": [
+      68,
+      21,
+      84,
+      41
+     ],
+     "svg": "a_butn.svg",
+     "place": [
+      0.7063,
+      1.04,
+      1.026
+     ],
+     "letter": [
+      0.119,
+      0.079
+     ]
+    },
+    {
+     "sequence": 1,
+     "cell": [
+      103,
+      0,
+      119,
+      20
+     ],
+     "svg": "b_butn.svg",
+     "place": [
+      0.681,
+      1.667,
+      1.601
+     ],
+     "letter": [
+      0.474,
+      0.082
+     ]
+    },
+    {
+     "sequence": 2,
+     "cell": [
+      71,
+      0,
+      87,
+      20
+     ],
+     "svg": "x_butn.svg",
+     "place": [
+      0.6987,
+      1.023,
+      1.294
+     ],
+     "letter": [
+      0.235,
+      1.718
+     ]
+    },
+    {
+     "sequence": 3,
+     "cell": [
+      87,
+      0,
+      103,
+      20
+     ],
+     "svg": "y_butn.svg",
+     "place": [
+      0.6992,
+      1.071,
+      1.29
+     ],
+     "letter": [
+      -0.306,
+      1.601
+     ]
+    }
+   ]
+  },
+  {
+   "name": "hud_msg_icons__0",
+   "tag": "ui\\hud\\bitmaps\\combined\\hud_msg_icons",
+   "bitmap": 0,
+   "width": 128,
+   "height": 128,
+   "format": "a8y8",
+   "scale": 8,
+   "crc": 1457896459,
+   "sprites": [
+    {
+     "sequence": 0,
+     "cell": [
+      48,
+      72,
+      72,
+      101
+     ],
+     "svg": "a_butn.svg",
+     "place": [
+      1.0803,
+      1.157,
+      1.164
+     ],
+     "letter": [
+      0.177,
+      0.064
+     ]
+    },
+    {
+     "sequence": 1,
+     "cell": [
+      0,
+      72,
+      24,
+      102
+     ],
+     "svg": "b_butn.svg",
+     "place": [
+      1.0535,
+      2.076,
+      1.879
+     ],
+     "letter": [
+      0.628,
+      0.126
+     ]
+    },
+    {
+     "sequence": 2,
+     "cell": [
+      100,
+      40,
+      124,
+      70
+     ],
+     "svg": "x_butn.svg",
+     "place": [
+      1.0727,
+      1.024,
+      1.368
+     ],
+     "letter": [
+      0.408,
+      2.749
+     ]
+    },
+    {
+     "sequence": 3,
+     "cell": [
+      24,
+      72,
+      48,
+      101
+     ],
+     "svg": "y_butn.svg",
+     "place": [
+      1.0751,
+      1.174,
+      1.465
+     ],
+     "letter": [
+      -0.492,
+      2.432
+     ]
+    },
+    {
+     "sequence": 13,
+     "cell": [
+      91,
+      72,
+      110,
+      94
+     ],
+     "svg": "a_butn.svg",
+     "plain": true,
+     "place": [
+      0.8025,
+      1.033,
+      0.979
+     ]
+    }
+   ]
+  }
+ ]
+}

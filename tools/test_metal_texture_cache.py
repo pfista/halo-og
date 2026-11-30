@@ -76,10 +76,16 @@ static void payload_append(uint32_t command,uint32_t field,const void *data,uint
 }
 static void packet_finish(void) {}
 static struct native_resource *text_texture_get(DWORD data) { (void)data;return NULL; }
+static long hud_found=-1,hud_finds,hud_gets;
+static struct native_resource hud_result;
 static long hud_hires_override_find(unsigned long address,unsigned long width,unsigned long height,unsigned long bytes) {
-    assert(address && width && height && bytes);return -1;
+    assert(address && width && height && bytes);hud_finds++;return hud_found;
 }
-static struct native_resource *hud_texture_get(long asset) { (void)asset;return NULL; }
+/* A HUD texture may be made with its bitmap's own art, so the maker is given
+ * the bitmap being drawn and how much memory its levels take. */
+static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *texture,unsigned long source_bytes) {
+    assert(asset==hud_found && texture && texture->Data==0x1000 && source_bytes==64);hud_gets++;return &hud_result;
+}
 static struct native_resource composite_result;
 static struct native_resource *rendered_mip_composite(DWORD data,const struct xgpu_texture_description *d) {
     assert(data && d->levels>1);composites++;return &composite_result;
@@ -170,6 +176,17 @@ int main(int argc,char **argv) {
         render_height=0;native_storage_width=1280;native_storage_height=960;half=target_get(&secondary);
         assert(half->storage_width==640 && half->storage_height==480 &&
             half->scale_mode==HALO_METAL_RENDER_SCALE_NATIVE_AXES);
+    } else if(!strcmp(argv[1],"hud-source")) {
+        memset(guest+texture.Data,0x11,64);
+        struct native_resource *authored=texture_get(&texture,NULL,0);
+        assert(authored!=&hud_result && uploads==1 && hud_finds==1 && !hud_gets);
+        /* The bitmap now has a HUD texture: it is drawn in the bitmap's place and nothing more is uploaded. */
+        hud_found=5;generation++;
+        assert(texture_get(&texture,NULL,0)==&hud_result && uploads==1 && hud_finds==2 && hud_gets==1);
+        assert(texture_get(&texture,NULL,0)==&hud_result && hud_finds==2 && hud_gets==1);
+        /* Other pixels there (another bitmap, or a modified one) are asked about again and drawn as they are. */
+        hud_found=-1;memset(guest+texture.Data,0x33,64);generation++;
+        assert(texture_get(&texture,NULL,0)==authored && hud_finds==3 && hud_gets==1 && uploads==2 && uploaded[0]==0x33);
     } else if(!strcmp(argv[1],"reset-hud")) {
         struct native_resource *one=make_resource(0,texture.Format,0,HALO_METAL_SHADER_READ);
         one->description.hires=TRUE;one->hud_asset=7;
@@ -235,6 +252,9 @@ class MetalTextureCacheTests(unittest.TestCase):
 
     def test_target_resize_backing_changes_and_retirement_invalidate_memo(self):
         self.run_case("target")
+
+    def test_hud_texture_maker_gets_the_bitmap_and_is_asked_again_when_its_pixels_change(self):
+        self.run_case("hud-source")
 
     def test_reset_rebuild_preserves_hud_order_and_removes_retired_nodes(self):
         self.run_case("reset-hud")
