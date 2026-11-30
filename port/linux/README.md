@@ -218,7 +218,7 @@ the setting for one start of the game. It has priority over the file.
 With Mesa drivers, the game sends its GL calls through the GL thread of
 Mesa. To stop this, set the environment variable `mesa_glthread=false`.
 
-The game does not let the GPU driver open the kernel's `trace_marker` file.
+The game does not let the GPU driver open the kernel's `trace_marker` files.
 To capture the driver's markers with gpuvis, set the environment variable
 `HALO_GPU_TRACE_MARKERS=1`. Refer to "The platform layer".
 
@@ -576,8 +576,9 @@ definition. Without this check, the linker gives the reference the address
   (`-freg-struct-return`), as on Win32.
 - The executable has its own `open()` and `openat()`
   (`src/posix_trace_marker.c`), which the link exports so that the GPU
-  driver's calls reach them. They refuse a path that contains `trace_marker`
-  with `EACCES` and pass every other call to the C library's. SteamOS keeps
+  driver's calls reach them. They refuse a file named `trace_marker` or
+  `trace_marker_raw`, in any folder, with `EACCES` and pass every other
+  call to the C library's. SteamOS keeps
   kernel tracing on for its GPU performance captures (`gpu-trace.service`),
   and a Mesa built with gpuvis then writes a marker for each traced driver
   function. OpenCE measured some 480,000 writes a second on a Steam Frame,

@@ -15,13 +15,13 @@ opened turns the markers off (gpuvis then skips them).
 
 This executable defines open() and openat() (and their 64-bit names), which
 the link exports (tools/linux_build.py), so the driver's calls come here:
-they refuse trace_marker and pass everything else to the C library's.
-HALO_GPU_TRACE_MARKERS=1 lets the driver open it, to capture with gpuvis.
-Built with the host ABI. tools/test_trace_marker.py checks that every other
-call goes on unchanged.
+they refuse a file named trace_marker or trace_marker_raw, in any folder,
+and pass everything else to the C library's. HALO_GPU_TRACE_MARKERS=1 lets
+the driver open them, to capture with gpuvis. Built with the host ABI.
+tools/test_trace_marker.py checks that every other call goes on unchanged.
 
-From OpenCE db44dba83, 388cb86aa and f39f7df58 (CC0 era). The null path is
-Halo OG's.
+From OpenCE db44dba83, 388cb86aa and f39f7df58 (CC0 era). The null path and
+the match on the file's name alone are Halo OG's.
 */
 
 /* open and open64 as two functions, not open as glibc's open64 */
@@ -36,17 +36,30 @@ Halo OG's.
 typedef int (*open_function)(const char *path, int flags, ...);
 typedef int (*openat_function)(int directory, const char *path, int flags, ...);
 
+/* Whether a path names one of the kernel's two marker files, trace_marker
+(text, which gpuvis writes) or trace_marker_raw (binary), wherever tracefs
+is mounted. Only the file's name counts. OpenCE's file refused every path
+that contains trace_marker, so a game folder or a disc image with that text
+somewhere in its path could not be opened. */
+static int names_trace_marker(const char *path)
+{
+	const char *name = strrchr(path, '/');
+
+	name = name ? name + 1 : path;
+	return !strcmp(name, "trace_marker") || !strcmp(name, "trace_marker_raw");
+}
+
 static int refused(const char *given)
 {
 	static int allowed = -1;
 	/* glibc declares the path of open() as never null, and the compiler
 	then removes a test for null from the functions below. Read through a
 	volatile, the test stays, and a null path gets the C library's EFAULT
-	as before, not a fault in strstr. */
+	as before, not a fault here. */
 	const char *volatile unknown = given;
 	const char *path = unknown;
 
-	if (!path || !strstr(path, "trace_marker"))
+	if (!path || !names_trace_marker(path))
 		return 0;
 	if (allowed < 0)
 	{

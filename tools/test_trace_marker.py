@@ -195,9 +195,9 @@ static int open_plain(int which, int directory, const char *path, int flags)
 
 static const char *in_folder(const char *name)
 {
-    static char paths[4][1024];
+    static char paths[8][1024];
     static int next;
-    char *path = paths[next++ % 4];
+    char *path = paths[next++ % 8];
 
     snprintf(path, sizeof(paths[0]), "%s/%s", folder, name);
     return path;
@@ -263,6 +263,12 @@ static void files(int which)
     descriptor = open_plain(which, AT_FDCWD, folder, O_RDONLY | O_DIRECTORY);
     CHECK(descriptor >= 0 && !close(descriptor));
     expect_passed(which, AT_FDCWD, folder, O_RDONLY | O_DIRECTORY, 0);
+    /* only the kernel's two file names are refused: a longer name that
+    holds one, and a file in a folder whose name holds one, are ordinary files */
+    expect_contents(open_plain(which, AT_FDCWD, in_folder("disc_trace_marker_backup.iso"), O_RDONLY));
+    expect_contents(open_plain(which, AT_FDCWD, in_folder("trace_marker_raw.txt"), O_RDONLY));
+    expect_contents(open_plain(which, AT_FDCWD, in_folder("my_trace_marker/maps/plain.txt"), O_RDONLY));
+    expect_contents(open_plain(which, AT_FDCWD, in_folder("trace_marker/trace_marker.txt"), O_RDONLY));
 }
 
 /* the mode goes on exactly when the flags call for one */
@@ -305,10 +311,11 @@ static void modes(int which)
 /* trace_marker is refused before the C library sees it; other files go on opening */
 static void refused(int which)
 {
-    static const char *const markers[2] = { "tracing/trace_marker", "trace_marker" };
+    static const char *const markers[3] = { "tracing/trace_marker", "tracing/trace_marker_raw",
+        "my_trace_marker/trace_marker" };
     int index;
 
-    for (index = 0; index < 2; index++)
+    for (index = 0; index < 3; index++)
     {
         const char *marker = in_folder(markers[index]);
         int count = next_last()->count;
@@ -435,8 +442,13 @@ class TraceMarkerTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.folder = Path(self.temporary.name).resolve()
         (self.folder / "plain.txt").write_text("ordinary file\n")
+        for ordinary in ("disc_trace_marker_backup.iso", "trace_marker_raw.txt", "my_trace_marker/maps/plain.txt",
+                         "trace_marker/trace_marker.txt"):
+            (self.folder / ordinary).parent.mkdir(parents=True, exist_ok=True)
+            (self.folder / ordinary).write_text("ordinary file\n")
         (self.folder / "tracing").mkdir()
-        for marker in (self.folder / "tracing/trace_marker", self.folder / "trace_marker"):
+        for marker in (self.folder / "tracing/trace_marker", self.folder / "tracing/trace_marker_raw",
+                       self.folder / "my_trace_marker/trace_marker"):
             marker.write_bytes(b"")
             marker.chmod(0o666)
 
