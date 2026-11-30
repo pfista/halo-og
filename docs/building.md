@@ -96,10 +96,14 @@ ignored by git and exist only in the main checkout. Tools run from a git
 worktree find them there through `tools/primary_checkout.py`; use its `PRIMARY`
 instead of naming a checkout directory.
 
-Select individual cases when a module covers unrelated behavior. Broader platform
-regression runs in CI; the service workflow runs for directory changes. Release
-preparation and publication require successful build/package and Apple regression
-runs from the same source commit. These checks do not authorize publication.
+Select individual cases when a module covers unrelated behavior. CI builds every
+port and runs only a few of these tests: the ones that guard what machines send
+each other, updates, saves and how a release is assembled (the `checks` jobs in
+[`build.yml`](../.github/workflows/build.yml), and the Mac job's own,
+[listed here](apple-build.md#what-ci-does-on-the-mac)). The rest are run by
+hand with the commands above; the service workflow runs for directory changes.
+Release preparation and publication require successful Build and macOS DMG runs
+from the same source commit. These checks do not authorize publication.
 
 Historical Metal evidence audits (`tools/audit_metal_*.py`) and preview/toolchain
 checks (`tools/check_metal_*.py`) are selected explicitly for those investigations.

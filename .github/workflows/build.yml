@@ -4,16 +4,22 @@ name: Build
 # every pushed commit, uploaded as artifacts. tools/ci_build.py does each
 # build; see it for the options.
 #
-# Kept cheap:
-# - one job per platform builds both configurations, so its set-up (tools,
-#   downloads, caches) is paid once;
+# Kept quick, so that a push is checked in about a minute:
+# - each platform's two configurations are separate jobs that run side by
+#   side (these runners cost a public repository nothing, so the time that
+#   matters is the wait for the slowest job);
 # - compiles go through ccache, whose cache carries over from run to run, so
 #   a commit only recompiles what it changed; downloads (SDL, musl, Gradle)
-#   are cached too;
+#   are cached too. A release build's link-time optimisation is not cached:
+#   its link is half a minute whatever changed;
+# - the jobs build and nothing else. The few tests CI runs are in the checks
+#   jobs below; the rest of tools/test_*.py and tools/harness are run by
+#   hand (docs/building.md, "Validation and contribution");
 # - a newer push to the same branch cancels a run still going;
 # - pushes that only change documentation do not build;
-# - Windows, whose minutes cost twice Linux's, builds only Windows;
 # - artifacts are kept for three days.
+#
+# The Mac app is built by macos-dmg.yml, on a runner the owner pays for.
 #
 # A successful build of upstream's main is also published as a GitHub release, the
 # newest marked latest, so that
@@ -45,117 +51,68 @@ jobs:
   linux:
     # Arch Linux has what the build needs as packages: clang 22 (for the
     # profile-guided optimisation in pgo/) and 32-bit SDL 3.
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
     runs-on: ubuntu-24.04
     container: archlinux:latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - name: Install the toolchain
         run: |
           printf '\n[multilib]\nInclude = /etc/pacman.d/mirrorlist\n' >> /etc/pacman.conf
-          pacman -Syu --noconfirm --needed git zstd python python-pytest python-pillow ninja ccache \
-            clang compiler-rt lld gcc glib2 mesa libglvnd lib32-glibc lib32-gcc-libs lib32-sdl3
+          pacman -Syu --noconfirm --needed git zstd python ninja ccache \
+            clang compiler-rt lld gcc lib32-glibc lib32-gcc-libs lib32-sdl3
 
       - uses: actions/checkout@v4
 
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-linux-${{ github.sha }}
-          restore-keys: ccache-linux-
+          key: ccache-linux-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: ccache-linux-${{ matrix.config }}-
 
-      - name: Debug
-        run: python tools/ci_build.py linux debug
-
-      - name: Release
-        run: python tools/ci_build.py linux release
-
-      - name: Test
-        run: python -m pytest -q tools/test_linux_port.py tools/test_desktop_flare_visibility.py tools/test_gl_state_cache.py tools/harness
-
-      - name: Shared HUD assets, settings and GLES rendering
+      - name: Build
         run: |
-          python -m unittest tools.test_hud_platform_build tools.test_hud_hires_pixels tools.test_hud_hires_tags tools.test_device_settings tools.test_menu_assets tools.test_text_hires tools.test_metal_text_atlas
-          python -m tools.test_game_settings
-          python -m unittest tools.test_gl_hud_hires.GlHudFixtureTests.test_standalone_angle_load_prepares_egl_companion_before_dlopen tools.test_gl_hud_hires.GlHudFixtureTests.test_rgba8_rounding_bounds_keep_point_endpoints_and_discards_strict
-          python tools/hud_glsl_validate.py --output build/hud-glsl-validation
-
-      - name: Teammate split-screen selection, menu and rendering
-        run: >-
-          python -m unittest tools.test_teammate_view tools.test_teammate_view_menu
-          tools.test_teammate_view_render
-
-      - name: Invite URI registration and forwarding
-        run: >-
-          python -m unittest tools.test_p2p_invites tools.test_p2p_handoff
-          tools.test_url_scheme_registration tools.test_invite_layout tools.test_discord_presence
-
-      - name: Native settings and shared interfaces
-        run: >-
-          python -m unittest tools.test_controller_settings tools.test_menu_repeat tools.test_menu_keyboard tools.test_windows_shared_headers
-          tools.test_performance_mouse tools.test_save_migration
-          tools.test_desktop_first_run tools.test_release_discovery
-          tools.test_download_transport_limits tools.test_desktop_map_downloads tools.test_desktop_timer_audio tools.test_game_directory tools.test_game_directory_worker
-          tools.test_spawn_inventory tools.test_teleporter_network tools.test_sniper_trail tools.test_overshield_hud
-          tools.test_campaign_timers tools.test_screen_effect_scale tools.test_portal_clip tools.test_unicode_text_bar tools.test_lightning_tick_shape tools.test_flag_cloth_step tools.test_particle_first_drawn tools.test_guest_memcmp tools.test_console_escape tools.test_limp_body_moves tools.test_halt_screen tools.test_gl_upload_bounds tools.test_performance_sound tools.test_render_interpolation tools.test_telnet_http tools.test_map_name_devices tools.test_map_lifecycle tools.test_network_client_lifecycle tools.test_solo_multiplayer_start tools.test_stale_player_references
-          tools.test_input_delay tools.test_performance_variants tools.test_performance_network tools.test_network_v11 tools.test_experimental_powerup_sync tools.test_performance_console tools.test_performance_runtime tools.test_fiesta_ui tools.test_fiesta_spawn tools.test_authored_weapon_placements tools.test_meeting_gameplay tools.test_refined_tag_effects
-
-      - name: Offline V5 map conversion tooling
-        run: >-
-          python -m unittest tools.test_build_map_asset_tools tools.test_community_toolchain
-          tools.test_map_pipeline tools.test_map_pipeline_assets tools.test_map_pipeline_backend
-          tools.test_map_pipeline_formats tools.test_map_pipeline_hud tools.test_map_pipeline_hud_anchors
-          tools.test_map_pipeline_hud_digits tools.test_map_pipeline_metadata tools.test_map_pipeline_presentation
-          tools.test_map_pipeline_stock_hud tools.test_map_pipeline_stock_weapons tools.test_map_pipeline_weapon_placements
-          tools.test_map_pipeline_weapon_lineage tools.test_map_pipeline_weapon_omissions tools.test_map_pipeline_weapon_residency
-
-      - name: Expanded Fiesta cache lifecycle and authoring
-        run: >-
-          python -m unittest tools.test_expanded_cache tools.test_fiesta_menu_preflight tools.test_cache_file_capacity tools.test_cache_file_identity
-          tools.test_texture_cache_budget tools.test_weapon_pack_maps tools.test_android_asm_convert
-          tools.test_arsenal_catalog tools.test_publish_map_catalog tools.test_desktop_arsenal_downloads
-
-      - name: Compile cache
-        run: ccache --show-stats
+          ccache --zero-stats > /dev/null
+          python tools/ci_build.py linux ${{ matrix.config }}
+          ccache --show-stats
 
       - uses: actions/upload-artifact@v4
         with:
-          name: halo-linux-debug
-          path: dist/halo-linux-debug
-          retention-days: 3
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: halo-linux-release
-          path: dist/halo-linux-release
+          name: halo-linux-${{ matrix.config }}
+          path: dist/halo-linux-${{ matrix.config }}
           retention-days: 3
 
   android:
-    # The runner image has the Android SDK and NDK, a JDK and CMake.
+    # The runner image has the Android SDK and NDK, a JDK, CMake and Python.
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - name: Install the toolchain
+        # (GitHub's downloads now and then refuse one request, so each is
+        # tried again before the job gives up)
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
-          curl -fsSL -o ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
+          fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$1" "$2"; }
+          fetch ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
           unzip -q ninja.zip -d "$RUNNER_TEMP/tools" && rm ninja.zip
-          curl -fsSL https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-linux-x86_64.tar.xz \
-            | tar -xJ -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-linux-x86_64/ccache
+          fetch ccache.tar.xz https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-linux-x86_64.tar.xz
+          tar -xJf ccache.tar.xz -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-linux-x86_64/ccache && rm ccache.tar.xz
           echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: HUD fixture dependencies
-        run: python3 -m pip install Pillow
-
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-android-${{ github.sha }}
-          restore-keys: ccache-android-
+          key: ccache-android-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: ccache-android-${{ matrix.config }}-
 
       # musl and SDL, which configure.py fetches
       - uses: actions/cache@v4
@@ -186,64 +143,54 @@ jobs:
             echo "::warning::no ANDROID_KEYSTORE_BASE64 secret: the Android builds cannot update over each other"
           fi
 
-      - name: Debug
+      - name: Build
         env:
           HALO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: python3 tools/ci_build.py android debug
-
-      - name: Release
-        env:
-          HALO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: python3 tools/ci_build.py android release
-
-      - name: Timer Audio download fixtures
-        run: python3 tools/test_android_timer_audio.py --require-jdk --fetch-json
-
-      - name: Mobile invite registration and delivery
-        run: >-
-          python3 -m unittest tools.test_p2p_invites tools.test_invite_layout
-          tools.test_mobile_invites tools.test_guest_build_dependencies.AppleServiceImportDependencyTests
-
-      - name: Shared HUD assets and mobile settings
         run: |
-          python3 -m unittest tools.test_hud_platform_build tools.test_hud_hires_pixels tools.test_hud_hires_tags tools.test_device_settings tools.test_menu_assets tools.test_text_hires tools.test_metal_text_atlas
-          python3 -m tools.test_game_settings
-
-      - name: Teammate split-screen selection, menu and rendering
-        run: >-
-          python3 -m unittest tools.test_teammate_view tools.test_teammate_view_menu
-          tools.test_teammate_view_render
-
-      - name: Compile cache
-        run: ccache --show-stats
+          ccache --zero-stats > /dev/null
+          python3 tools/ci_build.py android ${{ matrix.config }}
+          ccache --show-stats
 
       - uses: actions/upload-artifact@v4
         with:
-          name: halo-android-debug
-          path: dist/halo-android-debug
-          retention-days: 3
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: halo-android-release
-          path: dist/halo-android-release
+          name: halo-android-${{ matrix.config }}
+          path: dist/halo-android-${{ matrix.config }}
           retention-days: 3
 
   windows:
     # The runner image has LLVM, Python and Visual Studio's x86 libraries and
     # Windows SDK.
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
+    env:
+      # The image has an Android NDK too, and configure.py writes every
+      # port's rules: finding one, it would clone SDL for the Android build,
+      # half a minute for a build this job never runs. Empty hides it.
+      ANDROID_NDK_HOME: ''
+      ANDROID_NDK_ROOT: ''
+      ANDROID_NDK: ''
+      ANDROID_HOME: ''
+      ANDROID_SDK_ROOT: ''
     steps:
       - name: Install the toolchain
         shell: pwsh
         run: |
-          Invoke-WebRequest -OutFile ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
+          # (curl, since PowerShell's own retry cannot resend a request that
+          # GitHub redirected)
+          function Fetch($file, $url) {
+            curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o $file $url
+            if ($LASTEXITCODE) { throw "Could not download $url" }
+          }
+          Fetch ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
           Expand-Archive ninja.zip -DestinationPath "$env:RUNNER_TEMP\tools"
-          Invoke-WebRequest -OutFile ccache.zip https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-windows-x86_64.zip
+          Fetch ccache.zip https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-windows-x86_64.zip
           Expand-Archive ccache.zip -DestinationPath $env:RUNNER_TEMP
           Copy-Item "$env:RUNNER_TEMP\ccache-4.10.2-windows-x86_64\ccache.exe" "$env:RUNNER_TEMP\tools"
           Remove-Item ninja.zip, ccache.zip
@@ -251,14 +198,11 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: HUD fixture dependencies
-        run: python -m pip install Pillow
-
       - uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-windows-${{ github.sha }}
-          restore-keys: ccache-windows-
+          key: ccache-windows-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: ccache-windows-${{ matrix.config }}-
 
       # SDL's development package, which configure.py fetches
       - uses: actions/cache@v4
@@ -266,58 +210,61 @@ jobs:
           path: build/windows/third_party
           key: windows-third-party-${{ hashFiles('tools/windows_build.py') }}
 
-      - name: Debug
-        run: python tools/ci_build.py windows debug
-
-      - name: Release
-        run: python tools/ci_build.py windows release
-
-      - name: Shared HUD assets and settings
+      - name: Build
         run: |
-          python -m unittest tools.test_hud_platform_build tools.test_hud_hires_pixels tools.test_hud_hires_tags tools.test_device_settings tools.test_menu_assets tools.test_text_hires tools.test_metal_text_atlas
-          python -m tools.test_game_settings
-
-      - name: Teammate split-screen selection, menu and rendering
-        run: >-
-          python -m unittest tools.test_teammate_view tools.test_teammate_view_menu
-          tools.test_teammate_view_render
-
-      - name: Invite URI registration and forwarding
-        run: >-
-          python -m unittest tools.test_p2p_invites tools.test_p2p_handoff
-          tools.test_url_scheme_registration tools.test_invite_layout tools.test_discord_presence
-
-      - name: Native settings and shared interfaces
-        run: >-
-          python -m unittest tools.test_controller_settings tools.test_menu_repeat tools.test_menu_keyboard tools.test_windows_shared_headers
-          tools.test_desktop_flare_visibility
-          tools.test_performance_mouse tools.test_save_migration
-          tools.test_desktop_first_run tools.test_release_discovery
-          tools.test_download_transport_limits tools.test_desktop_map_downloads tools.test_desktop_timer_audio tools.test_game_directory tools.test_game_directory_worker
-          tools.test_spawn_inventory tools.test_teleporter_network tools.test_sniper_trail tools.test_overshield_hud
-          tools.test_map_lifecycle tools.test_network_client_lifecycle tools.test_solo_multiplayer_start tools.test_stale_player_references
-          tools.test_input_delay tools.test_performance_variants tools.test_performance_network tools.test_network_v11 tools.test_experimental_powerup_sync tools.test_performance_console tools.test_performance_runtime tools.test_fiesta_ui tools.test_fiesta_spawn tools.test_authored_weapon_placements tools.test_meeting_gameplay tools.test_refined_tag_effects
-
-      - name: Compile cache
-        run: ccache --show-stats
-
-      - name: Expanded Fiesta cache inspection and shared assembly conversion
-        run: >-
-          python -m unittest tools.test_weapon_pack_maps.XboxCacheInspectionTests
-          tools.test_weapon_pack_maps.AnimationPayloadAuditTests tools.test_android_asm_convert
-          tools.test_desktop_arsenal_downloads
+          ccache --zero-stats > /dev/null
+          python tools/ci_build.py windows ${{ matrix.config }}
+          ccache --show-stats
 
       - uses: actions/upload-artifact@v4
         with:
-          name: halo-windows-debug
-          path: dist/halo-windows-debug
+          name: halo-windows-${{ matrix.config }}
+          path: dist/halo-windows-${{ matrix.config }}
           retention-days: 3
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: halo-windows-release
-          path: dist/halo-windows-release
-          retention-days: 3
+  checks:
+    # The tests CI keeps: the ones whose failure would mean a build that
+    # cannot play with other builds, offers or installs the wrong update,
+    # loses a player's saves, or a release made from the wrong files.
+    # - test_network_v11: the layout of what machines send each other, and
+    #   that the network version follows the game's version;
+    # - test_release_discovery, test_desktop_update_records,
+    #   test_update_install: which release a build offers, the signed record
+    #   of what it may install, and that an update replaces a game folder
+    #   whole;
+    # - test_save_migration: saves and settings carried over from the
+    #   folders older builds used;
+    # - test_testing_release, test_release_changelog,
+    #   test_macos_release_publish: that a release is assembled only from
+    #   main's own successful builds, and the Mac update feed is never
+    #   advanced early.
+    # Arch Linux for the same clang as the Linux build.
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    timeout-minutes: 10
+    steps:
+      - name: Install the toolchain
+        run: pacman -Syu --noconfirm --needed git python clang compiler-rt gcc
+
+      - uses: actions/checkout@v4
+
+      - name: Network protocol, updates, saves and release tooling
+        run: >-
+          python -m unittest tools.test_network_v11
+          tools.test_release_discovery tools.test_desktop_update_records tools.test_update_install
+          tools.test_save_migration
+          tools.test_testing_release tools.test_release_changelog tools.test_macos_release_publish
+
+  checks-windows:
+    # The two of those with code of Windows' own: the update notice and the
+    # save folders.
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Updates and saves
+        run: python -m unittest tools.test_release_discovery tools.test_save_migration
 
   release:
     # The six builds as a release, tagged build-<run number> and marked latest

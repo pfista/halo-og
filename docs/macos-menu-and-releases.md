@@ -13,13 +13,14 @@ template PDF.
 ## GitHub Actions DMG
 
 The [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)
-builds on relevant `main` pushes and manual runs, on a Namespace Mac runner
-that only the repository's owner can start
+builds on relevant `main` pushes, pull requests and manual runs, on a Namespace
+Mac runner that only the repository's owner can start
 ([who can start the Mac jobs](apple-build.md#who-can-start-the-mac-jobs)). It
 produces the
 `halo-macos-arm64-dmg` artifact with the DMG, installation notes, build provenance
 and checksums. Use [player installation](playtesting.md#mac) for download/run
-instructions. Artifacts expire after 14 days.
+instructions. Artifacts expire after 14 days, a pull request's after 3. Only
+a `main` build can be published.
 
 CI uses public dependencies and checked-in SDK declarations. It excludes game
 data, private inputs and checkout paths, and verifies every Mach-O architecture
@@ -37,8 +38,9 @@ The fork's **Publish testing prerelease** workflow runs only when explicitly
 dispatched on `main` with a new `vMAJOR.MINOR.PATCH` tag, for example `v0.3.1`.
 The release title is `Halo OG v0.3.1`; tags have no testing or feature suffix.
 Testing releases still use GitHub's prerelease flag. It publishes the latest
-`main` commit using successful **Build** and **macOS DMG** outputs and an
-**Apple regression checks** result from that exact commit.
+`main` commit using successful **Build** and **macOS DMG** runs from that
+exact commit. Those two workflows hold the tests CI runs, so a failed test
+blocks a release as a failed build does.
 It does not rebuild, sign with a personal identity, or include game data.
 
 The version after `v` must match `HALO_OG_VERSION` in
@@ -55,8 +57,8 @@ selected, all 40 approved community maps queue in the background. The older
 builds use manual community maps. See [player setup](playtesting.md#community-maps)
 for platform controls and the current download links.
 
-After release authorization, wait for both builds and Apple regression checks
-to succeed on the same latest `main` commit. In GitHub Actions, choose
+After release authorization, wait for both workflows to succeed on the same
+latest `main` commit. In GitHub Actions, choose
 **Publish testing prerelease → Run workflow**, select `main`, and enter an unused
 version tag such as `v0.3.1`. This explicit dispatch publishes
 a prerelease; code pushes do not publish. Prepare/collection uses a read-only
@@ -64,9 +66,8 @@ token; the separate publication job alone receives `contents: write`.
 
 The helper rejects another source revision, non-main runs, unsuccessful runs,
 missing/expired artifacts, changed hashes, unexpected Mac contents, and reused
-tags/releases. Before publication it rechecks latest main, build provenance and
-the recorded Apple regression run. Older candidates without that check's
-provenance must be prepared again.
+tags/releases. Before publication it rechecks latest main and that each
+recorded build's run still counts as successful.
 If main advances while publication is queued, dispatch again after the new
 commit's builds finish. Workflow artifacts must still exist: Mac artifacts last
 14 days and other platform artifacts last 3 days. Manually run the required
@@ -131,7 +132,7 @@ version before 1.0, such as any 0.6.x. Releases of different lines cannot join
 each other; see [protocol compatibility](xbox-fidelity.md#protocol-compatibility).
 Metadata extracts the actual network version from the selected source instead of
 assuming it from the tag name.
-The DMG is Apple Silicon/macOS 27+, ad-hoc signed and unnotarized. Windows builds
+The DMG is Apple Silicon/macOS 26+, ad-hoc signed and unnotarized. Windows builds
 are portable x86 executables; Linux builds still need the documented 32-bit
 OpenGL/SDL/audio runtime dependencies. Android signing depends on the existing
 CI signing configuration. Build success does not establish cross-platform play.
@@ -350,11 +351,13 @@ re-verifies checksum, certificate signature, stapled ticket and Sparkle
 signature, then uploads in the same order as above.
 
 The app and feed report the minimum OS required by their bundled Mach-O code.
-CI's Homebrew SDL3 is the build for macOS 27, so published builds require
-macOS 27.0 ([why](apple-build.md#the-runners-macos-version-sets-the-dmgs-minimum));
-this build is Apple Silicon.
-Older targets need a compatible SDL3 build selected with the existing
-`HALO_MACOS_SDL_PREFIX` option, followed by validation on those Macs.
+CI builds on macOS 27 with an SDL3 built for macOS 26, so published builds
+require macOS 26.0
+([how](apple-build.md#builds-are-made-on-macos-27-and-run-on-macos-26)); this
+build is Apple Silicon.
+Older targets need an SDL3 built for them, by changing the macOS version beside
+the SDL pin in `port/macos/dependencies.json`, followed by validation on those
+Macs.
 
 The audit rejects disc images/maps, XBE/debug/SDK inputs, private signing inputs,
 external symlinks and unexpected resources. It establishes a packaging boundary,

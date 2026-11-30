@@ -155,7 +155,7 @@ def native_menu_loop():
         'CFBundleName': 'Halo OG Menu Loop', 'CFBundlePackageType': 'APPL',
         'CFBundleVersion': '1', 'CFBundleShortVersionString': '1.0'}))
     subprocess.run(["clang", *objects, f"-L{SDL / 'lib'}", "-lSDL3", f"-F{sparkle}", "-framework", "Sparkle", "-framework", "Cocoa",
-                    f"-Wl,-rpath,{sparkle}", "-o", executable], check=True)
+                    f"-Wl,-rpath,{sparkle}", f"-Wl,-rpath,{SDL / 'lib'}", "-o", executable], check=True)
     subprocess.run(['codesign', '--force', '--sign', '-', app], check=True)
     with tempfile.TemporaryDirectory(prefix="fixtures-", dir=output) as temporary:
         directory = Path(temporary)

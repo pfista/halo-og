@@ -8,8 +8,9 @@ ordinary 64-bit Android app. This graph builds
   platform layer shared with the Linux port (port/linux/src) and the guest
   runtime (port/android/guest) with a subset of musl as its C library, all
   compiled by clang for arm64_32-apple-watchos, converted to ELF assembly
-  (tools/android_asm_convert.py), assembled for AArch64 and linked at a fixed
-  address below 4 GB;
+  (tools/android_asm_convert.py), assembled for AArch64 (the three steps are
+  one command per source file, tools/guest_cc.py) and linked at a fixed address
+  below 4 GB;
 - the host library, build/android/jniLibs/arm64-v8a/libmain.so, with the
   Android NDK: the loader and the services the guest calls, over SDL3;
 - SDL3 itself, with the NDK's CMake toolchain file;
@@ -18,7 +19,9 @@ and stages both, with the SDL3 Java sources, for the Gradle project in
 port/android/app, which ``ninja android_apk`` then assembles.
 """
 
+import hashlib
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -198,6 +201,48 @@ def _musl_sources() -> List[Path]:
     return sources
 
 
+def _compiler_version(command: List[Any]) -> Optional[bytes]:
+    """What a compiler says its version is, or None when it cannot be asked."""
+    try:
+        return subprocess.check_output([str(part) for part in command], stderr=subprocess.STDOUT)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def guest_compile_launcher(sln: Any, guest_cc: str, native_metal: bool) -> str:
+    """What a guest source file's compile command starts with: the
+    --compiler-launcher, told what it cannot see for itself, or nothing.
+
+    The launcher is taken to be ccache. To it the compiler is tools/guest_cc.py,
+    a script that runs the real compiler twice and the assembly converter
+    between. So ccache is given
+
+    - the identity of all of that as one string (its own check is the
+      script's size and time, which says nothing of clang, and changes with
+      every fresh checkout): the real compiler's version, and the scripts
+      and the Apple compiler pass the object depends on;
+    - depend mode: it keys on the source file and the headers the compiler
+      lists, and never asks for preprocessed text, which the Apple adapters
+      could not give truthfully (they add definitions as they compile);
+    - the compiler's kind, clang, which it cannot tell from the script's name.
+    """
+    launcher = compile_launcher(sln)
+    if not launcher:
+        return ""
+    version = _compiler_version([*shlex.split(guest_cc), "--version"])
+    if version is None:
+        print(f"Guest compiles go without {launcher.strip()}: cannot ask {guest_cc} for its version", file=sys.stderr)
+        return ""
+    identity = hashlib.sha256(version)
+    parts = [Path("tools/guest_cc.py"), Path("tools/android_asm_convert.py")]
+    if native_metal:
+        parts += [Path(shlex.split(guest_cc)[0]), Path("port/macos/compiler/guest_rebase.cpp")]
+    for part in parts:
+        identity.update(part.read_bytes())
+    return (f"CCACHE_COMPILERCHECK=string:{identity.hexdigest()} CCACHE_COMPILERTYPE=clang CCACHE_DEPEND=1 "
+            f"{launcher}")
+
+
 def android_configure_inputs() -> List[Path]:
     return [Path(__file__), PORT_DIR / "guest" / "runtime", PORT_DIR / "host", LINUX_DIR / "src", *hud_configure_inputs()]
 
@@ -360,13 +405,14 @@ def generate_android_build(n: Writer, sln: Any) -> None:
 
     # ---------- guest compilation: C -> Darwin assembly -> ELF assembly -> object
 
+    # tools/guest_cc.py runs the three steps as one command, so that a
+    # compiler cache keeps the object and not only the first step's assembly.
     # Clang emits intermediate assembly (or IR through the Mac adapter), but
     # Ninja records included files against the final object, not that output.
     n.rule(
         name="android_guest_cc",
-        command=(f"{compile_launcher(sln)}$android_guest_cc -MMD -MF $out.d -MT $out $cflags -S $in -o $out.darwin.s && "
-                 f"{python} tools/android_asm_convert.py $out.darwin.s $out.s && "
-                 f"$android_guest_cc --target=aarch64-linux-android -c $out.s -o $out"),
+        command=(f"{guest_compile_launcher(sln, guest_cc, native_metal)}tools/guest_cc.py --cc=$android_guest_cc "
+                 f"-MMD -MF $out.d -MT $out $cflags -c $in -o $out"),
         description="ANDROID CC $out",
         depfile="$out.d",
         deps="gcc",
@@ -384,7 +430,7 @@ def generate_android_build(n: Writer, sln: Any) -> None:
     guest_abi = " ".join(GUEST_ABI_FLAGS + (["-DHALO_RELEASE"] if getattr(sln, "port_release", False) else [])
                          + (["-DHALO_MACOS_NATIVE_METAL=1"] if native_metal else []))
     guest_code = " ".join(GUEST_CODE_FLAGS)
-    tool_implicit = [Path("tools/android_asm_convert.py"), *generated_headers]
+    tool_implicit = [Path("tools/guest_cc.py"), Path("tools/android_asm_convert.py"), *generated_headers]
     if macos or ios:
         platform = "ios" if ios else "macos"
         renderer_argument = " --renderer metal" if isolated_mac else ""
@@ -535,11 +581,25 @@ def generate_android_build(n: Writer, sln: Any) -> None:
 
     # ---------- SDL3
 
+    # SDL's own files go through the --compiler-launcher too: they are the
+    # same from one build to the next, and compiling them is most of a
+    # minute on a four-core machine. Without SDL's precompiled header, which
+    # ccache will not cache a compile that uses; the library comes out the
+    # same, byte for byte, either way.
+    launcher = compile_launcher(sln).strip()
+    sdl_launcher = (f"-DCMAKE_C_COMPILER_LAUNCHER={launcher} -DCMAKE_CXX_COMPILER_LAUNCHER={launcher} "
+                    "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON " if launcher else "")
+    # ccache knows a compiler by its size and time, and the NDK's clang has a
+    # different time on each of GitHub's runners: nothing cached on one was
+    # found on the next. Its version stands in.
+    ndk_version = _compiler_version([ndk_bin / "clang", "--version"]) if launcher else None
+    sdl_cache = f"export CCACHE_COMPILERCHECK=string:{hashlib.sha256(ndk_version).hexdigest()} && " if ndk_version else ""
     n.rule(
         name="android_sdl3",
-        command=(f"cmake -S {SDL_DIR} -B {sdl_build} -G Ninja "
+        command=(f"{sdl_cache}cmake -S {SDL_DIR} -B {sdl_build} -G Ninja "
                  f"-DCMAKE_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake "
                  f"-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-{ANDROID_API} -DCMAKE_BUILD_TYPE=Release "
+                 f"{sdl_launcher}"
                  f"-DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF "
                  # 16 KB pages (Android 15 and later), as the host library
                  f"-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 "

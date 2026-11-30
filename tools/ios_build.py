@@ -66,6 +66,8 @@ def main():
                    help='Unique reverse-DNS app identifier registered to your development team')
     p.add_argument('--sign', action='store_true', help='Use Xcode automatic device signing')
     p.add_argument('--jobs', type=int, default=6)
+    p.add_argument('--compiler-launcher', metavar='BINARY',
+                   help='A program that runs each compile of the game, such as ccache; see configure.py')
     args = p.parse_args()
     if args.sign and args.platform != 'simulator' and not args.team:
         p.error('--sign requires --team YOUR_TEAM_ID for a device build')
@@ -75,7 +77,7 @@ def main():
         return
     if not args.host_only:
         run(sys.executable, 'configure.py', '--ios', '--android-guest-llvm-bin', 'build/macos/toolchain/bin',
-            '--pgo', 'off')
+            '--pgo', 'off', *(['--compiler-launcher', args.compiler_launcher] if args.compiler_launcher else []))
         ninja = shutil.which('ninja') or ROOT / 'build/macos/toolchain/venv/bin/ninja'
         if not Path(ninja).is_file():
             raise RuntimeError('Install Ninja and run tools/macos_setup.py first; see docs/apple-build.md')

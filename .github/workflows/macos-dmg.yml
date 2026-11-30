@@ -1,5 +1,21 @@
 name: macOS DMG
 
+# The Mac app and its DMG, built for every change that could alter them: a
+# pull request shows that the Mac build still works before it merges, and
+# main's run makes the DMG that a testing release publishes
+# (tools/testing_release.py looks for it under this file's name).
+#
+# This is the one job on the paid Mac runner, and it is a build, not a test
+# suite. It is kept to about a minute:
+# - the game image compiles through ccache, whose cache is kept from run to
+#   run, so a change recompiles only the files it touched (a header included
+#   everywhere still recompiles everything);
+# - SDL3 is built once for macOS 26 and kept, as are the downloads;
+# - the only checks are of what a player would download and whether the
+#   compiled game runs under the Mac host. The other Apple tests in tools/
+#   are run by hand (docs/apple-build.md, "Validation");
+# - the iPhone app is not built here. It is built locally
+#   (port/ios/README.md).
 on:
   push:
     branches: [main]
@@ -7,6 +23,16 @@ on:
       - '**.md'
       - 'services/game-directory/**'
       - '.github/workflows/game-directory.yml'
+  pull_request:
+    paths:
+      - 'source/**'
+      - 'port/**'
+      - 'tools/**'
+      - 'configure.py'
+      - '.github/workflows/macos-dmg.yml'
+      - '!**.md'
+      - '!port/windows/**'
+      - '!port/android/app/**'
   workflow_dispatch:
 
 permissions:
@@ -18,8 +44,11 @@ concurrency:
 
 jobs:
   dmg:
-    # A Namespace Mac runner, started only by the repository's owner
-    # (docs/apple-build.md, "Who can start the Mac jobs").
+    # A Namespace Mac runner, paid for by the repository's owner, so only the
+    # owner starts it: their pushes, their pull requests from branches of this
+    # repository and their manual runs or re-runs. Anything else, a pull
+    # request from a fork included, skips the job (docs/apple-build.md, "Who
+    # can start the Mac jobs").
     if: >-
       ${{ github.repository == 'pfista/halo-og' &&
       github.actor == github.repository_owner &&
@@ -27,25 +56,70 @@ jobs:
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: namespace-profile-macos
-    timeout-minutes: 40
+    timeout-minutes: 20
     env:
       HALO_MACOS_LLVM_BIN: /opt/homebrew/opt/llvm@22/bin
+      # SDL3 built for macOS 26 by tools/macos_sdl.py, not Homebrew's, which
+      # is built for the runner's own macOS
+      HALO_MACOS_SDL_PREFIX: ${{ github.workspace }}/build/macos/sdl3
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 1G
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # What is kept from run to run, all after the checkout, which empties
+      # the workspace, and all under build/, which Git ignores, so the source
+      # tree still counts as clean.
+      #
+      # Homebrew's downloads are on the runner profile's cache volume. A job
+      # only finds them when it lands on a Mac that already has a copy:
+      # Namespace commits a volume on the machine that ran the job and hands
+      # it to its other machines in the background. That is fine for a
+      # download and not for what follows, which decides whether this job
+      # takes one minute or three.
+      - name: Homebrew downloads
+        uses: namespacelabs/nscloud-cache-action@v1
         with:
-          python-version: '3.12'
+          cache: brew
+      - name: Compiler version
+        id: compiler
+        run: echo "id=$(clang --version | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      # The compiled objects, in the Actions cache: found by key whichever
+      # machine runs the job. A pull request starts from main's.
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-macos-${{ github.sha }}
+          restore-keys: ccache-macos-
+      # SDL3 as tools/macos_sdl.py builds it, and the archives it and
+      # Sparkle are unpacked from
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/macos/sdl3
+            build/macos/downloads
+          key: macos-sdl-${{ steps.compiler.outputs.id }}-${{ hashFiles('port/macos/dependencies.json', 'tools/macos_sdl.py') }}
       - name: Public toolchain
+        # The image has Homebrew's python3 and cmake; the last lines say
+        # which, since nothing here pins them. ccache is its own macOS
+        # build, by checksum: Homebrew's installs six more formulae with it.
         run: |
           test "$(uname -m)" = arm64
-          brew install llvm@22 lld@22 sdl3 ninja
+          brew install llvm@22 lld@22 ninja
           printf '%s\n' /opt/homebrew/opt/lld@22/bin >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/ccache.tar.gz" \
+            https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-darwin.tar.gz
+          echo "d90514fff15943a8607e84e3f42d45f823915a92f99984f3fc88202f6295d1e8  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-darwin/ccache
+          printf '%s\n' "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          python3 --version && cmake --version | head -n 1 && clang --version | head -n 1 && xcode-select -p
       - name: Prepare dependencies
-        run: python3 tools/macos_setup.py
-      - name: Prepare installer tools
-        # (the second line: a python3 that is Homebrew's, as in apple.yml)
+        # (the pip fallback: Homebrew's pip installs only into a virtual
+        # environment or the user's own site)
         run: |
-          command -v python3 && python3 --version
+          python3 tools/macos_setup.py
+          python3 tools/macos_sdl.py
           python3 -m pip install -r tools/macos-dmg-requirements.txt ||
             python3 -m pip install --user --break-system-packages -r tools/macos-dmg-requirements.txt
       - name: Build app without bundled game data
@@ -53,9 +127,18 @@ jobs:
         # embedded so a published build installs later releases. Run numbers
         # only increase, which is the order Sparkle compares. --release is the
         # separate Developer ID path and requires signing credentials.
-        run: python3 tools/macos_build.py --no-data-path --sign-identity - --update-feed --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-      - name: Check packaging rules
-        run: python3 -m unittest tools.test_macos_menu.ReleaseBoundary tools.test_macos_native_package tools.test_macos_dmg tools.test_community_packages tools.test_macos_content_tools
+        run: |
+          ccache --zero-stats > /dev/null
+          python3 tools/macos_build.py --no-data-path --sign-identity - --update-feed --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --compiler-launcher ccache
+          ccache --show-stats
+      - name: Check what players download and that the game code runs
+        # The package's contents and signing order and the DMG's layout; the
+        # update check the app makes; then code compiled as the game is,
+        # loaded and run through the Mac host's memory, network and audio.
+        run: |
+          python3 -m unittest tools.test_macos_menu.ReleaseBoundary tools.test_macos_native_package tools.test_macos_dmg tools.test_community_packages tools.test_macos_content_tools
+          python3 tools/test_macos_release_updates.py
+          python3 tools/test_macos_runtime.py --standalone
       - name: Create DMG
         run: python3 tools/macos_release.py local-dmg --output dist/macos/Halo-OG-macos-arm64.dmg
       - name: Verify packaged app and record download details
@@ -78,7 +161,7 @@ jobs:
           from tools.macos_build import update_configuration
           from tools.macos_release import audit_bundle, audit_adhoc_signing
           from tools.macos_dmg import audit_dmg_layout
-          from tools.release_discovery import ci_source_identity
+          from tools.release_discovery import ci_source_identity, is_halo_main_ci
 
           app = Path(sys.argv[1])
           audit_dmg_layout(app.parent)
@@ -87,9 +170,18 @@ jobs:
           contents = app / "Contents"
           info = plistlib.loads((contents / "Info.plist").read_bytes())
           assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Halo OG", info
-          identity = ci_source_identity()
-          assert identity and info["HaloSourceSHA"] == identity["source_sha"], info
-          assert info["HaloSourceDate"] == identity["source_date"], info
+          # Builds are made on macOS 27 and must still open on macOS 26. A
+          # library built for the runner's own macOS would raise this.
+          minimum = tuple(int(part) for part in info["LSMinimumSystemVersion"].split("."))
+          assert minimum <= (26, 0), f"The app needs macOS {info['LSMinimumSystemVersion']}; it must open on 26.0"
+          if is_halo_main_ci():
+              # Only main's builds are published: they carry the source they
+              # were built from, which release discovery compares.
+              identity = ci_source_identity()
+              assert identity and info["HaloSourceSHA"] == identity["source_sha"], info
+              assert info["HaloSourceDate"] == identity["source_date"], info
+          else:
+              assert "HaloSourceSHA" not in info and "HaloSourceDate" not in info, info
           updates = update_configuration(json.loads(Path("port/macos/release-config.json").read_text()))
           assert updates and all(info[key] == value for key, value in updates.items()), info
           build_info = (contents / "Resources/BuildInfo.txt").read_text()
@@ -99,6 +191,9 @@ jobs:
           assert "Renderer: native Metal" in build_info.splitlines()
           libraries = subprocess.check_output(["otool", "-L", contents / "MacOS/halo"], text=True)
           assert "/Metal.framework/" in libraries and "libEGL" not in libraries and "libGLES" not in libraries, libraries
+          # Every library is macOS's own or inside the app, never a path on the build machine.
+          linked = [line.split()[0] for line in libraries.splitlines()[1:]]
+          assert all(name.startswith(("/System/Library/", "/usr/lib/", "@rpath/")) for name in linked), libraries
           output = Path("dist/macos")
           (output / "BuildInfo.txt").write_text(build_info)
           notes = (
@@ -131,4 +226,5 @@ jobs:
           path: dist/macos/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          # main's is what a testing release takes; a pull request's is for trying it
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}

@@ -48,7 +48,10 @@ Already have LLVM 22 at `/opt/homebrew/opt/llvm`? Use that keg for
 if unavailable, installing `uv` enables its local Zig/LLD fallback. Ninja can
 come from Homebrew or that fallback environment.
 
-The build uses public dependencies including SDL3 3.4.16 and musl 1.2.5.
+The build fetches its public dependencies. The game image is compiled against
+SDL3 3.4.16's headers and musl 1.2.5. The Mac app bundles Homebrew's SDL3, or,
+for the builds CI publishes, SDL3 3.4.20 built from source for macOS 26 (see
+[below](#builds-are-made-on-macos-27-and-run-on-macos-26)).
 Standalone OpenGL reference checks on an Apple Silicon development machine
 require `python3 tools/macos_setup.py --gl-reference`. That option adds the
 pinned ANGLE test dependency. [Dependency checksums](../port/macos/dependencies.json)
@@ -112,10 +115,10 @@ is not a prerequisite for these native builds.
   checks without device signing; it does not establish device performance.
 
 The tested devices are an M5 Mac on macOS 26.5.1 and an iPhone 17 Pro Max on
-iOS 26.6.2. The bundled SDL3 is Homebrew's build for the macOS it was installed
-on, and packaging makes its requirement the app's minimum version: macOS 27.0
-for the builds CI publishes (see "The runner's macOS version sets the DMG's
-minimum" below). The iPhone build targets iOS 26+.
+iOS 26.6.2. Packaging makes the highest macOS version any bundled library asks
+for the app's minimum: macOS 26.0 for the builds CI publishes, which bundle an
+SDL3 built for it (see "Builds are made on macOS 27 and run on macOS 26"
+below). The iPhone build targets iOS 26+.
 Other OS/device combinations have not been exhaustively tested.
 
 ## Development workflow
@@ -167,7 +170,8 @@ Generated game binaries stay under `build/` and must not be committed. The
 [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)
 builds a separate downloadable artifact from the committed source and public
 dependencies, with no game data or private SDK inputs. It audits the bundle
-before packaging and retains the DMG artifact for 14 days. This CI download is
+before packaging and retains the DMG artifact for 14 days (3 for a pull
+request's). This CI download is
 separate from the Developer ID and Sparkle release process. Manual testing
 publication can promote those audited CI outputs to a GitHub prerelease with
 tagged direct download links, without personal signing credentials or game data.
@@ -204,7 +208,50 @@ python3 tools/test_macos_menu.py --check-ui
 
 The UI check requires a WindowServer session. For the iPhone compiler/runtime
 path, also run `ios_build.py --plugin-only` and `test_ios_runtime.py` from `tools/`.
-Check [Apple CI](../.github/workflows/apple.yml) for the current automated suite.
+
+These are run by hand, before a change that touches what they cover. CI runs
+only the few listed under [What CI does on the Mac](#what-ci-does-on-the-mac).
+
+### What CI does on the Mac
+
+One job, `dmg` in [`macos-dmg.yml`](../.github/workflows/macos-dmg.yml),
+builds the Mac app and its DMG. It runs for a pull request that changes
+`source/`, `port/`, `tools/` or `configure.py`, so a change that breaks the Mac
+build is caught before it merges, and for `main`, whose DMG is the one a
+testing release publishes. The DMG is an artifact of every run.
+
+It is a build, not a test suite. The owner pays for the runner by the minute,
+and testing is mostly done by playing. The checks it keeps are the ones about
+what a player downloads and whether the game runs at all:
+
+| Check | What a failure would mean |
+| --- | --- |
+| Package rules (`test_macos_native_package`, `test_macos_dmg`, `test_macos_menu.ReleaseBoundary`, `test_community_packages`, `test_macos_content_tools`) | The app or DMG holds something it must not, or is signed in the wrong order |
+| `tools/test_macos_release_updates.py` | The app reads the list of releases wrongly and offers no update, or the wrong one |
+| `tools/test_macos_runtime.py --standalone` | Code compiled the way the game is does not load or run under the Mac host |
+| The audit of the finished DMG, in the workflow | A broken signature, a wrong architecture, a missing update key, a library that is neither macOS's own nor inside the app, or an app that no longer opens on macOS 26 |
+
+To stay near a minute, the game's compile goes through
+[ccache](https://ccache.dev) (`tools/macos_build.py --compiler-launcher
+ccache`), and its cache and the SDL3 build are kept in the Actions cache from
+one run to the next. (Not on the runner profile's cache volume, which holds
+only Homebrew's downloads: Namespace commits a volume on the Mac that ran the
+job and copies it to its other Macs in the background, so the next job often
+starts without it.)
+A run recompiles only the source files its commit changed. A change to a
+header that every file includes recompiles everything, as does a new version
+of the compiler, and the job then takes about three minutes.
+
+[Namespace bills](https://namespace.so/pricing) whole minutes, and counts a
+job that ends within 75 seconds as one minute. That is the number to keep the
+job under: a step that adds ten seconds to every run can double what each run
+costs. Every push to an open pull request that touches those folders is a
+run, so push to one in batches.
+
+The iPhone app is not built in CI. Build it on your own Mac
+([iPhone guide](../port/ios/README.md#build)). Nothing in CI compiles the
+iPhone game image or app, so a change that breaks only the iPhone build shows
+when someone next builds it.
 
 ### Who can start the Mac jobs
 
@@ -214,10 +261,9 @@ account. This repository is public, so they are set up to start only for the
 owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
 everyone.
 
-Four jobs use the Mac runner: `runtime` in `apple.yml`, `dmg` in
-`macos-dmg.yml`, and the Mac leg of the matrix in `community-packages.yml` and
-`community-toolchain.yml`. Each has the same condition, and starts only when
-all of these hold:
+Two jobs use the Mac runner: `dmg` in `macos-dmg.yml`, and the Mac leg of the
+matrix in `community-toolchain.yml`, a workflow that runs only when started by
+hand. Each has the same condition, and starts only when all of these hold:
 
 - the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
   a runner they do not have;
@@ -225,8 +271,8 @@ all of these hold:
   the repository's owner;
 - for a pull request, its branch is in this repository, not in a fork.
 
-Otherwise `runtime` and `dmg` are skipped, and the two matrix jobs run without
-their Mac leg. A skipped job counts as passed.
+Otherwise `dmg` is skipped, and the matrix job runs without its Mac leg. A
+skipped job counts as passed.
 
 The condition lives in the workflow files, and a pull request from a fork can
 change those files. What stops that is a repository setting, not the files:
@@ -250,31 +296,45 @@ gh api repos/pfista/halo-og/actions/permissions/fork-pr-contributor-approval
 
 It should print `all_external_contributors`.
 
-### The runner's macOS version sets the DMG's minimum
+### Builds are made on macOS 27 and run on macOS 26
 
-Published Mac builds require **macOS 27**. The owner chose that on November
-30, 2026, when the Mac jobs moved to the Namespace runner, whose image is
-macOS 27. Halo OG 0.7.0 and earlier were built on macOS 26 and run there.
+Published Mac builds are made on macOS 27, the Namespace runner's image, and
+open on **macOS 26** and later. They are tested on macOS 27. Nobody has run
+one on a macOS 26 Mac since the builds moved to that image, so a report from
+one is worth having.
 
-The number is not written anywhere in the build. The app's minimum macOS
-version is the highest one any of its binaries asks for, and Homebrew's SDL3
-asks for the macOS it was built for. Homebrew gives a runner the build for
-that runner's own macOS, so the image decides the result:
+The app's minimum macOS version is not a setting. Packaging reads it from the
+bundled binaries and takes the highest (`LSMinimumSystemVersion`; the update
+feed repeats it, so a player is not offered a build their macOS cannot open).
+The host is built for macOS 14 and Sparkle for 12, so SDL3 decides. Homebrew
+gives a Mac the SDL3 built for that Mac's own macOS: on the runner, one that
+asks for macOS 27.
 
-| Runner image | Homebrew build | DMG requires |
-| --- | --- | --- |
-| macOS 26 (Tahoe), as GitHub's `macos-26` was | `arm64_tahoe` | macOS 26.0 |
-| macOS 27 (Golden Gate), the Namespace profile's | `arm64_golden_gate` | macOS 27.0 |
+So CI does not bundle Homebrew's SDL3. [`tools/macos_sdl.py`](../tools/macos_sdl.py)
+builds the SDL3 release pinned by checksum in
+[`port/macos/dependencies.json`](../port/macos/dependencies.json) (3.4.20, the
+release Homebrew had on November 30, 2026) with the deployment target given
+beside it, 26.0, and otherwise as Homebrew builds its own. The result goes to
+`build/macos/sdl3`, and `HALO_MACOS_SDL_PREFIX` points the app build at it.
+CI keeps that folder from run to run; it is rebuilt when the pin, the build
+options or the compiler change.
 
-The same number goes into the update feed, so a player on macOS 26 is not
-offered a build that needs macOS 27 and stays on the last one that runs
-there. A build for an older macOS needs an SDL3 built for it, chosen with
-`HALO_MACOS_SDL_PREFIX`.
+The DMG job fails if the finished app asks for more than macOS 26.0, so a new
+runner image or a new library cannot raise it unnoticed.
 
-The DMG job's last step passes only on `main`: it checks the build against
-the public source identity, which exists only there. A manual run on another
-branch fails at that step after the DMG is built and audited, and its message
-prints the app's `Info.plist`, `LSMinimumSystemVersion` included.
+A local build bundles Homebrew's SDL3 and so asks for your own macOS, which
+suits a build you run yourself. To make one that opens on macOS 26, do as CI
+does:
+
+```sh
+python3 tools/macos_sdl.py
+export HALO_MACOS_SDL_PREFIX="$PWD/build/macos/sdl3"
+python3 tools/macos_build.py
+```
+
+Only `main`'s builds carry the public source identity that release discovery
+compares, and the DMG job's last step requires it there. A pull request's or
+another branch's build has none, and the step checks that it is absent.
 
 Real gameplay, rendering and multiplayer probes require separately supplied
 maps, fresh output folders and isolated saves. Use the

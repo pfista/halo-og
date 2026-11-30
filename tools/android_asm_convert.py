@@ -251,19 +251,24 @@ class Converter:
         return "\n".join(out) + "\n"
 
 
+def convert_file(source, destination):
+    """Convert the Darwin assembly file `source` into `destination`."""
+    with open(source, "r", encoding="utf-8", errors="surrogateescape") as f:
+        lines = f.read().split("\n")
+    result = Converter(lines).run()
+    with open(destination, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(result)
+
+
 def main():
     if len(sys.argv) != 3:
         print(__doc__)
         sys.exit(2)
-    with open(sys.argv[1], "r", encoding="utf-8", errors="surrogateescape") as f:
-        lines = f.read().split("\n")
     try:
-        result = Converter(lines).run()
+        convert_file(sys.argv[1], sys.argv[2])
     except ConvertError as e:
         print(f"{sys.argv[1]}: {e}", file=sys.stderr)
         sys.exit(1)
-    with open(sys.argv[2], "w", encoding="utf-8", errors="surrogateescape") as f:
-        f.write(result)
 
 
 if __name__ == "__main__":
