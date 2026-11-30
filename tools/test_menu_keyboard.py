@@ -176,6 +176,10 @@ int main(void) {
         translation = source.split("/* ---------- keyboard translation */", 1)[1].split(
             "/* ---------- internet play", 1)[0]
         events = "void platform_pump_events(" + source.split("void platform_pump_events(", 1)[1]
+        # F11 asks through the window's own fullscreen functions.
+        fullscreen = "static BOOL platform_fullscreen_requested" + source.split(
+            "static BOOL platform_fullscreen_requested", 1)[1].split(
+            "int halo_video_fullscreen_get(", 1)[0].rsplit("#endif", 1)[0]
         harness = HARNESS.split("int main(void)", 1)[0] + MAIN
         harness = harness.replace('const char *config_string(const char *name) {',
             'const char *config_string(const char *name) {\n'
@@ -184,7 +188,12 @@ int main(void) {
         harness = harness.replace("/* PRODUCTION_CODE */", r'''
 static void updater_poll(SDL_Window *window) { (void)window; }
 bool SDL_SetWindowFullscreen(SDL_Window *window, bool fullscreen) { (void)window; (void)fullscreen; return true; }
-''' + foreground + tracking + controls + translation + events)
+SDL_DisplayID SDL_GetDisplayForWindow(SDL_Window *window) { (void)window; return 0; }
+const SDL_DisplayMode *SDL_GetDesktopDisplayMode(SDL_DisplayID display) { (void)display; return NULL; }
+bool SDL_GetWindowSizeInPixels(SDL_Window *window, int *width, int *height) {
+    (void)window; *width = *height = 0; return true;
+}
+''' + foreground + tracking + controls + translation + fullscreen + events)
         with tempfile.TemporaryDirectory(prefix="halo-menu-keyboard-") as temporary:
             directory = Path(temporary)
             (directory / "prefix.h").write_text(PREFIX)

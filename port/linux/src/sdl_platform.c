@@ -567,12 +567,51 @@ int halo_interpolation_enabled(void)
 	return config_boolean("display.interpolation");
 }
 
+#ifndef HALO_ANDROID
+/* whether the game last asked for the window to be fullscreen */
+static BOOL platform_fullscreen_requested = FALSE;
+
+/* asks for fullscreen or for the window; FALSE if SDL refuses, and then the
+last request stands */
+static BOOL platform_window_set_fullscreen(BOOL fullscreen)
+{
+	if (!SDL_SetWindowFullscreen(platform_window, fullscreen ? true : false))
+		return FALSE;
+	platform_fullscreen_requested = fullscreen;
+	return TRUE;
+}
+
+/* whether the window is fullscreen. SDL sets its flag when the window
+manager confirms the request, and some never do: gamescope (the Steam
+Deck's Game Mode) makes the window the size of the display but leaves the
+flag unset, so the game drew the Xbox's 4:3 picture with bars beside it and
+the Fullscreen setting read off. A window that was asked to be fullscreen
+and covers its display counts too. (OpenCE 20861c06d) */
+static BOOL platform_window_fullscreen(void)
+{
+	SDL_DisplayID display;
+	const SDL_DisplayMode *mode;
+	int width, height;
+
+	if (SDL_GetWindowFlags(platform_window) & SDL_WINDOW_FULLSCREEN)
+		return TRUE;
+	if (!platform_fullscreen_requested)
+		return FALSE;
+	display = SDL_GetDisplayForWindow(platform_window);
+	mode = display ? SDL_GetDesktopDisplayMode(display) : NULL;
+	if (!mode || !SDL_GetWindowSizeInPixels(platform_window, &width, &height))
+		return FALSE;
+	return width >= (int)(mode->w * mode->pixel_density + 0.5f) &&
+		height >= (int)(mode->h * mode->pixel_density + 0.5f);
+}
+#endif
+
 int halo_video_fullscreen_get(void)
 {
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
 	return platform_window && host_sdl_video_fullscreen((unsigned int)platform_window, -1);
 #elif !defined(HALO_ANDROID)
-	return platform_window && (SDL_GetWindowFlags(platform_window) & SDL_WINDOW_FULLSCREEN) != 0;
+	return platform_window && platform_window_fullscreen();
 #else
 	return 1;
 #endif
@@ -583,7 +622,7 @@ int halo_video_fullscreen_set(int enabled)
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
 	return platform_window && host_sdl_video_fullscreen((unsigned int)platform_window, enabled != 0);
 #elif !defined(HALO_ANDROID)
-	return platform_window && SDL_SetWindowFullscreen(platform_window, enabled != 0);
+	return platform_window && platform_window_set_fullscreen(enabled != 0);
 #else
 	return enabled != 0;
 #endif
@@ -619,7 +658,7 @@ BOOL platform_screen_mode(long *width, long *height)
 	SDL_DisplayID display;
 	const SDL_DisplayMode *mode;
 
-	if (platform_window ? !(SDL_GetWindowFlags(platform_window) & SDL_WINDOW_FULLSCREEN) :
+	if (platform_window ? !platform_window_fullscreen() :
 		!platform_fullscreen_setting() || !platform_sdl_initialize())
 	{
 		return FALSE;
@@ -699,6 +738,9 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 		platform_log("SDL_CreateWindow failed: %s", SDL_GetError());
 		return FALSE;
 	}
+#ifndef HALO_ANDROID
+	platform_fullscreen_requested = platform_fullscreen_setting();
+#endif
 	platform_directory_foreground_update();
 #if !defined(HALO_MACOS_NATIVE_METAL)
 	platform_gl_context = SDL_GL_CreateContext(platform_window);
@@ -1064,13 +1106,13 @@ static void platform_show_pending_message(void)
 #else
 	{
 		/* (a box cannot show above a fullscreen game) */
-		int fullscreen = (SDL_GetWindowFlags(platform_window) & SDL_WINDOW_FULLSCREEN) != 0;
+		BOOL fullscreen = platform_window_fullscreen();
 
 		if (fullscreen)
-			SDL_SetWindowFullscreen(platform_window, false);
+			platform_window_set_fullscreen(FALSE);
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, title, text, platform_window);
 		if (fullscreen)
-			SDL_SetWindowFullscreen(platform_window, true);
+			platform_window_set_fullscreen(TRUE);
 	}
 #endif
 }
@@ -1163,8 +1205,7 @@ void platform_pump_events(void)
 			window's size and place while fullscreen) */
 			if (event.key.down && !event.key.repeat && event.key.scancode == SDL_SCANCODE_F11)
 			{
-				SDL_SetWindowFullscreen(platform_window,
-					(SDL_GetWindowFlags(platform_window) & SDL_WINDOW_FULLSCREEN) ? false : true);
+				platform_window_set_fullscreen(!platform_window_fullscreen());
 			}
 #endif
 			break;
