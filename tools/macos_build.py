@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the native Apple Silicon host, rebased game, and local .app bundle."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
 import base64
@@ -69,7 +70,7 @@ def host_sources():
     return sources
 
 
-def build_host():
+def build_host(jobs=1):
     sparkle = setup_sparkle()
     obj_dir = BUILD / "host-obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
@@ -79,12 +80,17 @@ def build_host():
              f"-I{SDL / 'include'}", "-DHALO_MACOS_NATIVE_METAL=1",
              f"-I{MINIUPNPC_DIR / 'include'}", f"-I{MINIUPNPC_DIR / 'src'}", *MINIUPNPC_DEFINES]
     objects = []
+    compiles = []
     for source in host_sources():
         obj = obj_dir / (source.name + ".o")
         native_flags = ["-fobjc-arc", "-fblocks", f"-F{sparkle.parent}"] if source.suffix in (".m", ".mm") else []
         if source.suffix == ".mm": native_flags += ["-std=c++17"]
-        run("clang++" if source.suffix == ".mm" else "clang", *flags, *native_flags, "-c", source, "-o", obj)
+        compiles.append(("clang++" if source.suffix == ".mm" else "clang", *flags, *native_flags, "-c", source, "-o", obj))
         objects.append(obj)
+    # Each source file is its own compile, so they can run side by side.
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for _ in pool.map(lambda command: run(*command), compiles):
+            pass
     run("clang++", "-arch", "arm64", "-mmacosx-version-min=14.0", *objects, f"-L{SDL / 'lib'}", "-lSDL3",
         f"-F{sparkle.parent}", "-framework", "Sparkle", "-framework", "Cocoa", "-framework", "Metal", "-framework", "QuartzCore",
         f"-Wl,-rpath,{sparkle.parent}",
@@ -442,7 +448,7 @@ def build_game(args):
         run(sys.executable, "configure.py", *configure_args)
         ninja = shutil.which("ninja") or str(DEFAULT_BUILD / "toolchain/venv/bin/ninja")
         run(ninja, "-j", args.jobs, "macos_guest")
-    build_host()
+    build_host(args.jobs)
 
 
 def main():
