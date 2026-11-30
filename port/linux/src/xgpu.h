@@ -23,7 +23,7 @@ struct xgpu_capabilities
 	BOOL border_clamp;
 	BOOL anisotropy;
 	BOOL s3tc;
-	/* ES 3.2: glDrawElementsBaseVertex */
+	/* ES 3.2, or EXT or OES_draw_elements_base_vertex: glDrawElementsBaseVertex */
 	BOOL base_vertex;
 	/* ES 3.1 with fragment atomic counters: exact visibility test counts */
 	BOOL atomic_counters;
@@ -36,7 +36,7 @@ extern struct xgpu_capabilities xgpu_capabilities;
 #ifndef HALO_MACOS_NATIVE_METAL
 /* port/android/guest/runtime/guest_host.h */
 int host_gl_has_extension(const char *name);
-unsigned int host_gl_read_buffer_word(unsigned int buffer, unsigned int offset);
+void host_gl_read_buffer(unsigned int buffer, unsigned int offset, unsigned int size, void *data);
 void host_gl_buffer_write(unsigned int target, unsigned int offset, unsigned int size, const void *data);
 void host_gl_fence_frame(unsigned int slot);
 void host_gl_wait_frame(unsigned int slot);

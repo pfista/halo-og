@@ -23,6 +23,7 @@ typedef intptr_t GLintptr, GLsizeiptr;
 #define TRUE 1
 #define FALSE 0
 #define WINAPI
+#define CONST const
 #define CHECK(condition, ...) \
 	do \
 	{ \
@@ -100,7 +101,7 @@ struct nv2a_pixel_shader_key
 static DWORD D3D__RenderState[D3DRS_MAX];
 static DWORD D3D__TextureState[D3DTSS_MAXSTAGES][D3DTSS_MAX];
 #ifdef HALO_ANDROID
-static struct { BOOL copy_image, border_clamp, anisotropy; } xgpu_capabilities;
+static struct { BOOL copy_image, border_clamp, anisotropy, base_vertex; } xgpu_capabilities;
 #endif
 
 /* small, so that a sequence fills and orphans them many times */
@@ -113,6 +114,7 @@ static struct
 	GLuint samplers[D3DTSS_MAXSTAGES];
 	struct vertex_shader_object *vertex_shader;
 	struct { DWORD data; UINT stride; } streams[16];
+	UINT base_vertex_index;
 	float attributes[XGPU_VERTEX_ATTRIBUTE_COUNT][4];
 	BOOL immediate_active;
 	D3DPRIMITIVETYPE immediate_type;
@@ -231,6 +233,8 @@ static struct
 
 /* called by each draw the renderer makes, with the offset of its indices or -1 */
 static void (*draw_check)(GLenum mode, GLsizei count, intptr_t index_offset);
+/* what the latest indexed draw adds to each index */
+static GLint draw_base_vertex;
 
 static int target_index(GLenum target)
 {
@@ -450,9 +454,53 @@ static void glDrawArrays(GLenum mode, GLint first, GLsizei count)
 static void glDrawElements(GLenum mode, GLsizei count, GLenum type, const void *offset)
 {
 	CHECK(type == GL_UNSIGNED_SHORT, "index type %x", type);
+	draw_base_vertex = 0;
 	if (draw_check)
 		draw_check(mode, count, (intptr_t)offset);
 }
+
+static void draw_elements_base_vertex(GLenum mode, GLsizei count, GLenum type, const void *offset, GLint base_vertex)
+{
+	CHECK(type == GL_UNSIGNED_SHORT, "index type %x", type);
+	draw_base_vertex = base_vertex;
+	if (draw_check)
+		draw_check(mode, count, (intptr_t)offset);
+}
+
+#ifdef HALO_ANDROID
+/* OpenGL ES 3.2's entry point and the two extensions' that stand in for it:
+the renderer calls through one pointer (gl.h), here as there */
+static const char *draw_entry_point;
+static void core_draw_elements_base_vertex(GLenum mode, GLsizei count, GLenum type, const void *offset, GLint base_vertex)
+{
+	draw_entry_point = "core";
+	draw_elements_base_vertex(mode, count, type, offset, base_vertex);
+}
+static void ext_draw_elements_base_vertex(GLenum mode, GLsizei count, GLenum type, const void *offset, GLint base_vertex)
+{
+	draw_entry_point = "EXT";
+	draw_elements_base_vertex(mode, count, type, offset, base_vertex);
+}
+static void oes_draw_elements_base_vertex(GLenum mode, GLsizei count, GLenum type, const void *offset, GLint base_vertex)
+{
+	draw_entry_point = "OES";
+	draw_elements_base_vertex(mode, count, type, offset, base_vertex);
+}
+typedef void (*draw_elements_base_vertex_function)(GLenum, GLsizei, GLenum, const void *, GLint);
+static draw_elements_base_vertex_function halo_glDrawElementsBaseVertex, halo_glDrawElementsBaseVertexEXT,
+	halo_glDrawElementsBaseVertexOES;
+#define glDrawElementsBaseVertex halo_glDrawElementsBaseVertex
+/* the extensions the context lists, separated by spaces */
+static const char *context_extensions = "";
+static int host_gl_has_extension(const char *name)
+{
+	const char *found = strstr(context_extensions, name);
+
+	return found && (found[strlen(name)] == ' ' || !found[strlen(name)]);
+}
+#else
+#define glDrawElementsBaseVertex draw_elements_base_vertex
+#endif
 
 static void glActiveTexture(GLenum unit)
 {
@@ -757,18 +805,21 @@ static unsigned long vertex_array_lookups;
 enum { STREAM_REGION = 2048 };
 static GLuint mirror_buffer;
 static BOOL stream_mirrored[16];
+/* changes whenever a case writes the game's memory, as the mirror's generation of a range does */
+static unsigned long memory_generation = 1;
 
 static BOOL mirror_range(unsigned long address, unsigned long size, GLuint *buffer, unsigned long *offset,
 	unsigned long *generation)
 {
 	unsigned long start = address - (unsigned long)(uintptr_t)physical_memory;
 
-	(void)generation;
 	CHECK(start < PHYSICAL_MEMORY_SIZE && size <= PHYSICAL_MEMORY_SIZE - start, "a stream outside memory");
 	if (!stream_mirrored[start / STREAM_REGION])
 		return FALSE;
 	*buffer = mirror_buffer;
 	*offset = start;
+	if (generation)
+		*generation = memory_generation;
 	return TRUE;
 }
 
@@ -1183,6 +1234,22 @@ static const unsigned char *attribute_bytes(const char *what, unsigned long attr
 	return buffer->bytes + offset;
 }
 
+/* the bytes the game has for an element of one of its vertices, as OpenGL is to read them */
+static void element_bytes(const struct vertex_element *element, unsigned long vertex, unsigned long bytes, unsigned char *wanted)
+{
+	memcpy(wanted, physical_memory + device.streams[element->stream].data +
+		vertex * device.streams[element->stream].stride + element->offset, bytes);
+#ifdef HALO_ANDROID
+	if (element->type == D3DVSDT_D3DCOLOR)
+	{
+		unsigned char blue = wanted[0];
+
+		wanted[0] = wanted[2];
+		wanted[2] = blue;
+	}
+#endif
+}
+
 static void check_streams(const char *what, unsigned long first, unsigned long count)
 {
 	const struct vertex_shader_object *declaration = device.vertex_shader;
@@ -1222,17 +1289,7 @@ static void check_streams(const char *what, unsigned long first, unsigned long c
 			const unsigned char *read = attribute_bytes(what, attribute, vertex, bytes);
 			unsigned char wanted[16];
 
-			memcpy(wanted, physical_memory + device.streams[element->stream].data +
-				(first + vertex) * device.streams[element->stream].stride + element->offset, bytes);
-#ifdef HALO_ANDROID
-			if (element->type == D3DVSDT_D3DCOLOR)
-			{
-				unsigned char blue = wanted[0];
-
-				wanted[0] = wanted[2];
-				wanted[2] = blue;
-			}
-#endif
+			element_bytes(element, first + vertex, bytes, wanted);
 			CHECK(!memcmp(read, wanted, bytes), "%s: attribute %lu reads other bytes at vertex %lu", what, attribute, vertex);
 		}
 	}
@@ -1410,6 +1467,154 @@ static void case_vertex_streams(void)
 #endif
 }
 
+/* ---------- indexed draws
+
+The game's index i is vertex SetIndices' base + i of each stream. The renderer
+uploads only the vertices a draw uses, so it either tells OpenGL to add a base
+vertex to each index, or (OpenGL ES without that) rewrites the indices. Either
+way each index must read the bytes of the game's vertex: this follows every
+index of every draw through the index buffer, the base vertex and the vertex
+arrays. */
+
+enum { INDEX_REGION = 6, INDEX_LIMIT = 24 };
+static struct
+{
+	D3DPRIMITIVETYPE type;
+	unsigned long count;
+	WORD indices[INDEX_LIMIT];
+	unsigned long drawn;
+} indexed;
+
+static void indexed_check(GLenum mode, GLsizei count, intptr_t index_offset)
+{
+	const struct vertex_shader_object *declaration = device.vertex_shader;
+	const struct vertex_array_object *array = bound_vertex_array();
+	const struct buffer_object *buffer = &gl.buffers[array->element_buffer];
+	unsigned long wanted_count = indexed.type == D3DPT_QUADLIST ? indexed.count / 4 * 6 : indexed.count, position, index;
+	static const int quad_corner[6] = { 0, 1, 2, 0, 2, 3 };
+
+	indexed.drawn++;
+	CHECK(mode == (indexed.type == D3DPT_TRIANGLESTRIP ? GL_TRIANGLE_STRIP : GL_TRIANGLES), "indexed: mode %x", mode);
+	CHECK(count == (GLsizei)wanted_count, "indexed: %d indices drawn for %lu", count, wanted_count);
+	CHECK(array->element_buffer && index_offset >= 0 && (size_t)index_offset + wanted_count * sizeof(WORD) <= buffer->size,
+		"indexed: the indices are not in the bound index buffer");
+	for (position = 0; position < wanted_count; position++)
+	{
+		/* (a quad is drawn as two triangles of its corners) */
+		unsigned long game_index = indexed.type == D3DPT_QUADLIST ?
+			indexed.indices[position / 6 * 4 + quad_corner[position % 6]] : indexed.indices[position];
+		WORD drawn;
+		long vertex;
+
+		memcpy(&drawn, buffer->bytes + index_offset + position * sizeof(WORD), sizeof(drawn));
+		vertex = (long)drawn + draw_base_vertex;
+		CHECK(vertex >= 0, "indexed: index %lu is vertex %ld", position, vertex);
+		for (index = 0; index < declaration->element_count; index++)
+		{
+			const struct vertex_element *element = &declaration->elements[index];
+			unsigned char wanted[16];
+			GLint size;
+			GLenum type;
+			GLboolean normalized, integer;
+			unsigned long bytes;
+
+			if (!device.streams[element->stream].data)
+				continue;
+			expected_format(element->type, &size, &type, &normalized, &integer, &bytes);
+			element_bytes(element, device.base_vertex_index + game_index, bytes, wanted);
+			CHECK(!memcmp(attribute_bytes("indexed", element->reg, (unsigned long)vertex, bytes), wanted, bytes),
+				"indexed: index %lu (the game's vertex %lu) reads another vertex's attribute %u", position,
+				device.base_vertex_index + game_index, element->reg);
+		}
+	}
+}
+
+static void indexed_draws(unsigned long draws)
+{
+	WORD *index_memory = (WORD *)(void *)(physical_memory + INDEX_REGION * STREAM_REGION);
+	unsigned long draw, index;
+
+	for (draw = 0; draw < draws; draw++)
+	{
+		unsigned long lowest = random_below(12), range = 1 + random_below(12), drawn = indexed.drawn;
+		WORD *source = index_memory + random_below(64);
+
+		if (!random_below(3))
+			streams_place();
+		/* (every stream set: the declarations here are drawn whole) */
+		device.streams[1].data = device.streams[1].data ? device.streams[1].data : STREAM_REGION;
+		device.streams[3].data = device.streams[3].data ? device.streams[3].data : 3 * STREAM_REGION;
+		stream_mirrored[INDEX_REGION] = random_below(2);
+		if (!random_below(40))
+			xgpu_gl_state_invalidate();
+		device.vertex_shader = &declarations[random_below(2)];
+		device.base_vertex_index = (UINT)random_below(9);
+		indexed.type = random_below(3) == 0 ? D3DPT_QUADLIST : random_below(2) ? D3DPT_TRIANGLESTRIP : D3DPT_TRIANGLELIST;
+		indexed.count = indexed.type == D3DPT_QUADLIST ? 4 * (1 + random_below(5)) : 3 + random_below(INDEX_LIMIT - 3);
+		for (index = 0; index < indexed.count; index++)
+			indexed.indices[index] = (WORD)(lowest + random_below(range));
+		memcpy(source, indexed.indices, indexed.count * sizeof(WORD));
+		/* (the mirror holds the game's memory as it is) */
+		memcpy(gl.buffers[mirror_buffer].bytes, physical_memory, PHYSICAL_MEMORY_SIZE);
+		memory_generation++;
+		draw_check = indexed_check;
+		D3DDevice_DrawIndexedVertices(indexed.type, (UINT)indexed.count, source);
+		draw_check = NULL;
+		CHECK(indexed.drawn == drawn + 1, "an indexed draw drew %lu times", indexed.drawn - drawn);
+	}
+}
+
+#ifdef HALO_ANDROID
+/* which entry point indexed draws are given, for a context of a version with these extensions */
+static const char *base_vertex_chosen(BOOL es32, const char *extensions, BOOL has_core, BOOL has_ext, BOOL has_oes)
+{
+	context_extensions = extensions;
+	halo_glDrawElementsBaseVertex = has_core ? core_draw_elements_base_vertex : NULL;
+	halo_glDrawElementsBaseVertexEXT = has_ext ? ext_draw_elements_base_vertex : NULL;
+	halo_glDrawElementsBaseVertexOES = has_oes ? oes_draw_elements_base_vertex : NULL;
+	return base_vertex_select(es32);
+}
+
+static void base_vertex_expect(const char *what, const char *source, const char *wanted_source, BOOL wanted,
+	draw_elements_base_vertex_function entry_point)
+{
+	CHECK(!strcmp(source, wanted_source) && xgpu_capabilities.base_vertex == wanted &&
+		(!wanted || halo_glDrawElementsBaseVertex == entry_point), "%s: %s, base vertex %d", what, source,
+		xgpu_capabilities.base_vertex);
+}
+#endif
+
+static void case_indexed_draws(BOOL base_vertex)
+{
+	streams_initialize();
+	streams_place();
+#ifdef HALO_ANDROID
+	/* OpenGL ES 3.2 has the function; 3.0 and 3.1 have it where the context
+	lists either extension and the driver gives its entry point; else none */
+	base_vertex_expect("OpenGL ES 3.2", base_vertex_chosen(TRUE, "GL_EXT_draw_elements_base_vertex", TRUE, TRUE, TRUE),
+		"core", TRUE, core_draw_elements_base_vertex);
+	base_vertex_expect("the OES extension only", base_vertex_chosen(FALSE, "GL_OES_copy_image GL_OES_draw_elements_base_vertex",
+		TRUE, TRUE, TRUE), "GL_OES_draw_elements_base_vertex", TRUE, oes_draw_elements_base_vertex);
+	base_vertex_expect("neither extension", base_vertex_chosen(FALSE, "GL_EXT_copy_image", TRUE, TRUE, TRUE), "none", FALSE, NULL);
+	base_vertex_expect("an extension listed without its entry point",
+		base_vertex_chosen(FALSE, "GL_EXT_draw_elements_base_vertex", TRUE, FALSE, TRUE), "none", FALSE, NULL);
+	base_vertex_expect("an extension whose name only begins another's",
+		base_vertex_chosen(FALSE, "GL_EXT_draw_elements_base_vertex_more", TRUE, TRUE, TRUE), "none", FALSE, NULL);
+	base_vertex_expect("both extensions", base_vertex_chosen(FALSE,
+		"GL_OES_draw_elements_base_vertex GL_EXT_draw_elements_base_vertex", TRUE, TRUE, TRUE),
+		"GL_EXT_draw_elements_base_vertex", TRUE, ext_draw_elements_base_vertex);
+	if (!base_vertex)
+		base_vertex_expect("neither extension", base_vertex_chosen(FALSE, "", TRUE, TRUE, TRUE), "none", FALSE, NULL);
+	indexed_draws(20000);
+	/* with the extension every indexed draw goes through its entry point; without, none has a base vertex */
+	CHECK(base_vertex ? draw_entry_point && !strcmp(draw_entry_point, "EXT") : !draw_entry_point,
+		"indexed draws went through %s", draw_entry_point ? draw_entry_point : "no base vertex entry point");
+#else
+	(void)base_vertex;
+	indexed_draws(20000);
+#endif
+}
+
 /* ---------- a texture rendered a level at a time
 
 Bound as a texture, it must hold what its levels' surfaces hold at that
@@ -1531,6 +1736,10 @@ int main(int argc, char **argv)
 		case_samplers(FALSE);
 	else if (!strcmp(argv[1], "vertex-streams"))
 		case_vertex_streams();
+	else if (!strcmp(argv[1], "indexed-draws"))
+		case_indexed_draws(TRUE);
+	else if (!strcmp(argv[1], "indexed-draws-rebased"))
+		case_indexed_draws(FALSE);
 	else if (!strcmp(argv[1], "rendered-levels"))
 		case_rendered_levels(TRUE);
 	else if (!strcmp(argv[1], "rendered-levels-by-blit"))
