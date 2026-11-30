@@ -11,6 +11,7 @@ each batch stands. Per-commit decisions are in
 
 | Question | Decision (November 24, 2026) |
 | --- | --- |
+| Patch releases | 0.7.1 continues the adoption (November 26). A patch must play with 0.7.0, so it takes only changes that leave what machines send and the simulation alone: picture, sound, HUD, menus, local input, crash and bounds fixes. Anything else waits for 0.8. |
 | Re-fork from OpenCE or pull selectively | Pull selectively and be more permissive about what is pulled. No online co-op, no OpenCE netcode or services, no PC menus. |
 | Release | These changes are Halo OG 0.7. 0.7 builds play with 0.7 builds. |
 | Picture defaults | A new installation uses the display's resolution, Upres assets and Smooth Motion. The original Xbox picture stays selectable. |
@@ -87,6 +88,63 @@ licences, not legal advice.
 When the change is made, make it one commit: replace `LICENSE.md`, add the
 notices, and update the README. AGPL-era ports land only after it.
 
+### Before the change: OpenCE's CC0-era commits
+
+The owner approved the move to AGPL on November 27, 2026, on one condition:
+everything wanted from before OpenCE's own licence change goes in first, while
+Halo OG is still CC0. The licence commit follows that, and AGPL-era code
+follows the licence commit.
+
+OpenCE has 543 commits between the fork point (`c55e4e2b`, October 2) and its
+licence change (`4b09168e`, October 19). Where they stand on November 30,
+checked commit by commit against Halo OG's history, documents and tree:
+
+| Commits | Standing |
+| --- | --- |
+| 100 | In Halo OG: the same patch, or adopted in a commit that names it |
+| 108 | Read and decided in these documents: taken in another form, covered by Halo OG's own work, not applicable, or declined with a reason |
+| 229 | Out by the rules above: co-op, PC menus, Custom Edition maps, Android touch, OpenCE's online services, the web build, the MCC loader, new modes |
+| 25 | Looked at for 0.7.1 and not wanted or not applicable |
+| 32 | Never read one by one, because their subject alone places them: protocol version bumps, OpenCE's CI and documents, its voice and chat HUD, its profiling build and crash reporting |
+| 49 | Wanted or possibly wanted, and not in: 29 the plan names and 20 from the second pass. Listed below. |
+
+No commit is now judged from its subject alone unless the subject is all it
+needs. [Xbox fidelity](xbox-fidelity.md) has every commit that was read, with
+what was done and why.
+
+Done since November 27: the eighteen commits flagged for a real look, the
+three OpenGL correctness fixes, two of the seven OpenGL speed-ups, the audio
+mixer with reverb and wall muffling as options that default to off, OpenCE's
+test harness with its mixer and sound tests, and a second pass over the 72
+commits that had only been judged from their subject.
+
+Not in yet, all CC0:
+
+- The fuller Upres HUD: exact reticles, redrawn button prompts, upscaled
+  labels, and settings that apply without a restart (12 commits). Heavy
+  conflicts with Halo OG's own HUD and font work.
+- Five OpenGL speed-ups that change how OpenGL state is kept (`1d3b8184c`,
+  `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d`), five Android and
+  OpenGL ES changes (`3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`,
+  `dc9b842ce`) and SteamOS's trace markers (`db44dba83`, `7809af086`). They
+  compile on a Mac and cannot be run on one. Each needs a Windows, Linux,
+  Android or Steam Deck machine.
+- The host's check on grenade damage reports (`de5206064`, `792711ca5`),
+  which needs a two-machine grenade test, and internet play recovering after
+  sleep (`0a5a235f5`).
+- About a dozen changes to simulation or to what machines send, which wait
+  for 0.8, and the map hardening and field of view batches, which have their
+  own sections.
+- Online co-op, if the owner reverses the decision above. Its core is CC0
+  (`8194c5a00` and 26 follow-ups, about 4,700 lines as new files and 3,200
+  merged by hand). OpenCE made 39 further co-op fixes after its licence
+  change, about half of them to faults already present in the CC0 snapshot,
+  so the order would be: the CC0 core before Halo OG's licence change, the
+  later fixes after it. The study is kept with the plan's research notes.
+
+CC0 code stays CC0 whenever it is taken. What the order decides is how
+complete Halo OG's last CC0 version is, not what can be had later.
+
 ## Batches
 
 ### 1. Small fixes
@@ -142,7 +200,10 @@ Campaign, Firefight and UI maps stay out of scope: the profile omits scripts.
 ### 3. Menus
 
 Done for 0.7: horizontal and vertical look sensitivity in Game Settings, from
-the main menu and from Pause. A menu walk, `tools/menu_layout_check.py`, now
+the main menu and from Pause. Done for 0.7.1 so far: a saved profile's
+controls apply at once to the player using it (`ee1e169f9`), a deleted
+profile's name can be used again (`412c5224e`), and text ending in a bar ends
+where it should (`2dea8f6c7`, written for Halo OG). A menu walk, `tools/menu_layout_check.py`, now
 fails on any text that does not fit its box; it covers the multiplayer and
 Game Settings screens from the main menu and the one-player Pause pages of a
 hosted game, and found the locked game type dialog and one Game Settings
@@ -190,9 +251,21 @@ camouflage at screen resolution on both renderers, three Smooth Motion fixes,
 and Detail Distance for model pop-in, shadows and particle culling
 (`display.detail_distance`, following the resolution by default).
 
+Done for 0.7.1 so far: the scope's blur at high resolution, at the Xbox's
+size and to every edge (`e6fdb07c3` and `5cd9bc79c`, written for Halo OG, in
+place of `f815e1ccb`), campaign checkpoints and the delay after death counted
+in game ticks instead of frames (`cd345aac7`, and `ce59b9316` written for
+Halo OG), a one-frame flash to the fog colour (`521c8c8d5`, written), lens
+flares out of view no longer tested (`744040c87`), the motion sensor wedge's
+fade (`3ae09c3d2`), faster HUD picture decoding (`f38d526e8`), four Smooth
+Motion fixes written for Halo OG (the CTF flag's cloth, `ced1e1f2d`; lightning
+that changed shape every frame, `688eeb8a0`; a fast vehicle's shadow,
+`0e7233f3b`; plasma impacts drawn as streaks, `900a4d3f0`), and two dozen
+small fixes. [Xbox fidelity](xbox-fidelity.md) lists every one with its
+commit.
+
 Still open, all CC0-era unless noted: a menu row for Detail Distance (the
-Video page is full on every desktop, so it waits for the Advanced page), scope
-blur at high resolution (`f815e1ccb`), fuller Upres HUD (`9da2a45ff`,
+Video page is full on every desktop, so it waits for the Advanced page), fuller Upres HUD (`9da2a45ff`,
 `3ae09c3d2`, `f8b3eecb3`, `f38d526e8`, `c72962a73`), mixer quality (27
 commits), room reverb as an option
 (`8a8e70599`, `4afb59660`), and a Resolution setting on iPhone so it can take

@@ -45,9 +45,15 @@ void halo_audio_apply_settings(void)
 	to acquire the config lock, and its next buffer uses these new gains. */
 	float master = audio_setting_volume("audio.volume");
 	float timer = audio_setting_volume("audio.timer_volume");
+	BOOL reverb = config_boolean("audio.reverb") != 0;
+	BOOL muffling = config_boolean("audio.muffling") != 0;
+	enum resampler_mode resampler = resampler_mode_read();
 
 	pthread_mutex_lock(&mixer_lock);
 	master_volume = master;
+	reverb_enabled = reverb;
+	muffling_enabled = muffling;
+	resampler_mode = resampler;
 	if (performance_audio_stream)
 		stream_from_interface(performance_audio_stream)->volume = performance_audio_requested_volume * timer;
 	pthread_mutex_unlock(&mixer_lock);

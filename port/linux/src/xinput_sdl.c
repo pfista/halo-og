@@ -179,6 +179,33 @@ static BYTE analog(BOOL down)
 	return down ? 0xff : 0x00;
 }
 
+/* The keys held when the console opens or closes count as up until let go
+of: the Escape or Enter that closes it does not also pause the game, back
+out of a menu or fire. */
+static void keys_held_over_console(struct platform_input_state *input)
+{
+	static unsigned char held[SDL_SCANCODE_COUNT];
+	static int console = -1;
+	int active = console_is_active() != 0;
+	int scancode;
+
+	/* (the first look: a key held as the game starts is the game's) */
+	if (console < 0)
+		console = active;
+	if (console != active)
+	{
+		console = active;
+		memcpy(held, input->keys, sizeof(held));
+	}
+	for (scancode = 0; scancode < SDL_SCANCODE_COUNT; scancode++)
+	{
+		if (!input->keys[scancode])
+			held[scancode] = 0;
+		else if (held[scancode])
+			input->keys[scancode] = 0;
+	}
+}
+
 static void keyboard_gamepad(const struct platform_input_state *input, XINPUT_GAMEPAD *pad)
 {
 	const unsigned char *k = input->keys;
@@ -434,6 +461,8 @@ int test_input_press(const char *name)
 		{ "start", XINPUT_GAMEPAD_START, -1 }, { "back", XINPUT_GAMEPAD_BACK, -1 },
 		{ "a", 0, XINPUT_GAMEPAD_A }, { "b", 0, XINPUT_GAMEPAD_B },
 		{ "x", 0, XINPUT_GAMEPAD_X }, { "y", 0, XINPUT_GAMEPAD_Y },
+		/* the sticks' clicks: crouch and zoom on the default layout */
+		{ "ls", XINPUT_GAMEPAD_LEFT_THUMB, -1 }, { "rs", XINPUT_GAMEPAD_RIGHT_THUMB, -1 },
 	};
 	unsigned index;
 
@@ -787,6 +816,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 		platform_input_read(&input, TRUE);
 		mouse_poll(&input);
 		wheel_update();
+		keys_held_over_console(&input);
 		if (!console_is_active())
 		{
 			keyboard_gamepad(&input, &state->Gamepad);

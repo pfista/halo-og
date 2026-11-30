@@ -59,6 +59,7 @@ The game finds the game data as on Linux. Refer to "Start the game" in
 | Settings | `config.toml` next to `halo.exe` |
 | Saved games | `%APPDATA%\Halo OG`, or `paths.saves` in `config.toml` |
 | Log | `debug.txt` in the data root (the folder that contains `maps\`) |
+| Log of the port | The console. A release build has no console window: `halo.log` next to `halo.exe` |
 
 Game Settings → Video → **Resolution** supports Native, 480p, 720p, 1080p,
 1440p and 2160p in fullscreen and resizable windows. **Auto** preserves the

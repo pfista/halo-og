@@ -50,11 +50,15 @@ typedef struct { real i,j,k; } real_vector3d;
 #define TRUE 1
 #define FALSE 0
 #define NONE (-1)
-#define OUTPUT_RATE 48000
-#define OUTPUT_CHANNELS 2
-#define MAXIMUM_STREAM_PACKETS 64
+#define DS3DMODE_NORMAL 0
+#define DS3DMODE_HEADRELATIVE 1
 #define DS3DMODE_DISABLE 2
 #define DSBVOLUME_MIN (-10000)
+typedef struct { LONG lRoom,lRoomHF; float flRoomRolloffFactor,flDecayTime,flDecayHFRatio; LONG lReflections;
+ float flReflectionsDelay; LONG lReverb; float flReverbDelay,flDiffusion,flDensity,flHFReference; } DSI3DL2LISTENER;
+/* The settings the mixer reads (port_config.c): the default resampler and full volumes. */
+static const char *config_string(const char *name) { (void)name; return NULL; }
+static double config_real(const char *name) { (void)name; return 1.0; }
 #define DS3D_DEFERRED 1
 #define DS3D_IMMEDIATE 0
 #define FLAG(n) (1u << (n))
@@ -82,10 +86,10 @@ def channel_fixture():
     variant = (ROOT / "source/game/performance_variant.h").read_text()
     declarations = "\n".join(block(text, signature) + ";" for text, signature in (
         (variant, "enum\n{"),
-        (manager, "struct platform_sound_channel_properties\n{"),
-        (mixer, "struct voice_packet\n{"),
-        (mixer, "struct sdl_stream\n{"),
-        (dsound, "struct sound_channel\n{")))
+        (manager, "struct platform_sound_channel_properties\n{")))
+    # The whole mixer, from its constants to the end of the mixing: its voices, resampler, reverb and limiter.
+    declarations += "\n" + mixer[mixer.index("#define OUTPUT_RATE"):mixer.index("/* ---------- output")]
+    declarations += "\n" + block(dsound, "struct sound_channel\n{") + ";"
     source = PREFIX + declarations + r'''
 struct sound_permutation { real gain; };
 struct sound_pitch_range { real playback_rate; struct tag_block permutations; };
@@ -101,11 +105,11 @@ static struct sound_datum voice={77,{0.5f,0.5f},1.0f,NONE,0,0,0};
 static struct sound_channel_datum engine_channel={0x10001,&permutation};
 static struct sound_channel dsound_channel;
 static struct sdl_stream stream;
-static struct sdl_stream *streams=&stream;
-static pthread_mutex_t mixer_lock=PTHREAD_MUTEX_INITIALIZER;
 static unsigned long selected_flags;
 static unsigned queued,updated,volumes;
-static float master_volume=1.0f,category_gain=0.75f;
+static float category_gain=0.75f;
+/* Where the output is in the voice's frames: whole frames and the part of one past them. */
+static double stream_position(void) { return (double)stream.center+stream.phase; }
 static unsigned input_channels=1,input_rate=22050;
 static struct { int initialized; float pause_gain; } dsound_globals={1,1};
 static void update(short channel) { assert(channel==0); ++updated; }
@@ -130,9 +134,7 @@ static HRESULT IDirectSoundStream_SetFrequency(LPDIRECTSOUNDSTREAM s,long freque
 #define IDirectSoundStream_SetMinDistance(...) 0
 #define IDirectSoundStream_SetConeAngles(...) 0
 #define IDirectSoundStream_SetConeOutsideVolume(...) 0
-static void spatialize(const struct sdl_stream *s,float *left,float *right) { (void)s; *left=*right=1.0f; }
 '''
-    source += function(mixer, "static float gain_from_millibels(") + "\n"
     source += r'''
 static HRESULT IDirectSoundStream_SetVolume(LPDIRECTSOUNDSTREAM s,long volume) {
  ++volumes; s->volume=gain_from_millibels(volume); return 0;
@@ -152,10 +154,8 @@ static void channel_queue_sound(short index,struct sound_permutation *p) { asser
 '''
     source += function(manager, "static real sound_scale_value(\n\treal base,") + "\n"
     source += function(manager, "static void update_channel_for_impulse_sound(\n\tshort channel_index,") + "\n"
-    for signature in ("static void voice_gains(", "static float packet_sample(", "static void mix_voice(",
-                      "static void mix("):
-        source += function(mixer, signature) + "\n"
     source += r'''
+static float send[4096];
 static void prepare_stream(short *samples,unsigned long frames) {
  memset(&stream,0,sizeof(stream)); stream.channels=input_channels; stream.sample_rate=input_rate;
  stream.mix_left=stream.mix_right=1; stream.packet_count=1;
@@ -165,6 +165,7 @@ static void prepare_stream(short *samples,unsigned long frames) {
  voice.playing_channel_index=NONE;
 }
 int main(int argc,char **argv) {
+ streams=&stream; resampler_initialize(); resampler_phases_initialize(); reverb_initialize();
  short samples[131072]; for(unsigned i=0;i<8192;i++) samples[i]=(short)(sin((double)i/17)*12000);
  unsigned frames=8192;
  float normal[2048]={0},silent[2048]={0},control[2048]={0};
@@ -175,10 +176,10 @@ int main(int argc,char **argv) {
    update_channel_for_impulse_sound(0,0.8f); assert(queued==before+1);
    unsigned muted=(role==1 && (flags&8)) || (role==2 && (flags&16));
    assert((stream.volume==0)==!!muted);
-   float output[2048]={0}; mix_voice(&stream,output,1024);
+   float output[2048]={0}; mix_voice(&stream,output,send,1024);
    float peak=0;for(unsigned i=0;i<2048;i++) peak=MAX(peak,fabsf(output[i]));
    assert(muted ? peak==0 : peak>0);
-   assert(fabs(stream.cursor-1024.0*22050/OUTPUT_RATE)<0.001 && updated>0);
+   assert(fabs(stream_position()-1024.0*22050/OUTPUT_RATE)<0.001 && updated>0);
    if(role==1 && flags==0) memcpy(normal,output,sizeof(normal));
    if(role==1 && flags==8) memcpy(silent,output,sizeof(silent));
    if(role==0 && flags==24) memcpy(control,output,sizeof(control));
@@ -194,10 +195,10 @@ int main(int argc,char **argv) {
   prepare_stream(samples,frames); unsigned before=queued;update_channel_for_impulse_sound(0,0.8f);
   assert(queued==before+1);
   unsigned muted=role && listener!=0;
-  float output[2048]={0};mix_voice(&stream,output,1024);
+  float output[2048]={0};mix_voice(&stream,output,send,1024);
   float peak=0;for(unsigned i=0;i<2048;i++) peak=MAX(peak,fabsf(output[i]));
   assert(muted ? peak==0:peak>0);
-  assert(fabs(stream.cursor-1024.0*22050/OUTPUT_RATE)<0.001);
+  assert(fabs(stream_position()-1024.0*22050/OUTPUT_RATE)<0.001);
   if(role==1 && listener==0) assert(!memcmp(output,normal,sizeof(normal)));
  }
  voice.listener_index=0;
@@ -205,12 +206,12 @@ int main(int argc,char **argv) {
     then exact zero, then the original gain is restored without requeueing. */
  performance_sound_record(_performance_sound_voice,engine_channel.sound_index,1,0x30004);
  selected_flags=0; prepare_stream(samples,frames); update_channel_for_impulse_sound(0,0.8f);
- float output[2048]={0};mix_voice(&stream,output,1024); unsigned before=queued;
+ float output[2048]={0};mix_voice(&stream,output,send,1024); unsigned before=queued;
  selected_flags=8; update_channel_for_impulse_sound(0,0.8f); assert(queued==before);
- memset(output,0,sizeof(output));mix_voice(&stream,output,1024);
- memset(output,0,sizeof(output));mix_voice(&stream,output,1024);
+ memset(output,0,sizeof(output));mix_voice(&stream,output,send,1024);
+ memset(output,0,sizeof(output));mix_voice(&stream,output,send,1024);
  for(unsigned i=0;i<2048;i++) assert(output[i]==0);
- assert(fabs(stream.cursor-3072.0*22050/OUTPUT_RATE)<0.001); selected_flags=0;update_channel_for_impulse_sound(0,0.8f);assert(stream.volume>0);
+ assert(fabs(stream_position()-3072.0*22050/OUTPUT_RATE)<0.001); selected_flags=0;update_channel_for_impulse_sound(0,0.8f);assert(stream.volume>0);
  /* Quiet voices below the old epsilon still cross exact mute boundaries. */
  struct platform_sound_channel_properties properties={0};
  dsound_channel.gain=0.0005f; stream.volume=0.0005f; before=volumes;
@@ -331,6 +332,8 @@ static struct particle_datum particle={0,10,77,0};
 static struct particle_definition particle_definition;
 static struct { long frame_index; } render;
 static real particles_leftover_ticks;
+/* (the last step's length, by which a particle is first drawn a tick old: test_particle_first_drawn) */
+static real particles_last_step=1.0f/TICKS_PER_SECOND;
 static long particles_update_ticks,particles_tick_frame_head;
 static long particles_tick_frame_indices[MAXIMUM_PARTICLE_UNRENDERED_FRAME_COUNT+1];
 static struct particle_datum *particle_get(long index) { assert(index==first_particle);return &particle; }
@@ -365,6 +368,7 @@ int main(void) {
   assert(performance_sound_player(_performance_sound_voice,0x10000)==(role ? 0x30004:NONE));
   assert(performance_sound_player(_performance_sound_particle,first_particle)==(role ? 0x30004:NONE));
   particles_update(1.0f/30);assert(performance_sound_current()==0 && last_nested_effect!=NONE);
+  assert(particles_last_step==1.0f/30); /* The step is kept for the first draw of a new particle. */
   assert(performance_sound_role(_performance_sound_effect,last_nested_effect)==role);
   assert(performance_sound_player(_performance_sound_effect,last_nested_effect)==(role ? 0x30004:NONE));
   effect_update(last_nested_effect,0.3f);assert(voice_count==2);

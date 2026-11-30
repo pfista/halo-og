@@ -123,6 +123,9 @@ static void object_damage_update(long i) { assert(i==OBJECT_INDEX);damage_calls+
 static boolean distributed_object_index_valid(long i) { return i!=NONE && (i>>16)!=0; }
 static boolean network_objects_client_has(long i) { return i==OBJECT_INDEX && objects_client_has[1]==i; }
 static void distributed_client_dead_biped(long i) { (void)i; }
+/* Bodies' poses are test_limp_body_moves' subject. */
+static void distributed_body_unfix_pose(long i) { (void)i; }
+static void distributed_body_set_at_rest(long i,boolean at_rest) { (void)i;(void)at_rest; }
 static void *object_try_and_get_and_verify_type(long i,int mask) { (void)mask;return object_try_and_get(i); }
 static void distributed_object_state_unpack(struct distributed_object_state const *state,real_vector3d *f,
     real_vector3d *u,real_vector3d *v,real_vector3d *a) { *f=state->forward;*u=state->up;*v=state->translational_velocity;*a=state->angular_velocity; }

@@ -19,7 +19,8 @@ Edition, Anniversary, and MCC data are not substitutes.
 
 ## Mac
 
-Requires Apple Silicon and macOS 26 or later. Use the minimum recorded in
+Requires Apple Silicon and macOS 27 or later, from the first build after 0.7.0
+(0.7.0 and earlier run on macOS 26). Use the minimum recorded in
 `macos-README.txt` / the package's `README.txt` if it changes in a later build.
 
 1. Open `Halo-OG-macos-arm64.dmg` and drag **Halo OG.app** into **Applications**.

@@ -49,7 +49,20 @@ typedef struct { unsigned short wFormatTag,nChannels; unsigned long nSamplesPerS
  unsigned short nBlockAlign,wBitsPerSample,cbSize; } WAVEFORMATEX;
 typedef struct { WAVEFORMATEX *lpwfxFormat; unsigned dwMaxAttachedPackets; } DSSTREAMDESC;
 typedef struct { void *pvBuffer; unsigned long dwMaxSize; } XMEDIAPACKET;
-struct sdl_stream { IDirectSoundStream object; float volume,mix_left,mix_right; BOOL has_3d; unsigned mode; unsigned packet_count,packet_head; struct { BOOL finished; } packets[1]; };
+typedef long LONG;
+struct sdl_stream { IDirectSoundStream object; float volume,mix_left,mix_right; BOOL has_3d; unsigned mode; unsigned packet_count,packet_head; struct { BOOL finished; } packets[1];
+ unsigned channels; BOOL stereo_positioned; float stereo_pan,stereo_distance,stereo_distance_fade,room_rolloff_factor; LONG direct,direct_hf,room,room_hf; };
+/* The mixer's options (dsound_sdl.c), which halo_audio_apply_settings reads with the volumes. */
+enum resampler_mode { RESAMPLER_SINC, RESAMPLER_LINEAR };
+static enum resampler_mode resampler_mode,configured_resampler;
+static BOOL reverb_enabled,muffling_enabled;
+static int configured_reverb,configured_muffling;
+static enum resampler_mode resampler_mode_read(void) { return configured_resampler; }
+__attribute__((unused)) static struct { LONG lRoom,lRoomHF; float flRoomRolloffFactor,flHFReference; } environment;
+__attribute__((unused)) static float frequency_cosine(float frequency) { (void)frequency; return 0.0f; }
+__attribute__((unused)) static float lowpass_coefficient(float gain,float cosine) { (void)gain; (void)cosine; return 0.5f; }
+__attribute__((unused)) static float gain_from_millibels(LONG millibels) { return millibels<=-10000 ? 0.0f : powf(10.0f,(float)millibels/2000.0f); }
+__attribute__((unused)) static float distance_attenuation(const struct sdl_stream *stream,float distance,float rolloff) { (void)stream; (void)distance; (void)rolloff; return 1.0f; }
 static pthread_mutex_t mixer_lock=PTHREAD_MUTEX_INITIALIZER;
 static int enabled=1,created,played,released,start_count;
 static unsigned long played_bytes;
@@ -57,7 +70,11 @@ static float master_volume=0.4f, configured_master=0.4f, configured_timer=1.0f;
 static const char *root, *save_root;
 static const char *platform_data_root(void) { return root; }
 static const char *platform_save_root(void) { return save_root; }
-static int config_boolean(const char *key) { assert(!strcmp(key,"audio.enabled")); return enabled; }
+static int config_boolean(const char *key) {
+ if(!strcmp(key,"audio.reverb")) return configured_reverb;
+ if(!strcmp(key,"audio.muffling")) return configured_muffling;
+ assert(!strcmp(key,"audio.enabled")); return enabled;
+}
 static double config_real(const char *key) {
  if(!strcmp(key,"audio.volume")) return configured_master;
  assert(!strcmp(key,"audio.timer_volume")); return configured_timer;
@@ -74,7 +91,7 @@ static int IDirectSound_CreateSoundStream(void *sound,const DSSTREAMDESC *descri
 static int stream_process(IDirectSoundStream *stream,const XMEDIAPACKET *packet,void *output) {
  (void)stream; (void)output; assert(packet->pvBuffer && packet->dwMaxSize); ++played; played_bytes=packet->dwMaxSize; return 0;
 }
-static void spatialize(const struct sdl_stream *stream,float *left,float *right) { (void)stream; *left=*right=1.0f; }
+static void spatialize(const struct sdl_stream *stream,float *left,float *right,float *room) { (void)stream; *left=*right=*room=1.0f; }
 /* PRODUCTION VOICE GAIN AND AUDIO PACK IMPLEMENTATION */
 '''
 
@@ -107,6 +124,12 @@ int main(int argc,char **argv) {
  voice_gains(stream_from_interface(performance_audio_stream),&left,&right); assert(left==0 && right==0);
  configured_timer=1.0f; halo_audio_apply_settings();
  voice_gains(stream_from_interface(performance_audio_stream),&left,&right); assert(fabsf(left-0.4f)<0.0001f);
+ assert(!reverb_enabled && !muffling_enabled && resampler_mode==RESAMPLER_SINC);
+ configured_reverb=configured_muffling=1; configured_resampler=RESAMPLER_LINEAR; halo_audio_apply_settings();
+ assert(reverb_enabled && muffling_enabled && resampler_mode==RESAMPLER_LINEAR);
+ voice_gains(stream_from_interface(performance_audio_stream),&left,&right); assert(fabsf(left-0.4f)<0.0001f);
+ configured_reverb=configured_muffling=0; configured_resampler=RESAMPLER_SINC; halo_audio_apply_settings();
+ assert(!reverb_enabled && !muffling_enabled && resampler_mode==RESAMPLER_SINC);
  assert(!halo_performance_audio_play("timerbeep",NAN) && played==1);
  assert(!halo_performance_audio_play("timerbeep",-1.0f));
  assert(!halo_performance_audio_play("timerbeep",1.1f));
@@ -198,7 +221,14 @@ class PerformanceAudioTest(unittest.TestCase):
 
     def test_strict_loader_and_existing_mixer_controls(self):
         source = (ROOT / "port/linux/src/dsound_sdl.c").read_text()
-        gains = block(source, "static void voice_gains(")
+        # The cues are 2D voices: whatever the options, nothing of them goes to the reverb or is muffled.
+        gains = block(source, "static void voice_gains(").replace("static void voice_gains(", "static void voice_gains_full(") + r'''
+static void voice_gains(const struct sdl_stream *stream,float *left,float *right) {
+ float room=1,direct_lowpass=1,room_lowpass=1;
+ voice_gains_full(stream,left,right,&room,&direct_lowpass,&room_lowpass);
+ assert(room==0 && direct_lowpass==0 && room_lowpass==0);
+}
+'''
         fixture = PREFIX + block(source, "static float audio_setting_volume(") + gains + (ROOT / "port/linux/src/performance_audio.inc").read_text() + HARNESS
         with tempfile.TemporaryDirectory(prefix="halo-audio-pack-") as temporary:
             root = Path(temporary)

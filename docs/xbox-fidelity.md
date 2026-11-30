@@ -164,6 +164,258 @@ and Blood Gulch ran with Smooth Motion on and off. Not done: Windows, Linux,
 Android and iPhone builds, a two-machine game, a controller in hand, a vehicle
 antenna on screen, and any comparison with an Xbox.
 
+## November 26 adoption for 0.7.1
+
+0.7.1 continues the adoption as a patch: it must play with 0.7.0, so nothing
+here changes what machines send each other or how the simulation behaves.
+
+OpenCE is CC0 up to `4b09168e` (October 19, 2026) and AGPL after it. A CC0
+commit is adopted as code. For a later commit only the behaviour is taken: the
+fix is written for Halo OG from a description of what was wrong, and no
+upstream code from after the licence change is copied. The table's **How**
+column says which.
+
+### Picture
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Scope and cinematic blur | `e6fdb07c3`, `5cd9bc79c` | `62d9a8d30` | Written | The Xbox's passes are drawn unchanged and two passes are added, each at a third of the radius of the one before, so the blur keeps the Xbox's size and its copies merge. Each pass's quad is moved back by the half pixel the native renderers add, so the left and top edges are covered. This replaces `86c3cff15` (from `f815e1ccb`), which divided the radius by the screen's scale: smoother than nothing, but a narrower blur at up to six times the passes. Unchanged at 480 lines. |
+| Scripted blur in split screen | `f4b7462a7` | `a20d4fca1` | Written | The Xbox's fatal error becomes the effect without its blur and video parts. Only scripts reach it. |
+| One-frame flash to the fog colour | `521c8c8d5` | `5cb674c2d` | Written | A portal corner exactly on a clip line no longer becomes a value that is not a number. An original fault, kept until now. |
+| Lens flares out of view | `744040c87` | `c3ff7f002` | Adopted | Reverses the deferral above. A flare is still tested once a sphere three times its test radius reaches the view. Not yet compared at the edge of the screen on either renderer. |
+| OpenGL vertex constants | `b449c43e2` | `b2e6737ca` | Adopted | Windows, Linux and Android: a model's vertices no longer fly across the screen for a frame after long play at a high frame rate. Metal has no constant serials. |
+| Particles | `1f7c5c9d5`, `84dd8a2c3` | `660dbe86e`, `fa104ec15` | Adopted | A missing bitmap sequence draws nothing instead of dividing by zero; a fully culled group stores no invalid radius. |
+| Bitmap sampling | `794cbb92c` | `55becbe24` | Adopted | A format that cannot be sampled returns a defined colour to object lighting. |
+| Chapter titles on a wide screen | `516db98ee` | `1fc362951` | Written | A title's box is moved by the edge its text is justified to. Unchanged at 640 columns. |
+| Motion sensor wedge | `3ae09c3d2` | `94ea0ec7d` | Adopted | Upres artwork only. |
+| HUD picture decoding | `f38d526e8` | `389f998de` | Adopted | Same pixels, decoded faster. |
+| Nav point arrow | `36ea3fb80` | `3743ce01f` | Written | A point not yet looked at is classified when drawn instead of drawn with no arrow type. |
+| Teammate marker | `430e922ca` | `c8c234647` | Written | Not drawn on a map without the multiplayer HUD bitmap. |
+| Contrail buffers | `f1f33b05d` | `3eff334a2` | Written | A contrail of an unsupported type releases its buffers. An original fault; no stock contrail has such a type. |
+| Buffer creation | `e0cf4f880` | `b65e2223e` | Written | A failed vertex or index buffer creation is seen as a failure. An original fault. |
+
+### Timing with Smooth Motion
+
+The Xbox drew one frame for each 30 Hz game tick, so code that counted frames
+counted ticks. Halo OG draws several frames a tick.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Delay after death | `cd345aac7` | `296549844` | Adopted | The revert after death and the co-op respawn wait 92 ticks, about three seconds, at any frame rate. |
+| Checkpoint wait | `ce59b9316` | `88863e321` | Written | A checkpoint looks for a safe moment every 10 ticks and gives up after 240, eight seconds, at any frame rate. At 120 frames a second it had given up after two. |
+| Scripted first-person camera | `073baa3c6` | `8fd5ffdb2` | Adopted | Blended between ticks again. |
+| Antenna shape record | `2853a4225` | `38eb0ea5a` | Adopted | A new antenna no longer blends from a deleted one's shape. |
+| Frame throttle | `e799d0814` | `64309294b` | Adopted | With Smooth Motion off the loop sleeps between looks at the clock. Frame pacing at 30 frames a second on a Mac is not yet measured. |
+| CTF flag cloth | `ced1e1f2d`, `eb0c7f543` | `302036cba` | Written | The cloth is stepped once a tick with the frames' time added up, so it is as loose as on the Xbox at any frame rate, and the drawn cloth follows its pole between steps. |
+| Lightning | `688eeb8a0` | `497a4a396` | Written | A bolt keeps one shape for a whole tick in each window instead of a new one every frame. |
+| New particles | `900a4d3f0` | `cac8c18bd` | Written | A particle is first drawn a tick old, as the Xbox's whole-tick update showed it, so one that lasts less than a tick is not drawn flying along its path: plasma impacts no longer show tall streaks. |
+| Moving object's shadow | `0e7233f3b` | `6e1fa5a12` | Written | The shadow map is centred on the object as drawn, so a fast vehicle's shadow no longer flickers along its trailing side. |
+
+### Menus, text and saves
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Saved profile | `ee1e169f9` | `cbb6afc76` | Adopted | A profile saved from Pause applies at once. Local to the machine that saves it. |
+| Deleted profile's name | `412c5224e` | `d212cdb08` | Adopted | The name can be used again and a neighbour is not overwritten. |
+| Text ending in a bar | `2dea8f6c7` | `7a623b87d` | Written | In names and chat, a bar is a line break only before an n. The Xbox swallowed the character after any bar and drew on past the end of text ending in one. No original text has a bar followed by anything else. |
+| Virtual keyboard after a map change | `572c674e4` | `6195b531e` | Written | The keyboard's tag pointer is cleared with the menu map. |
+| Wide printf | `99257442f` | `6290feb03` | Adopted | Bounds on a conversion's width digits. |
+| Last multiplayer map name | `22bb651e6` | `885473af1` | Adopted | Written from a buffer of the right size. |
+| Map header and tag names | `acb71c2f8`, `ea7911199` | `1700eba74`, `a99d8f970` | Adopted by hand | Bounds on reading a map's name and copying its tag names. |
+
+### Camera, sound and the rest
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Dead camera | `fb1abedd8` | `399861e3b` | Adopted | With no living player the camera keeps its target instead of following a pointer value. An original fault. |
+| Following camera | `8fccabed2` | `6ca063c0f` | Adopted | Valid on a track of fewer than four points. |
+| Unheard sound's listener | `b0ff22553` | `757c477ba` | Written | Split screen: a sound nobody hears no longer keeps a listener that has left. |
+| Sound permutation mask | `f7ea5db0e` | `48b1b3160` | Adopted | No audible change. |
+| Download chunk size | `2b89960b0` | `43798a7e5` | Adopted | A size that is not a number fails the download instead of ending it short. |
+| Profiler buffer | `e97030572` | `9ea98861f` | Adopted | Diagnostics. |
+| Datum index in messages | `76ade8653` | `4853fd973` | Written | Error messages name the right objects. |
+| Script results | `953b0298d` | `0a63db13c` | Adopted | Boolean and short script results are whole values. Readers took only the low byte or word, so no script changes; saved games no longer carry uninitialised bytes. |
+| Rotational particles | `d5dedf19e` | `b6ea15a0e` | Adopted | A bitmap without the edge-on sequence draws the face-on picture instead of reading past its sequences. Community maps. |
+| Terminal printf | `7ac597815` | `babb48f71` | Adopted | Its arguments are a `va_list`. |
+| UPnP error | `89f83cf08` | `bad9681ad` | Adopted | The router's address is no longer printed. |
+| SMBIOS read on Windows | `a0761c4fd` | `0439f40e4` | Adopted | Each structure is read only within the firmware table. |
+| Environment switches | `cc820fd84` | `9e43edae9` | Adopted | `HALO_NO_VSYNC=0` and its like leave their setting off; before, any value turned it on. |
+| Frame throttle, camera track and profile comments | `691532327`, `8fca9ef42`, `b5a4870d0` | `f76b7d869`, `1f2433226`, `691b467bd` | Adopted | Follow-ups to fixes already taken. No behaviour changes. |
+
+Validation on November 26: the Mac guest builds and runs hosted Slayer and
+CTF matches on Metal with these changes, and the Pause and settings menu walks
+pass. The portable fixtures pass, with new ones for the checkpoint wait and
+death timers (`tools/test_campaign_timers.py`), the blur's passes and quad
+(`tools/test_screen_effect_scale.py`), the portal clip
+(`tools/test_portal_clip.py`), the bar in wide text
+(`tools/test_unicode_text_bar.py`), the lightning seed
+(`tools/test_lightning_tick_shape.py`), the flag's step
+(`tools/test_flag_cloth_step.py`) and a new particle's first draw
+(`tools/test_particle_first_drawn.py`). Those written with a fix fail on the
+code before it.
+
+The blur was photographed on the pistol's scope at 1080 lines, with the fix
+switched off and on in one run so that the view is the same: without it the
+surround is a woven pattern of sharp copies with a bright band down the left
+and top edges, and with it a smooth blur to every edge. A cinematic blur and
+warp started from the script console (`cinematic_screen_effect_set_convolution`)
+were compared the same way against the earlier fix, which gave a narrower
+blur. At 480 lines the Xbox's passes and quad are drawn unchanged.
+
+Not yet watched in play: the flag's cloth, lightning, plasma impacts and a
+fast vehicle's shadow at a high frame rate, a campaign mission (checkpoints, death, chapter
+titles), split screen, and the OpenGL change. These rest on fixtures or on
+reading the code.
+
+### Fixes reviewed on November 30
+
+Before Halo OG's licence changes, every commit OpenCE made while it was CC0
+is either taken or decided. Eighteen had only been judged from their subject
+line. Each was read on November 30. Nine are in, one of them as three changes:
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Bodies on System Link clients | `e791cf9ae` | `f69fe1ab0` | Adapted | A body the host moves is no longer drawn twisted, in the air or in a wall on a client: its pose is freed before the client puts it somewhere, and a body the host's word puts at rest is on the ground. Placed to fit Halo OG's own handling of object states. Nothing sent changes. |
+| Host leaving its game | `3a6e146fd` | `5c232f9ca` | Adopted | The Xbox slept a second so its network stack could send the last messages. Halo OG sends them as it closes each connection, so the sleep is gone and backing out of Create Game no longer freezes. |
+| Frame scratch memory | `d9c43e347` | `50279af87` | Adopted | The pool a frame draws from was the Xbox's size, for 1,024 particles. It grows with Halo OG's limit of 8,192. A frame that still runs out is logged once. |
+| Overlong error line | `d9c43e347` | `9fe5e1640` | Adopted | A line longer than the console's buffer is cut instead of halting the game inside the error printer, and the log file is written first. |
+| Surface break without an effect | `d9c43e347` | `2b5493053` | Adopted | A break whose damage names no effect tag no longer reads the scenario as one. Unchanged for every break that has an effect. |
+| Score text | `bcb0e5e63` | `553bfc696` | Adapted | Copies of a map's score headings and the end-of-game title are bounded and terminated. Halo OG's own scoreboard rows already were. Community maps. |
+| Console and Escape | `6694d6180`, `d518f54a6` | `c0e3b1f4f`, `5d0d42749`, `bdfed6f49` | Adapted | With the console open in the campaign, Escape restarted the level: the main loop read the Xbox debug keyboard's End and Escape as restart hotkeys, and that keyboard reaches the game only through the console. The main loop no longer reads them, Escape closes the console, and keys held as it opens or closes count as released until let go of. The held-key mask is Halo OG's own, for its keyboard handling. |
+| Log messages | `65e690321` | `fb164b8e2` | Adopted | Messages that passed fewer values than their formats read, or the wrong ones, pass the right ones. A saved game's name is printed through `%s`. Original faults; only the log changes. |
+| Unset locals | `7df9be778` | `6e2187142` | Adapted | Variables left unset on paths that only assert start with a value, since a release build's assertions return. A map whose header gives a type no cache file is for is refused instead of copied to cache file -1. |
+| Halt screen | `48342f528` | `9c06baa4b` | Adapted | The halt screen starts with the release, platform and engine build, says where the log is, and lists the last eight errors newest first. The Xbox's line named only the January 2002 build. The console's `version` prints the same label. |
+| Guest memcmp | `b34e56fa0` | `44c9e5842` | Adopted | Mac, iPhone and Android compare eight bytes at a time. The renderer compares cached shader keys with it on every draw. |
+
+Nine are not taken:
+
+| Upstream | Subject | Why not |
+| --- | --- | --- |
+| `aa7b10757` | Camera snapshot after a long frame | Halo OG's catch-up frames already draw the camera and the world at the current tick, so the previous snapshot is never more than a tick old (`tools/test_render_interpolation.py`, tracking case). |
+| `f2aec7bee` | Reflection at the display's pixel density | Superseded upstream by `c92b9defc`, which Halo OG has for OpenGL and Metal (`2ef502d70`). |
+| `712d1ebe3` | Projectile trail bitmaps read before the first shot | OpenCE took this from Halo OG (`4e66af914`). |
+| `22fe5628b` | A remote player the host teleported stays put | Halo OG's own fix restores the teleporter latch (`4e66af914`, `tools/test_teleporter_network.py`). |
+| `2598dbe8b` | Overshield drain, and a second weapon readied while firing | The drain is Halo OG's own fix (`174fc7fcb`). Readying a pickup while the trigger is held changes what the Xbox does and what machines agree on. |
+| `7e0750632` | A joiner starts at zero, not with the slot's last score | Halo OG does not reuse a departed player's slot within a game, so a joiner's slot has no earlier score. |
+| `1e7946659` | config.toml with a section twice | OpenCE's settings table listed `[display]` twice. Halo OG's lists each section once. |
+| `5f1abf161`, `051b3aa69` | Broken lights array; held Enter across typing modes | Each builds on OpenCE code Halo OG does not have: its checkpoint image checks, and its keyboard menu handling. |
+
+The plan's three OpenGL fixes went in the same day. They reach Windows, Linux
+and Android; Metal is unchanged.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Vertices at the camera plane | `3d2c04d67` | `542a03f44` | Adapted | Desktop OpenGL rebuilt a vertex's position by multiplying by w again, which is lossy near the camera plane and leaves a vertex with no w at the clip-space origin: a streak from the first-person weapon to the middle of the screen. It now computes the position from the clip-space one, as Android and Metal did, and a vertex whose w is zero or not a number goes behind the camera, where the clipper takes its triangle as the Xbox's did. Metal's shaders are byte for byte the same. |
+| Vertex and index uploads | `764044d4f` | `cedd96907` | Adapted | An upload read its size rounded up to 16 bytes from the caller's data, past the end of it for most draws. Only the data's own bytes are read. |
+| Refused vertex shader | `577b45d50` | `b0ed78e6c` | Adapted | A vertex program the driver refuses is compiled once, not at every draw with its source logged each time. |
+
+### Sound, taken on November 30
+
+The mixer is OpenCE's, merged as a whole file with Halo OG's own parts kept.
+What a player hears by default changes in two ways: loud moments are held
+under full scale by a look-ahead limiter in place of a soft clipper, and every
+sound is brought to the output's rate by a band-limited filter in place of a
+straight line between samples. Neither is measured against an Xbox, and
+nobody has listened yet.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Limiter and resampler | `5f388f781`, `d80590c93`, `5f9748d73`, `b115a4126`, `9ec3d47ce`, `544ee497b`, `81b198b88`, `0f3ceb9ea` | `e3f8796b4` | Adapted | On by default. `audio.resampler = "linear"` brings the earlier conversion back. |
+| Streams that recover | `17b63c8ac`, `56db20924`, `78566f5bf` | `e3f8796b4` | Adapted | A stream that ran dry during a hitch plays again once it has data, a flushed stream's next packet plays from its start, and a retired voice's packets are cancelled. |
+| Android audio buffer | `423677a14`, `d0b9049e2` | `e3f8796b4` | Adapted | 1,024 frames a callback on Android, where 512 broke up the menu music. Mac, iPhone, Windows and Linux keep 512. |
+| Room reverb | `8a8e70599` | `e3f8796b4` | Adapted | An option, `audio.reverb`, off by default. The Xbox ran a reverb; this one is modelled, not measured against it. |
+| Duller sound through walls | `8a8e70599` | `e3f8796b4` | Adapted | Its own option, `audio.muffling`, off by default. OpenCE dulled every obstructed sound whether or not the reverb was on. With it off a sound behind a wall is quieter and no duller, as before. |
+| Positioned stereo sounds | `a14401ac7`, `2d2348cd7`, `73dc01d09`, `0e220b883` | none | Not taken | The Xbox did not pan stereo sounds. The mixer's code for it came with the file and nothing calls it. |
+| Looping voice retired by its own change | `78566f5bf` | `0d22846bb` | Adopted | The game no longer writes to the channel of a voice it has just stopped to make room. |
+| Looping sound restarted or stopped | `3174d332f`, `f6c7f93f9` | `927a7710f` | Adopted | Every voice the loop's track owns fades out, not only its primary one. |
+| Linear resampler setting | `39fcfdafa` | `e3f8796b4` | Adapted | In place of `4afb59660`, which tied it to the reverb switch. |
+
+Left out of the merge: voice chat, OpenCE's output device menu and its
+platform macros. The volumes and the three options are read by Halo OG's own
+settings hook.
+
+OpenCE's test harness came with it (`tools/harness`, `8ebca844a`): the game's
+real functions compiled against a small fake world, each with negative
+controls. Four of its tests are in: the mixer on known signals
+(`c916c1c83`), a looping sound's voices at 30 to 240 frames a second, a voice
+retired by its own change, and a flushed stream. The harness built only 32-bit
+code; it now builds native code where that is unavailable, so its 83 cases run
+on an Apple silicon Mac as well as in the Linux job. Measured through it at
+22 kHz and 44 kHz, the resampler's gain is flat to within 0.001 dB in its
+band and what it adds is about 90 dB down.
+
+### Second pass over the unread commits
+
+Three reviews read the 72 commits that were still judged from their subject
+alone. None of the sixteen described as decompilation bookkeeping is wanted:
+nine change nothing, and three (`38fdd8cb2`, `606d0a245`, `5e55d8f83`) regroup
+floating-point arithmetic in a way that is byte-identical under the 2002
+Microsoft compiler but changes last-bit results under clang, away from the
+retail executable's order.
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Telnet console | `0fb9b5760` | `08ff85b63` | Adapted | A client that sends an HTTP request is dropped at its first line. A web page can make a browser send one to a local port, and the console ran every line as a script. Only with `debug.telnet_console` on. |
+| Device names as map names | `5aad51ac1`, `db9be6a00` | `a0d7092a4` | Written | A client refuses a host's map name whose last part is `con`, `nul`, `com1` or the like, which Windows opens as a device. |
+| Game speed | `eb0f6e07a` | `4bb361024` | Adopted | A speed that is not a number from 0 to 100 is ignored. One that was not a number stopped the clock for good. |
+| AI profiler, debug camera, AI activation check | `234d4c229`, `90f3fdf25`, `42cfa397f` | `9cf2b44b7`, `a2ea9fd5d`, `fa9950e81` | Adopted | Original faults in debug displays and messages only. |
+| Windows 7 | `8fd4f06a9` | `5f533d3d6` | Adopted | The game no longer imports a function Windows 7 lacks. |
+| Windows console window | `f148dbd6d`, `cd747c23c` | `058b55e69` | Adopted | Release builds open no console window, and the port's log goes to `halo.log` next to `halo.exe`. |
+| Gamepad log | `988786d2c` | `d84f3c29d` | Adopted | Windows and Linux log each gamepad they open. |
+| Variables read unset | `60cd1254d` | `25a010942` | Adapted | AI vehicle entry points, escape direction, grenade aim from a vehicle and the point an AI speaks about start with values; the editor's squad and platoon records move whole; a console `cond` clause without a result is refused. Gameplay the Xbox has is kept: the emotion scan that starts one element early, squad and platoon references compared crosswise, the swarm walked from the wrong actor, and the minor pain timer counted twice. Twenty of its 25 files; the rest are comments or already covered. |
+| Shader key compare, debug vertices | `1068da0c3`, `eea1c3641` | `0a476d59d`, `022785473` | Adapted, adopted | Two of the plan's seven OpenGL speed-ups: the two that change no OpenGL state. |
+
+Read and still open, because each needs a machine or a match this work could
+not give it:
+
+| Upstream | What | Needs |
+| --- | --- | --- |
+| `1d3b8184c`, `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d` | OpenGL vertex array objects, sampler objects, one-call texture binds, the water's mip texture rebuilt only when it changed | A Windows or Linux run. They change how OpenGL state is kept, and a mistake is a wrong picture, not a failed build. |
+| `3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`, `dc9b842ce` | Lens flare counts read without waiting for the GPU; base vertex draws on OpenGL ES | An Android device, and Halo OG's flare ownership fix extended to Android first, or a flare can take another light's brightness. |
+| `db44dba83`, `7809af086` | SteamOS's GPU driver kept from writing kernel trace markers | A Steam Deck. It replaces `open()` for the whole process. |
+| `20861c06d`, `98a791a7d`, `d2256722c` | gamescope fullscreen, write tracking under x86 Android emulation, plain names in disc image setup | Low value; each needs rewriting for Halo OG's own code. |
+| `de5206064`, `792711ca5` | The host takes grenade damage reports only for grenades actually thrown | A two-machine grenade test: it is the one change here that could reject honest hits. |
+| `0a5a235f5`, `2db317436` | Internet play recovers after the machine sleeps; a banned machine is told it is banned | A sleep and wake on two networks; low value. |
+| `767a4edb0` | Units' flashlights carried in the object states | 0.8, or the owner's word that an addition old clients ignore may ship in a patch. |
+
+The rest were read and are not applicable: they fix co-op clients, map
+sharing between machines, slot reuse, vehicle respawn homes, OpenCE's chat,
+its settings table, its field of view option or tests of those.
+
+Validation on November 30: the fixtures pass, with new ones for the body's
+pose (`tools/test_limp_body_moves.py`), the console's Escape
+(`tools/test_console_escape.py`, adapted from OpenCE's), the halt screen
+(`tools/test_halt_screen.py`) and the guest's memcmp
+(`tools/test_guest_memcmp.py`), then the telnet console
+(`tools/test_telnet_http.py`) and device names (`tools/test_map_name_devices.py`);
+each fails with its fix taken out. The
+controller settings fixture caught a fault in the first version of the
+held-key mask, which ignored a key held as the game started. The Mac app
+builds, the Pause walk passes, and a two-instance System Link match on one Mac
+(`tools/macos_multiplayer_smoke.py`) ends cleanly with both machines playing.
+The OpenGL changes have a fixture (`tools/test_gl_upload_bounds.py`) in which
+OpenGL is a stub that copies exactly the bytes it is told to, so the old
+over-read is an address sanitizer fault. The OpenGL renderer compiles in the
+Android configuration on a Mac, and the new vertex shader text passes the
+Khronos reference validator for desktop and ES
+(`tools/test_metal_vertex_shader.py`, when `glslangValidator` is installed).
+
+Running every test module, not only those in CI, showed that 108 of the 227
+are in no CI job. Two of them had stopped compiling on November 26, when
+fixes in this batch changed code they take from the game: the interpolation
+fixture and the Just Me sound fixture. Both are repaired and now run in CI,
+the first with a new case for the scripted first-person camera. Sixteen other
+modules fail the same way on `main`, mostly Metal fixtures that need captured
+frames, and are untouched.
+
+The second campaign level, a30 (Halo), was loaded from the console in a test
+game after the AI changes: the Pelican ride plays, the marines and the HUD are
+there, and the log has no halt. Nobody played it.
+
+Not watched or heard: the new mixer by ear, bodies after a grenade on a second
+machine's screen, the halt screen itself, which needs a forced halt, and the
+OpenGL and Windows changes on a Windows, Linux or Android machine.
+
 ## Desktop OpenGL lens flare visibility
 
 Since `42256112`, Windows and Linux use the latest completed visibility test for each light and

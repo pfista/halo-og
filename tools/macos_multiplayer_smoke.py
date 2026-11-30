@@ -13,9 +13,14 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from primary_checkout import PRIMARY  # noqa: E402
+
+# The build is this checkout's; the game data exists once, in the primary checkout.
 BUILD = ROOT / "build/macos"
 
 
@@ -27,7 +32,7 @@ def prepare(folder, role, mode, seconds, host_address, client_address, variants,
     data.mkdir()
     (data / "init.txt").write_text("display_framerate true\n")
     (data / "maps").mkdir()
-    for path in (ROOT / "assets/maps").iterdir():
+    for path in (PRIMARY / "assets/maps").iterdir():
         if path.is_file():
             (data / "maps" / path.name).symlink_to(path.resolve())
     if map_source:
@@ -113,7 +118,7 @@ def main():
         header = cache_header(map_source)
         if header['version'] != 5 or header['type'] != 1 or header['name'] != args.map:
             parser.error("--map-source must be an Xbox v5 multiplayer cache matching --map")
-        if (ROOT / "assets/maps" / map_source.name).exists():
+        if (PRIMARY / "assets/maps" / map_source.name).exists():
             parser.error("The custom map filename collides with a stock map")
     if args.native_menu and args.executable.parent.name != 'MacOS':
         parser.error('--native-menu requires an executable inside the candidate app bundle')

@@ -181,7 +181,7 @@ int main(void) {
         constants = "\n".join(re.findall(r"^#define XINPUT_GAMEPAD_.*$",
                               (ROOT / "port/include/xdk/xdk_xbox.h").read_text(), re.M))
         functions = "\n".join(block(source, signature) for signature in (
-            "static BYTE analog(", "static void keyboard_gamepad(",
+            "static BYTE analog(", "static void keys_held_over_console(", "static void keyboard_gamepad(",
             "static void keyboard_navigation_gamepad(",
             "int halo_linux_mouse_aiming(", "static void mouse_poll(",
             "static unsigned controller_physical_axis_mask(",

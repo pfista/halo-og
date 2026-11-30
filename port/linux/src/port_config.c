@@ -43,9 +43,9 @@ enum config_environment
 	/* the variable's text is the value ("0", "false", "no" and "off" are
 	false for a boolean) */
 	_environment_value,
-	/* the variable being set at all makes it true */
+	/* the variable being set (not empty, "0", "false", "no" or "off") makes it true */
 	_environment_set_is_true,
-	/* the variable being set at all makes it false */
+	/* the variable being set (not empty, "0", "false", "no" or "off") makes it false */
 	_environment_set_is_false,
 };
 
@@ -167,6 +167,18 @@ static const struct config_setting config_settings[] =
 		"Sound effects and multiplayer announcer volume, 0.0 to 1.0." },
 	{ "audio.dialogue_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Unit and scripted dialogue volume, 0.0 to 1.0." },
+	{ "audio.reverb", _config_boolean, "false", "HALO_REVERB", _environment_value, _platform_all,
+		"Reverberate the world's sounds as the place the player is in does (the\n"
+		"maps' sound environments). The Xbox ran such a reverb; this one is\n"
+		"modelled, not measured against it, so false, the default, keeps the\n"
+		"sounds dry as before." },
+	{ "audio.muffling", _config_boolean, "false", "HALO_MUFFLING", _environment_value, _platform_all,
+		"Dull a sound that is behind a wall as well as making it quieter.\n"
+		"false, the default, only makes it quieter, as before." },
+	{ "audio.resampler", _config_string, "\"sinc\"", "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
+		"How sounds are converted to the output's sample rate: \"sinc\" (the\n"
+		"default) for band-limited interpolation, or \"linear\" for the\n"
+		"earlier, brighter and grittier conversion." },
 	{ "audio.timer_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Optional Performance Build timer recordings volume, 0.0 to 1.0." },
 	{ "audio.timer_countdown", _config_boolean, "true", NULL, _environment_value, _platform_all,
@@ -761,6 +773,13 @@ static int config_text_is_false(const char *text)
 	return !strcmp(lower, "0") || !strcmp(lower, "false") || !strcmp(lower, "no") || !strcmp(lower, "off");
 }
 
+/* whether a variable that only has to be set (_environment_set_is_true or
+_environment_set_is_false) is: empty, "0", "false", "no" or "off" is not */
+static int config_environment_set(const char *text)
+{
+	return text[0] && !config_text_is_false(text);
+}
+
 static void config_set_from_text(struct config_value *value, enum config_type type, const char *text)
 {
 	switch (type)
@@ -962,7 +981,7 @@ static void config_load(int complete_file)
 		const struct config_setting *setting = &config_settings[index];
 		const char *environment = setting->environment ? getenv(setting->environment) : NULL;
 
-		if (!environment)
+		if (!environment || (setting->environment_style != _environment_value && !config_environment_set(environment)))
 			continue;
 		switch (setting->environment_style)
 		{

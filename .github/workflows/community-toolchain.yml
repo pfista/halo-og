@@ -13,16 +13,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-26
-            platform: macos-arm64
-            rust: aarch64-apple-darwin
-          - os: ubuntu-24.04
-            platform: linux-x86_64
-            rust: x86_64-unknown-linux-gnu
-          - os: windows-2025
-            platform: windows-x86_64
-            rust: x86_64-pc-windows-gnu
+        # The Mac leg runs on a Namespace runner and is in the list only when
+        # the repository's owner started the run (docs/apple-build.md, "Who
+        # can start the Mac jobs"). Linux and Windows run for anyone who may
+        # start this workflow.
+        include: >-
+          ${{ fromJSON(format('[{0}{1}]',
+          (github.repository == 'pfista/halo-og' &&
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner &&
+          (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository))
+          && '{"os": "namespace-profile-macos", "platform": "macos-arm64", "rust": "aarch64-apple-darwin"},'
+          || '',
+          '{"os": "ubuntu-24.04", "platform": "linux-x86_64", "rust": "x86_64-unknown-linux-gnu"},
+          {"os": "windows-2025", "platform": "windows-x86_64", "rust": "x86_64-pc-windows-gnu"}')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

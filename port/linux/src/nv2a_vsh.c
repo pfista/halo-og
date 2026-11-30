@@ -273,10 +273,8 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 {
 	struct xgpu_text text = { 0 };
 	unsigned long index;
-	int capture_clip = metal;
 
 #ifdef HALO_ANDROID
-	capture_clip = 1;
 	if (!metal) xgpu_text_append(&text, "#version %s\n", xgpu_capabilities.shading_language);
 #endif
 	if (metal)
@@ -347,8 +345,7 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 		"\tvec4 oFog = vec4(1.0), oPts = vec4(point_size), oUnused = vec4(0.0);\n"
 		"\tint a0 = 0;\n"
 		"\tvec4 A, B, C, mac, ilu;\n");
-	if (capture_clip)
-		xgpu_text_append(&text, "\tvec4 clip_position = vec4(0.0);\n\tbool clip_captured = false;\n");
+	xgpu_text_append(&text, "\tvec4 clip_position = vec4(0.0);\n\tbool clip_captured = false;\n");
 
 	for (index = 0; index < instruction_count; index++)
 	{
@@ -419,7 +416,7 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 		position's w (rcc of r12.w); keep the position it converts. The Metal
 		backend checks the scalar swizzle so RCC of another component cannot
 		be mistaken for the viewport conversion. */
-		if (capture_clip && ilu == _ilu_rcc && field(instruction, 3, 28, 2) == _mux_temporary &&
+		if (ilu == _ilu_rcc && field(instruction, 3, 28, 2) == _mux_temporary &&
 			((field(instruction, 2, 0, 2) << 2) | field(instruction, 3, 30, 2)) == 12 &&
 			(!metal || (field(instruction, 2, 8, 2) == 3 && !field(instruction, 2, 10, 1))))
 		{
@@ -474,8 +471,9 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 		it by multiplying by w again is lossy near the camera plane, where
 		rcc clamps and 1/w rounds differently on each GPU (Mali put vertices
 		of the first-person weapon at the vanishing point). Where the clip
-		position was kept, the same result is computed without dividing. */
-	if (capture_clip && metal)
+		position was kept, the same result is computed without dividing, on
+		every renderer: desktop OpenGL used to reconstruct it always. */
+	if (metal)
 		/* Keep the viewport arithmetic in its original evaluation stages.
 		 * Combining it into a single vector expression lets fast floating-
 		 * point compilation change rounding before invariant rasterization. */
@@ -498,19 +496,32 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 			"\t\tvec3 position = ndc * oPos.w;\n"
 			"\t\toutput.position = vec4(position, oPos.w);\n"
 			"\t}\n", XGPU_VERTEX_CONSTANT_BIAS - 38, XGPU_VERTEX_CONSTANT_BIAS - 37);
-	else if (capture_clip)
-		xgpu_text_append(&text,
-			"\tif (clip_captured)\n"
-			"\t\t%s = vec4((clip_position.xyz * c[%d].xyz + (c[%d].xyz + vec3(0.5 + screen_offset, 0.5, 0.0)\n"
-			"\t\t\t- viewport_offset.xyz) * clip_position.w) / scale, clip_position.w);\n"
-			"\telse\n"
-			"\t\t%s = vec4((vec3(oPos.xy + vec2(0.5 + screen_offset, 0.5), oPos.z) - viewport_offset.xyz) / scale * oPos.w, oPos.w);\n",
-			metal ? "output.position" : "gl_Position", XGPU_VERTEX_CONSTANT_BIAS - 38,
-			XGPU_VERTEX_CONSTANT_BIAS - 37, metal ? "output.position" : "gl_Position");
 	else
 		xgpu_text_append(&text,
-			"\tvec3 ndc = (vec3(oPos.xy + vec2(0.5 + screen_offset, 0.5), oPos.z) - viewport_offset.xyz) / scale;\n"
-			"\tgl_Position = vec4(ndc * oPos.w, oPos.w);\n");
+			"\tvec4 position;\n"
+			"\tif (clip_captured)\n"
+			"\t\tposition = vec4((clip_position.xyz * c[%d].xyz + (c[%d].xyz + vec3(0.5 + screen_offset, 0.5, 0.0)\n"
+			"\t\t\t- viewport_offset.xyz) * clip_position.w) / scale, clip_position.w);\n"
+			"\telse\n"
+			"\t{\n"
+			"\t\tvec3 ndc = (vec3(oPos.xy + vec2(0.5 + screen_offset, 0.5), oPos.z) - viewport_offset.xyz) / scale;\n"
+			"\t\tposition = vec4(ndc * oPos.w, oPos.w);\n"
+			"\t}\n"
+			/* A position whose w is zero, or is not a number, is the
+			clip-space origin when it is reconstructed: the conversion's
+			reciprocal is clamped rather than infinite, so a large position
+			times a w of zero is exactly zero, and the origin is inside the
+			frustum. Nothing then clips the triangle away and OpenGL divides
+			zero by zero: the vertex lands on the middle of the screen and the
+			triangle is drawn out to it, a streak from the first-person
+			weapon, whose pose follows the camera and so reaches the camera
+			plane. The Xbox's divide sends such a vertex to infinity and its
+			clipper takes the triangle. Put it behind the camera, which the
+			clipper also takes. */
+			"\tif (!(abs(position.w) > 0.0))\n"
+			"\t\tposition = vec4(0.0, 0.0, 0.0, -1.0);\n"
+			"\tgl_Position = position;\n",
+			XGPU_VERTEX_CONSTANT_BIAS - 38, XGPU_VERTEX_CONSTANT_BIAS - 37);
 	if (metal)
 	{
 		/* Metal maps NDC +Y to the viewport's top and depth to 0..1. Xbox's

@@ -87,16 +87,55 @@ class VertexEmitterTests(unittest.TestCase):
         return result
 
     def test_glsl_output_is_unchanged(self):
-        # Golden digests captured from the previous GLSL emitter for all
-        # MAC/ILU pairs, masks, relative constants, packed inputs and RCC r12.
+        # Golden digests of the GLSL emitter for all MAC/ILU pairs, masks,
+        # relative constants, packed inputs and RCC r12. Recorded again when
+        # OpenGL began to keep the clip position on desktop too and to send a
+        # vertex with no w behind the camera (test_opengl_position below).
         expected = {
-            False: '424a44ec6aafb0215fbe75c26f168b70779546bf4457e5406440d936bfb5fc16',
-            True: '718a9590a5c9e0fddbaecf69a5a03993c472b6a1eefc7a14effe3291a616cb95',
+            False: 'c531162c2f0c37ea3e2189a4a3b67de6005691bb7350eb2737ae5d45a77f491a',
+            True: '9a1ed90453bbd6acc1db5a9d002c99a88571807f620f7c230b011ad44a37239b',
         }
         for android, digest in expected.items():
             with self.subTest(android=android):
                 text = self.translate(opcode_program(), metal=False, packed=5, android=android)
                 self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), digest)
+
+    def test_opengl_position_is_kept_from_clip_space_and_never_the_origin(self):
+        converting = instruction(0, 3, c=(1, 12), c_swizzle=(3, 3, 3, 3), output_mask=0)
+        for android in (False, True):
+            with self.subTest(android=android):
+                text = self.translate(converting, metal=False, android=android)
+                # Desktop OpenGL used to rebuild the position by multiplying by w again.
+                self.assertIn('clip_position = oPos;', text)
+                kept = text.index('if (clip_captured)')
+                rebuilt = text.index('position = vec4(ndc * oPos.w, oPos.w);')
+                guard = text.index('if (!(abs(position.w) > 0.0))')
+                self.assertLess(kept, rebuilt)
+                self.assertLess(rebuilt, guard)
+                self.assertIn('position = vec4(0.0, 0.0, 0.0, -1.0);\n\tgl_Position = position;', text[guard:])
+                # The per-platform row and depth conversion still follows the position.
+                self.assertEqual('gl_Position.y = -gl_Position.y;' in text, android)
+                if android:
+                    self.assertLess(text.index('gl_Position = position;'), text.index('gl_Position.y = -gl_Position.y;'))
+                # A program that never takes the reciprocal of r12.w still has a position.
+                plain = self.translate(instruction(), metal=False, android=android)
+                self.assertNotIn('clip_captured = true;', plain)
+                self.assertIn('gl_Position = position;', plain)
+        # Metal already kept the clip position and is left as it was.
+        self.assertNotIn('abs(position.w)', self.translate(converting))
+
+    @unittest.skipUnless(shutil.which('glslangValidator'), 'glslangValidator is required')
+    def test_opengl_output_is_valid_glsl(self):
+        programs = (opcode_program(), instruction(),
+                    instruction(0, 3, c=(1, 12), c_swizzle=(3, 3, 3, 3), output_mask=0))
+        for android in (False, True):
+            for index, words in enumerate(programs):
+                with self.subTest(android=android, program=index):
+                    path = self.directory / f'valid_{int(android)}_{index}.vert'
+                    path.write_text(self.translate(words, metal=False, packed=5, android=android))
+                    result = subprocess.run(['glslangValidator', '-S', 'vert', str(path)],
+                                            capture_output=True, text=True, timeout=60)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_metal_abi_and_xbox_viewport(self):
         text = self.translate(instruction(), packed=5)

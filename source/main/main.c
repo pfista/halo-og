@@ -388,6 +388,13 @@ symbols in this file:
 #include "text/draw_string.h"
 #include "text/font_group.h"
 #include "tag_files/files.h"
+
+/* port: the release a native build is, for the version command and the halt
+screen */
+#if defined(HALO_WINDOWS) || defined(HALO_ANDROID) || defined(__linux__)
+#include "halo_og_version.h"
+#define HALO_NATIVE_BUILD_INFO 1
+#endif
 #include "../../port/linux/src/metal_frame_timing.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "camera/first_person_camera.h"
@@ -714,6 +721,11 @@ static char const *scenario_paths[10] =
 };
 
 static struct _main_globals main_globals = { 0 };
+/* Keep the original globals layout; these clocks belong to pending requests. */
+static long main_loss_last_tick;
+static long main_respawn_last_tick;
+/* The game tick the checkpoint wait last counted from. */
+static long main_save_last_tick;
 boolean debug_force_frame_rate_update = FALSE;
 boolean debug_no_drawing = FALSE;
 boolean debug_game_save = FALSE;
@@ -917,6 +929,11 @@ void main_won_map(
 void main_lost_map(
 	void)
 {
+	if (!main_globals.lost_map)
+	{
+		main_globals.loss_timer = 0;
+		main_loss_last_tick = game_time_get();
+	}
 	main_globals.saving_map = FALSE;
 	main_globals.lost_map = TRUE;
 	return;
@@ -977,9 +994,14 @@ void main_save_map_nonsafe(
 void main_respawn(
 	boolean in_multiplayer)
 {
+	if (!main_globals.respawn)
+	{
+		main_globals.respawn_timer = 0;
+		main_respawn_last_tick = game_time_get();
+	}
 	main_globals.respawn = TRUE;
 	if (in_multiplayer)
-		main_globals.respawn_timer = 91;
+		main_globals.respawn_timer = 92;
 	return;
 }
 
@@ -1588,6 +1610,8 @@ void main_save_map_safe(
 		main_globals.ticks_until_next_save_check = 0;
 		main_globals.ticks_unable_to_save = 0;
 		main_globals.safe_intervals = 0;
+		/* The first safety check is on the next wait, as on the Xbox. */
+		main_save_last_tick = game_time_get() - 1;
 	}
 	return;
 }
@@ -1602,6 +1626,7 @@ void main_save_map_no_timeout(
 		main_globals.ticks_until_next_save_check = 0;
 		main_globals.ticks_unable_to_save = 0;
 		main_globals.safe_intervals = 0;
+		main_save_last_tick = game_time_get() - 1;
 	}
 	main_globals.save_map_timeout = FALSE;
 	return;
@@ -1685,10 +1710,105 @@ void main_crash(
 	return;
 }
 
+#ifdef HALO_NATIVE_BUILD_INFO
+/* The Xbox's version string names the game this was rebuilt from, not the
+build that is running. A native build names itself first, so a screenshot of
+the halt screen tells which release it came from. */
+static void main_native_build_label(
+	char *label,
+	size_t capacity)
+{
+	char const *platform;
+
+#if defined(HALO_IOS)
+	platform = "iPhone";
+#elif defined(HALO_MACOS)
+	platform = "Mac";
+#elif defined(HALO_ANDROID)
+	platform = "Android";
+#elif defined(HALO_WINDOWS)
+	platform = "Windows";
+#else
+	platform = "Linux";
+#endif
+	_snprintf(label, capacity - 1, "Halo OG %s (%s), engine %s", HALO_OG_VERSION, platform,
+		HALO_OG_ENGINE_BUILD_NUMBER);
+	label[capacity - 1] = 0;
+}
+
+/* The error buffer keeps its newest lines at its end, and the halt screen
+draws from the top: the last eight lines, newest first, each cut to fit, so
+that the failure shows even when older messages would run off the screen. */
+static char const *main_native_error_tail(
+	char const *messages)
+{
+	enum { MAX_LINES = 8, MAX_LINE_BYTES = 110 };
+	static char const dropped[] = "[...too many errors to print...]";
+	static char recent[MAX_LINES * (MAX_LINE_BYTES + 5) + 1];
+	char const *lines[MAX_LINES];
+	size_t lengths[MAX_LINES];
+	char const *cursor;
+	size_t used = 0;
+	unsigned int count = 0;
+	unsigned int index;
+
+	for (cursor = messages; *cursor; )
+	{
+		char const *start = cursor;
+		size_t length;
+
+		while (*cursor && *cursor != '\r' && *cursor != '\n')
+			cursor++;
+		length = (size_t)(cursor - start);
+		while (*cursor == '\r' || *cursor == '\n')
+			cursor++;
+		if (!length || (length >= sizeof(dropped) - 1 && !strncmp(start, dropped, sizeof(dropped) - 1)))
+			continue;
+		if (count == MAX_LINES)
+		{
+			for (index = 1; index < MAX_LINES; index++)
+			{
+				lines[index - 1] = lines[index];
+				lengths[index - 1] = lengths[index];
+			}
+			count--;
+		}
+		lines[count] = start;
+		lengths[count++] = length;
+	}
+	if (!count)
+		return "No recent messages.\r\n";
+	for (index = count; index > 0; index--)
+	{
+		size_t length = lengths[index - 1];
+		size_t copied = length < MAX_LINE_BYTES ? length : MAX_LINE_BYTES;
+
+		memcpy(recent + used, lines[index - 1], copied);
+		used += copied;
+		if (copied < length)
+		{
+			memcpy(recent + used, "...", 3);
+			used += 3;
+		}
+		recent[used++] = '\r';
+		recent[used++] = '\n';
+	}
+	recent[used] = 0;
+	return recent;
+}
+#endif
+
 void main_print_version(
 	void)
 {
+#ifdef HALO_NATIVE_BUILD_INFO
+	char label[96];
+
+	main_native_build_label(label, sizeof(label));
+	console_printf(FALSE, "%s", label);
+#else
 	console_printf(FALSE, "halobeta xbox 01.01.14.2342 Jan 14 2002 12:49:20");
+#endif
 	return;
 }
 
@@ -1909,6 +2029,11 @@ static void main_saving_map_private(
 	return;
 }
 
+/* The Xbox ran this once for each 30 Hz game tick, so its counts are in
+   ticks: give up after 240, look every 10, save after four safe looks in
+   a row. It is called once a frame here, so count the ticks that passed
+   since the last call. Counting frames made a checkpoint give up after two
+   seconds at 120 frames a second. */
 static void main_save_map_private(
 	void)
 {
@@ -1919,26 +2044,35 @@ static void main_save_map_private(
 
 		if (save_map_safely)
 		{
-			if (main_globals.ticks_unable_to_save++ >= 240 &&
-				main_globals.save_map_timeout)
+			long current_tick = game_time_get();
+			/* Loading a checkpoint or a core can move game time backwards. */
+			long ticks = current_tick > main_save_last_tick ?
+				current_tick - main_save_last_tick : 0;
+
+			main_save_last_tick = current_tick;
+			while (ticks-- > 0 && !save_map)
 			{
-				if (debug_game_save)
-					console_printf(FALSE, "gave up trying to save");
-				main_globals.saving_map = FALSE;
-				return;
-			}
-			else if (main_globals.ticks_until_next_save_check-- <= 0)
-			{
-				if (game_safe_to_save())
+				if (main_globals.ticks_unable_to_save++ >= 240 &&
+					main_globals.save_map_timeout)
 				{
-					if (main_globals.safe_intervals++ >= 3)
-						save_map = TRUE;
+					if (debug_game_save)
+						console_printf(FALSE, "gave up trying to save");
+					main_globals.saving_map = FALSE;
+					return;
 				}
-				else
+				else if (main_globals.ticks_until_next_save_check-- <= 0)
 				{
-					main_globals.safe_intervals = 0;
+					if (game_safe_to_save())
+					{
+						if (main_globals.safe_intervals++ >= 3)
+							save_map = TRUE;
+					}
+					else
+					{
+						main_globals.safe_intervals = 0;
+					}
+					main_globals.ticks_until_next_save_check = 10;
 				}
-				main_globals.ticks_until_next_save_check = 10;
 			}
 		}
 		else
@@ -1968,17 +2102,45 @@ static void main_switch_to_structure_bsp_private(
 	return;
 }
 
+/* The original post-increment test expires on its 92nd 30 Hz update.
+   Render-only frames must not advance it. Saturate so blocked co-op
+   respawns can retry indefinitely without overflowing the short counter. */
+static boolean main_death_timer_expired(
+	short *timer,
+	long *last_tick,
+	boolean advance)
+{
+	long current_tick = game_time_get();
+	unsigned long elapsed_ticks = 0;
+
+	if (current_tick < *last_tick)
+	{
+		/* A checkpoint/core load can move the simulation clock backwards. */
+		*timer = 0;
+	}
+	else
+	{
+		elapsed_ticks = (unsigned long)current_tick - (unsigned long)*last_tick;
+	}
+	*last_tick = current_tick;
+
+	if (!advance)
+		return FALSE;
+
+	*timer = (short)MIN(92, (unsigned long)*timer + elapsed_ticks);
+	return *timer >= 92;
+}
+
 static void main_lost_map_private(
 	void)
 {
-	if (!game_time_get_paused())
+	if (main_death_timer_expired(
+		&main_globals.loss_timer, &main_loss_last_tick,
+		!game_time_get_paused()))
 	{
-		if (main_globals.loss_timer++ > 90)
-		{
-			main_globals.lost_map = FALSE;
-			main_globals.loss_timer = 0;
-			game_state_revert();
-		}
+		main_globals.lost_map = FALSE;
+		main_globals.loss_timer = 0;
+		game_state_revert();
 	}
 	return;
 }
@@ -1986,13 +2148,13 @@ static void main_lost_map_private(
 static void main_respawn_private(
 	void)
 {
-	if (!game_time_get_paused() && !cinematic_in_progress())
+	if (main_death_timer_expired(
+		&main_globals.respawn_timer, &main_respawn_last_tick,
+		!game_time_get_paused() && !cinematic_in_progress()) &&
+		players_respawn_coop())
 	{
-		if (main_globals.respawn_timer++ > 90 && players_respawn_coop())
-		{
-			main_globals.respawn = FALSE;
-			main_globals.respawn_timer = 0;
-		}
+		main_globals.respawn = FALSE;
+		main_globals.respawn_timer = 0;
 	}
 	return;
 }
@@ -2495,7 +2657,6 @@ void main_rasterizer_throttle(
 	unsigned long start_milliseconds;
 	short lapsed_frames;
 	boolean did_throttle;
-	boolean precache_in_progress;
 	boolean synchronized;
 	char const *description;
 
@@ -2510,15 +2671,17 @@ void main_rasterizer_throttle(
 		if ((__int64)rasterizer_globals.frame_and_vertical_blank_index < target_index)
 		{
 			start_milliseconds = system_milliseconds();
-			precache_in_progress = cache_files_precache_in_progress();
 			did_throttle = TRUE;
 			profile_idle_start();
 			while ((__int64)rasterizer_globals.frame_and_vertical_blank_index < target_index)
 			{
-				if (precache_in_progress)
-				{
-					Sleep(1);
-				}
+				/* port: a sleep between looks, not only while a map
+				precaches: the Xbox spun here, which on a port holds a core
+				busy for most of each frame of a game held at 30 frames a
+				second (display.interpolation off). A millisecond is well
+				inside a 33 ms frame (Windows sets its timer to 1 ms:
+				win32_posix.c) */
+				Sleep(1);
 				if (system_milliseconds() > start_milliseconds + 1000)
 				{
 					console_warning(
@@ -2867,6 +3030,9 @@ void halt_and_catch_fire(
 	struct scenario *scenario;
 	struct rasterizer_frame_begin_parameters frame_parameters;
 	struct rasterizer_window_begin_parameters window_parameters;
+#ifdef HALO_NATIVE_BUILD_INFO
+	char banner[256];
+#endif
 
 	if (!global_screenshot_count.halt_recursion_lock)
 	{
@@ -2893,6 +3059,16 @@ void halt_and_catch_fire(
 				FONT_GROUP_TAG,
 				"old tags\\internal system plain");
 		}
+#ifdef HALO_NATIVE_BUILD_INFO
+		{
+			char label[96];
+
+			main_native_build_label(label, sizeof(label));
+			_snprintf(banner, sizeof(banner) - 1,
+				"%s\r\nFull log: debug.txt in the game data folder\r\nRecent messages, newest first:", label);
+			banner[sizeof(banner) - 1] = 0;
+		}
+#endif
 
 		while (TRUE)
 		{
@@ -2948,14 +3124,22 @@ void halt_and_catch_fire(
 					NULL,
 					&cursor,
 					-4,
+#ifdef HALO_NATIVE_BUILD_INFO
+					banner);
+#else
 					"halobeta xbox 01.01.14.2342 built at: Jan 14 2002 12:49:20");
+#endif
 				bounds.y0 = cursor.y - 1;
 				rasterizer_draw_string(
 					&bounds,
 					NULL,
 					&cursor,
 					-4,
+#ifdef HALO_NATIVE_BUILD_INFO
+					main_native_error_tail(error_get()));
+#else
 					error_get());
+#endif
 			}
 
 			rasterizer_transparent_geometry_draw(TRUE);
@@ -3271,7 +3455,11 @@ void main_loop(
 			process_ui_widgets();
 			bink_playback_update();
 
-			if ((!game_in_editor() && (input_key_is_down(_key_end) || input_key_is_down(_key_escape))) || editor_should_exit())
+			/* port: not the Xbox debug keyboard's End and Escape, which stop
+			the movie and restart the map: this keyboard reaches the game only
+			through the console and the menus' text boxes, whose End and Escape
+			they are (port/linux/src/xinput_sdl.c) */
+			if (editor_should_exit())
 			{
 				main_movie_stop();
 

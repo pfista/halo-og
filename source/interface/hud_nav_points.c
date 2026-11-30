@@ -903,7 +903,7 @@ void hud_render_nav_points(
 		for (nav_point_index = 0; nav_point_index<MAXIMUM_NUMBER_OF_NAV_POINTS; nav_point_index++)
 		{
 			struct hud_nav_point_datum *nav_point = &datum->nav_points[nav_point_index];
-			real_point3d position;
+			real_point3d position = { 0 };
 
 			if (nav_point->nav_index==NONE ||
 				nav_point->reference_index==NONE ||
@@ -944,21 +944,39 @@ void hud_render_nav_points(
 				}
 				break;
 
-			/* position is left unassigned only by this default arm. Not reached unassigned: the
-			 * arm's assertion failure calls system_exit, which does not return in January
-			 * (0x47c960 jumps to halt_and_catch_fire 0x4f21c0, which loops or calls exit).
-			 * Source-policy approval pending (2026-09-27 audit). */
 			default:
 				match_assert("c:\\halo\\SOURCE\\interface\\hud_nav_points.c", 725, !"unreachable");
 				break;
 			}
 
 			position.z += nav_point->z_offset;
-			custom_render_nav_point(
-				local_player_index,
-				&position,
-				nav_point->nav_index,
-				nav_point->screen_type);
+			{
+				short screen_type = nav_point->screen_type;
+
+				/* The update gives a point its screen type, and skips a
+				player with no body. A point added then, or after this tick's
+				update, got here with the type the map started with, none,
+				which is not one of the arrow's sequences. Look at it now,
+				as the update would have. */
+				if (screen_type==NONE)
+				{
+					real_point3d head_position;
+
+					unit_get_head_position(
+						player_get(local_player_get_player_index(local_player_index))->unit_index,
+						&head_position);
+					screen_type = hud_get_nav_point_render_type(
+						local_player_index,
+						&head_position,
+						&position,
+						nav_point->type==_hud_nav_point_type_object ? nav_point->reference_index : NONE);
+				}
+				custom_render_nav_point(
+					local_player_index,
+					&position,
+					nav_point->nav_index,
+					screen_type);
+			}
 		}
 	}
 
@@ -1049,11 +1067,6 @@ static void hud_update_nav_point_local_player(
 				break;
 			}
 
-			/* The default arm leaves position unassigned. Not reached: every store to
-			 * nav_point->type in this file writes one of the three types handled above or NONE
-			 * (the map-start memset and the deactivations), the nav point array is private to
-			 * this file, and NONE entries are skipped above. Source-policy approval pending
-			 * (2026-09-27 audit). */
 			position.z += nav_point->z_offset;
 			nav_point->screen_type = hud_get_nav_point_render_type(
 				local_player_index,

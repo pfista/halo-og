@@ -13,7 +13,10 @@ template PDF.
 ## GitHub Actions DMG
 
 The [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)
-builds on relevant `main` pushes and manual runs. It produces the
+builds on relevant `main` pushes and manual runs, on a Namespace Mac runner
+that only the repository's owner can start
+([who can start the Mac jobs](apple-build.md#who-can-start-the-mac-jobs)). It
+produces the
 `halo-macos-arm64-dmg` artifact with the DMG, installation notes, build provenance
 and checksums. Use [player installation](playtesting.md#mac) for download/run
 instructions. Artifacts expire after 14 days.
@@ -128,7 +131,7 @@ version before 1.0, such as any 0.6.x. Releases of different lines cannot join
 each other; see [protocol compatibility](xbox-fidelity.md#protocol-compatibility).
 Metadata extracts the actual network version from the selected source instead of
 assuming it from the tag name.
-The DMG is Apple Silicon/macOS 26+, ad-hoc signed and unnotarized. Windows builds
+The DMG is Apple Silicon/macOS 27+, ad-hoc signed and unnotarized. Windows builds
 are portable x86 executables; Linux builds still need the documented 32-bit
 OpenGL/SDL/audio runtime dependencies. Android signing depends on the existing
 CI signing configuration. Build success does not establish cross-platform play.
@@ -347,7 +350,9 @@ re-verifies checksum, certificate signature, stapled ticket and Sparkle
 signature, then uploads in the same order as above.
 
 The app and feed report the minimum OS required by their bundled Mach-O code.
-The current Homebrew SDL3 requires macOS 26.0; this build is Apple Silicon.
+CI's Homebrew SDL3 is the build for macOS 27, so published builds require
+macOS 27.0 ([why](apple-build.md#the-runners-macos-version-sets-the-dmgs-minimum));
+this build is Apple Silicon.
 Older targets need a compatible SDL3 build selected with the existing
 `HALO_MACOS_SDL_PREFIX` option, followed by validation on those Macs.
 

@@ -112,8 +112,10 @@ is not a prerequisite for these native builds.
   checks without device signing; it does not establish device performance.
 
 The tested devices are an M5 Mac on macOS 26.5.1 and an iPhone 17 Pro Max on
-iOS 26.6.2. The current bundled SDL3 requires macOS 26.0, which packaging
-enforces in the app's minimum version; the iPhone build targets iOS 26+.
+iOS 26.6.2. The bundled SDL3 is Homebrew's build for the macOS it was installed
+on, and packaging makes its requirement the app's minimum version: macOS 27.0
+for the builds CI publishes (see "The runner's macOS version sets the DMG's
+minimum" below). The iPhone build targets iOS 26+.
 Other OS/device combinations have not been exhaustively tested.
 
 ## Development workflow
@@ -203,6 +205,76 @@ python3 tools/test_macos_menu.py --check-ui
 The UI check requires a WindowServer session. For the iPhone compiler/runtime
 path, also run `ios_build.py --plugin-only` and `test_ios_runtime.py` from `tools/`.
 Check [Apple CI](../.github/workflows/apple.yml) for the current automated suite.
+
+### Who can start the Mac jobs
+
+The Mac jobs run on a [Namespace](https://namespace.so) runner, the profile
+`namespace-profile-macos`, which is paid for from the owner's Namespace
+account. This repository is public, so they are set up to start only for the
+owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
+everyone.
+
+Four jobs use the Mac runner: `runtime` in `apple.yml`, `dmg` in
+`macos-dmg.yml`, and the Mac leg of the matrix in `community-packages.yml` and
+`community-toolchain.yml`. Each has the same condition, and starts only when
+all of these hold:
+
+- the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
+  a runner they do not have;
+- the person who caused the run, and the person who started or re-ran it, is
+  the repository's owner;
+- for a pull request, its branch is in this repository, not in a fork.
+
+Otherwise `runtime` and `dmg` are skipped, and the two matrix jobs run without
+their Mac leg. A skipped job counts as passed.
+
+The condition lives in the workflow files, and a pull request from a fork can
+change those files. What stops that is a repository setting, not the files:
+**Settings, Actions, General, Approval for running fork pull request
+workflows** is set to **Require approval for all external contributors**. No
+workflow runs for a pull request from outside the repository until the owner
+approves it. Before approving one, read its changes to `.github/workflows`: a
+changed `runs-on` or a removed `if` there is what would reach the Mac runner.
+
+Only the owner has write access today. For anyone later given write access,
+the condition skips the Mac jobs on their pushes and manual runs, since they
+are not the owner. It does not stop them deliberately: a person who can push a
+branch can also push a changed workflow file. Write access is trust with the
+runner.
+
+To check the setting:
+
+```sh
+gh api repos/pfista/halo-og/actions/permissions/fork-pr-contributor-approval
+```
+
+It should print `all_external_contributors`.
+
+### The runner's macOS version sets the DMG's minimum
+
+Published Mac builds require **macOS 27**. The owner chose that on November
+30, 2026, when the Mac jobs moved to the Namespace runner, whose image is
+macOS 27. Halo OG 0.7.0 and earlier were built on macOS 26 and run there.
+
+The number is not written anywhere in the build. The app's minimum macOS
+version is the highest one any of its binaries asks for, and Homebrew's SDL3
+asks for the macOS it was built for. Homebrew gives a runner the build for
+that runner's own macOS, so the image decides the result:
+
+| Runner image | Homebrew build | DMG requires |
+| --- | --- | --- |
+| macOS 26 (Tahoe), as GitHub's `macos-26` was | `arm64_tahoe` | macOS 26.0 |
+| macOS 27 (Golden Gate), the Namespace profile's | `arm64_golden_gate` | macOS 27.0 |
+
+The same number goes into the update feed, so a player on macOS 26 is not
+offered a build that needs macOS 27 and stays on the last one that runs
+there. A build for an older macOS needs an SDL3 built for it, chosen with
+`HALO_MACOS_SDL_PREFIX`.
+
+The DMG job's last step passes only on `main`: it checks the build against
+the public source identity, which exists only there. A manual run on another
+branch fails at that step after the DMG is built and audited, and its message
+prints the app's `Info.plist`, `LSMinimumSystemVersion` included.
 
 Real gameplay, rendering and multiplayer probes require separately supplied
 maps, fresh output folders and isolated saves. Use the
