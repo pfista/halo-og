@@ -112,8 +112,10 @@ is not a prerequisite for these native builds.
   checks without device signing; it does not establish device performance.
 
 The tested devices are an M5 Mac on macOS 26.5.1 and an iPhone 17 Pro Max on
-iOS 26.6.2. The current bundled SDL3 requires macOS 26.0, which packaging
-enforces in the app's minimum version; the iPhone build targets iOS 26+.
+iOS 26.6.2. The bundled SDL3 is Homebrew's build for the macOS it was installed
+on, and packaging makes its requirement the app's minimum version: macOS 27.0
+for the builds CI publishes (see "The runner's macOS version sets the DMG's
+minimum" below). The iPhone build targets iOS 26+.
 Other OS/device combinations have not been exhaustively tested.
 
 ## Development workflow
@@ -250,23 +252,24 @@ It should print `all_external_contributors`.
 
 ### The runner's macOS version sets the DMG's minimum
 
-The app's minimum macOS version is the highest one any of its binaries asks
-for, and Homebrew's SDL3 asks for the macOS it was built for. Homebrew gives a
-runner the build for that runner's own macOS, so the image decides the result:
+Published Mac builds require **macOS 27**. The owner chose that on November
+30, 2026, when the Mac jobs moved to the Namespace runner, whose image is
+macOS 27. Halo OG 0.7.0 and earlier were built on macOS 26 and run there.
+
+The number is not written anywhere in the build. The app's minimum macOS
+version is the highest one any of its binaries asks for, and Homebrew's SDL3
+asks for the macOS it was built for. Homebrew gives a runner the build for
+that runner's own macOS, so the image decides the result:
 
 | Runner image | Homebrew build | DMG requires |
 | --- | --- | --- |
 | macOS 26 (Tahoe), as GitHub's `macos-26` was | `arm64_tahoe` | macOS 26.0 |
-| macOS 27 (Golden Gate) | `arm64_golden_gate` | macOS 27.0 |
+| macOS 27 (Golden Gate), the Namespace profile's | `arm64_golden_gate` | macOS 27.0 |
 
-The same number goes into the update feed, so players on an older macOS are
-not offered a build made on a newer image.
-
-On November 30, 2026 the `namespace-profile-macos` profile gave a macOS 27
-image, and a DMG built on it asked for macOS 27.0. To keep published builds
-running on macOS 26, set the profile's image to macOS 26 in the Namespace
-dashboard before the DMG job next runs on `main`. The Apple checks and the
-package check do not care which of the two it is.
+The same number goes into the update feed, so a player on macOS 26 is not
+offered a build that needs macOS 27 and stays on the last one that runs
+there. A build for an older macOS needs an SDL3 built for it, chosen with
+`HALO_MACOS_SDL_PREFIX`.
 
 The DMG job's last step passes only on `main`: it checks the build against
 the public source identity, which exists only there. A manual run on another
