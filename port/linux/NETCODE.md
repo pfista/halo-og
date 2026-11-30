@@ -284,7 +284,11 @@ a pregame keep-alive every five seconds from the host
    every client as an object comes to rest, and a few of those at rest,
    round them all. A client puts its copies there, and the difference is
    drawn fading over a few ticks (`render_interpolation.c`) instead of a
-   jump. A client drives its own player's vehicle and sends where it is,
+   jump. A body's pose goes with it: one lying limp that the host moves
+   stops lying limp (the blast that moved the host's reaches only the
+   machines that see the body's player), and one the host's word puts at
+   rest is on the ground, so it lies limp again where it stops instead of
+   keeping the pose of its fall. A client drives its own player's vehicle and sends where it is,
    which the host takes within a tolerance, as it does its own player's
    unit, and no further from an anchor (one it took, a newer once a
    second) than the vehicle moves in the client's ticks since, those no
