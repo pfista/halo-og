@@ -362,6 +362,7 @@ retail executable's order.
 | Windows 7 | `8fd4f06a9` | `5f533d3d6` | Adopted | The game no longer imports a function Windows 7 lacks. |
 | Windows console window | `f148dbd6d`, `cd747c23c` | `058b55e69` | Adopted | Release builds open no console window, and the port's log goes to `halo.log` next to `halo.exe`. |
 | Gamepad log | `988786d2c` | `d84f3c29d` | Adopted | Windows and Linux log each gamepad they open. |
+| Variables read unset | `60cd1254d` | `25a010942` | Adapted | AI vehicle entry points, escape direction, grenade aim from a vehicle and the point an AI speaks about start with values; the editor's squad and platoon records move whole; a console `cond` clause without a result is refused. Gameplay the Xbox has is kept: the emotion scan that starts one element early, squad and platoon references compared crosswise, the swarm walked from the wrong actor, and the minor pain timer counted twice. Twenty of its 25 files; the rest are comments or already covered. |
 | Shader key compare, debug vertices | `1068da0c3`, `eea1c3641` | `0a476d59d`, `022785473` | Adapted, adopted | Two of the plan's seven OpenGL speed-ups: the two that change no OpenGL state. |
 
 Read and still open, because each needs a machine or a match this work could
@@ -406,6 +407,10 @@ fixture and the Just Me sound fixture. Both are repaired and now run in CI,
 the first with a new case for the scripted first-person camera. Sixteen other
 modules fail the same way on `main`, mostly Metal fixtures that need captured
 frames, and are untouched.
+
+The second campaign level, a30 (Halo), was loaded from the console in a test
+game after the AI changes: the Pelican ride plays, the marines and the HUD are
+there, and the log has no halt. Nobody played it.
 
 Not watched or heard: the new mixer by ear, bodies after a grenade on a second
 machine's screen, the halt screen itself, which needs a forced halt, and the

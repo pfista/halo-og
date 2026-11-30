@@ -101,12 +101,12 @@ checked commit by commit against Halo OG's history, documents and tree:
 
 | Commits | Standing |
 | --- | --- |
-| 99 | In Halo OG: the same patch, or adopted in a commit that names it |
+| 100 | In Halo OG: the same patch, or adopted in a commit that names it |
 | 108 | Read and decided in these documents: taken in another form, covered by Halo OG's own work, not applicable, or declined with a reason |
 | 229 | Out by the rules above: co-op, PC menus, Custom Edition maps, Android touch, OpenCE's online services, the web build, the MCC loader, new modes |
 | 25 | Looked at for 0.7.1 and not wanted or not applicable |
 | 32 | Never read one by one, because their subject alone places them: protocol version bumps, OpenCE's CI and documents, its voice and chat HUD, its profiling build and crash reporting |
-| 50 | Wanted or possibly wanted, and not in: 30 the plan names and 20 from the second pass. Listed below. |
+| 49 | Wanted or possibly wanted, and not in: 29 the plan names and 20 from the second pass. Listed below. |
 
 No commit is now judged from its subject alone unless the subject is all it
 needs. [Xbox fidelity](xbox-fidelity.md) has every commit that was read, with
@@ -132,9 +132,6 @@ Not in yet, all CC0:
 - The host's check on grenade damage reports (`de5206064`, `792711ca5`),
   which needs a two-machine grenade test, and internet play recovering after
   sleep (`0a5a235f5`).
-- The rest of the decompiled code's latent faults (`60cd1254d`, 25 files).
-  Twenty of its files apply, but it touches AI records and grenade aim, so
-  each part needs reading against the Xbox's behaviour before it is taken.
 - About a dozen changes to simulation or to what machines send, which wait
   for 0.8, and the map hardening and field of view batches, which have their
   own sections.
