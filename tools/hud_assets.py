@@ -27,11 +27,10 @@ reticles: puts the reticle redraws that match the Xbox's exactly (RETICLES,
     from the PC HUD sheet's own drawing, at its scale) in the cells of the
     Xbox sequences they draw, in place of what layout chose: each at the size
     and place that match the Xbox sprite best. The sniper's zoom labels
-    beside its reticle, which no redraw has (the PC's say 2x and 8x), are
-    outlined from the map's own texels, as the fonts are (tools/og_font.py):
-    no typeface is used. Updates layout.json's reticle entries only; run it
-    after layout, which puts back the reticles it chose. A cell that already
-    has its redraw keeps its place unless --refit.
+    beside its reticle, which no redraw has, are set in a font (LABELS).
+    Updates layout.json's reticle entries only; run it after layout, which
+    puts back the reticles it chose. A cell that already has its redraw
+    keeps its place unless --refit.
 
         python tools/hud_assets.py reticles --map assets/maps/bloodgulch.map \\
             [--reticles ../halo-pc-restored/HUD2_left_reticles]
@@ -45,7 +44,7 @@ check: compares each PNG, reduced to the tag's size, with the map's bitmap
     and writes side-by-side images into --out.
 
 Needs rsvg-convert (or the resvg-py package), Pillow, NumPy and SciPy;
-reticles also needs potracer, for the labels.
+reticles also needs fontTools, for the labels.
 """
 
 import argparse
@@ -148,15 +147,22 @@ RETICLES = {
         14: "reticle_30.svg",  # (no weapon's; a small chevron)
     },
     HUD + "sniper\\hud_reticles_scope": {
-        0: "reticle_18.svg",   # sniper rifle
+        0: "sniper_diamond.svg",   # Xbox sniper rifle, OpenCE's own redraw (not from the sheet)
     },
 }
+# the redraws above that are not cut from the PC HUD sheet
+LOCAL_REDRAWS = ("sniper_diamond.svg",)
 # the zoom labels beside the sniper's reticle, by sequence and sprite: no
-# redraw has the Xbox's (the PC's say 2x and 8x), so each is outlined from
-# its own texels in the map
+# redraw has the Xbox's (the PC's say 2x and 8x), so they are set in a font
+# that matches them, with the spacing between their glyphs that fits best.
+# These two labels are OpenCE's, which the owner chose on November 30, 2026
+# over labels outlined from the map's texels; every other text Halo OG draws
+# is in its own fonts.
 LABELS = {
     HUD + "sniper\\hud_reticles_scope": {(1, 0): "2x", (1, 1): "10x"},
 }
+LABEL_FONT = Path("port/assets/fonts/Overpass-900.ttf")
+LABEL_SPACINGS = (-10, -8, -6, -4, -2, 0, 2, 4)
 # the sheets with no redraw, and which of their bitmaps the game draws from
 # their own art enlarged (ENLARGE times, smoothly): the campaign vehicles'
 # labels, the warnings under the reticle and the message pictures. (The
@@ -584,31 +590,31 @@ def extent(alpha: np.ndarray) -> tuple:
     return xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
 
 
-def label_svg(alpha: np.ndarray, text: str) -> str:
-    """A label's outline from its own texels (their alpha, which is how much
-    of each texel the label covers), as an SVG in the cell's texels: the
-    smoothest shape that covers every texel as much as the map's does
-    (tools/og_font.py, which rebuilds the fonts the same way)."""
-    import og_font
+def text_svg(font: Path, text: str, spacing: float = 0) -> str:
+    """text's outlines in a font, as an SVG (an em of 100 units), for a
+    label that has no redraw: the glyphs as the font draws them, set with
+    its advances and spacing (in hundredths of an em) between them."""
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.ttLib import TTFont
 
-    # (the fonts' letters are stored through a curve; these are not)
-    plain = og_font.shares, og_font.stored
-    og_font.shares = og_font.stored = lambda values: np.asarray(values, np.float32)
-    try:
-        paths = og_font.letter((np.rint(alpha.astype(np.float32) / 255 * 15) / 15).astype(np.float32))
-    finally:
-        og_font.shares, og_font.stored = plain
-    data = []
-    for start, steps in paths:
-        data.append(f"M{start[0]:.3f},{start[1]:.3f}")
-        for step in steps:
-            data.append(("L" if step[0] == "line" else "C") + " ".join(f"{x:.3f},{y:.3f}" for x, y in step[1:]))
-        data.append("Z")
-    height, width = alpha.shape
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-            f'viewBox="0 0 {width} {height}">\n<!-- "{text}", outlined from the texels of the Xbox maps\' '
-            f'sniper\\hud_reticles_scope: tools/hud_assets.py reticles -->\n'
-            f'<path fill="#ffffff" fill-rule="evenodd" d="{" ".join(data)}"/>\n</svg>\n')
+    face = TTFont(str(font))
+    glyphs = face.getGlyphSet()
+    cmap = face.getBestCmap()
+    scale = 100 / face["head"].unitsPerEm
+    paths, x = [], 0
+    for index, character in enumerate(text):
+        name = cmap[ord(character)]
+        pen = SVGPathPen(glyphs)
+        glyphs[name].draw(pen)
+        paths.append(f'<path transform="translate({x:g} 0)" d="{pen.getCommands()}"/>')
+        x += face["hmtx"][name][0] + (spacing / scale if index + 1 < len(text) else 0)
+    ascent, descent = face["hhea"].ascent, face["hhea"].descent
+    width, height = x * scale, (ascent - descent) * scale
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.2f}" height="{height:.2f}" '
+            f'viewBox="0 0 {width:.2f} {height:.2f}">\n'
+            f'<!-- "{text}" in {font.name} -->\n'
+            f'<g fill="#ffffff" transform="scale({scale:g} {-scale:g}) translate(0 {-ascent})">\n'
+            + "\n".join(paths) + "\n</g>\n</svg>\n")
 
 
 def fit_reticle(svg: Path, alpha: np.ndarray) -> tuple:
@@ -674,23 +680,27 @@ def reticles(arguments) -> None:
                 exact = sorted(redraws[sequence] for sequence, _ in numbers if sequence in redraws)
                 text = next((labels[number] for number in sorted(numbers) if number in labels), None)
                 kept = next((c for c in (old or {"cells": []})["cells"] if c["xbox"] == list(cell)), None)
-                svg = "hud2_left_reticles__" + exact[0] if exact else f"label__{text}.svg" if text else None
+                svg = (exact[0] if exact[0] in LOCAL_REDRAWS else "hud2_left_reticles__" + exact[0]) if exact else \
+                    f"label__{LABEL_FONT.stem}__{text}.svg" if text else None
                 if svg and kept is not None and kept["svg"] == svg and not arguments.refit:
                     # (already laid out: another renderer would move it by a thousandth of a texel)
                     laid.append(kept)
                     continue
                 if exact:
-                    if source is not None:
+                    if source is not None and exact[0] not in LOCAL_REDRAWS:
                         shutil.copyfile(source / exact[0], ASSETS / "svg" / svg)
                     score, per_texel, corner = fit_reticle(ASSETS / "svg" / svg, alpha)
                     what = exact[0]
                 elif text:
-                    # (drawn in the cell's own texels, so in its place as it is)
-                    (ASSETS / "svg" / svg).write_text(label_svg(xbox[top:bottom, left:right, 3], text))
-                    reduced = render_svg(ASSETS / "svg" / svg, FIT_TEXELS)[..., 3].astype(float).reshape(
-                        bottom - top, FIT_TEXELS, right - left, FIT_TEXELS).mean(axis=(1, 3))
-                    score, per_texel, corner = likeness(soften(reduced / 255), soften(alpha / 255)), 1, [0, 0]
-                    what = f'"{text}" outlined from its texels'
+                    best = None
+                    for spacing in LABEL_SPACINGS:
+                        (ASSETS / "svg" / svg).write_text(text_svg(ROOT / LABEL_FONT, text, spacing))
+                        fit = fit_reticle(ASSETS / "svg" / svg, alpha)
+                        if best is None or fit[0] > best[0][0]:
+                            best = (fit, spacing)
+                    (score, per_texel, corner), spacing = best
+                    (ASSETS / "svg" / svg).write_text(text_svg(ROOT / LABEL_FONT, text, spacing))
+                    what = f'"{text}" in {LABEL_FONT.name}, spacing {spacing}'
                 else:
                     if kept is None and alpha.any():
                         print(f"{name}: left as it was, cell {list(cell)} has no redraw")

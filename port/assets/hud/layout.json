@@ -3153,20 +3153,20 @@
       31,
       24
      ],
-     "svg": "label__2x.svg",
-     "source_scale": 1,
+     "svg": "label__Overpass-900__2x.svg",
+     "source_scale": 5.20673,
      "source": [
-      0,
-      0
+      -22.7794,
+      -9.7626
      ],
      "clip": [
       0,
       0,
-      31,
-      24
+      117,
+      127
      ],
      "kind": "alpha",
-     "score": 1.0
+     "score": 0.972
     },
     {
      "xbox": [
@@ -3175,20 +3175,20 @@
       43,
       48
      ],
-     "svg": "label__10x.svg",
-     "source_scale": 1,
+     "svg": "label__Overpass-900__10x.svg",
+     "source_scale": 5.28894,
      "source": [
-      0,
-      0
+      -36.3615,
+      -11.239
      ],
      "clip": [
       0,
       0,
-      43,
-      24
+      171,
+      127
      ],
      "kind": "alpha",
-     "score": 1.0
+     "score": 0.937
     },
     {
      "xbox": [
@@ -3197,7 +3197,7 @@
       50,
       18
      ],
-     "svg": "hud2_left_reticles__reticle_18.svg",
+     "svg": "sniper_diamond.svg",
      "source_scale": 1.365,
      "source": [
       -3.5831,
