@@ -43,7 +43,7 @@ def configuration():
 
 @unittest.skipUnless(shutil.which("clang") or shutil.which("cc"), "C compiler required")
 class GlStateCacheTests(unittest.TestCase):
-    CASES = ("textures",)
+    CASES = ("textures", "samplers")
 
     def build(self, folder, name, code, defines):
         compiler = shutil.which("clang") or shutil.which("cc")
@@ -78,7 +78,8 @@ class GlStateCacheTests(unittest.TestCase):
         self.run_cases(production(SOURCE.read_text()), [], self.CASES)
 
     def test_gles_renderer(self):
-        self.run_cases(production(SOURCE.read_text()), ["-DHALO_ANDROID=1"], self.CASES)
+        self.run_cases(production(SOURCE.read_text()), ["-DHALO_ANDROID=1"],
+                       (*self.CASES, "samplers-without-extensions"))
 
     def test_a_texture_bound_as_it_is_found_fails(self):
         # The order this replaced: each stage's texture bound as soon as it was found.
@@ -95,6 +96,14 @@ class GlStateCacheTests(unittest.TestCase):
         for defines in ([], ["-DHALO_ANDROID=1"]):
             with self.subTest(defines=defines):
                 self.assertIn("the draw asked for", self.failure(code, defines, "textures"))
+
+
+    def test_a_sampler_object_found_without_its_border_colour_fails(self):
+        code = production(SOURCE.read_text())
+        whole = "\tinputs[9] = state[D3DTSS_BORDERCOLOR];\n"
+        self.assertEqual(code.count(whole), 1)
+        code = code.replace(whole, "\tinputs[9] = 0;\n")
+        self.assertIn("border colour", self.failure(code, [], "samplers"))
 
 
 if __name__ == "__main__":

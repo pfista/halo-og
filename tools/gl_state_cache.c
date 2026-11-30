@@ -142,6 +142,14 @@ static struct
 	GLuint samplers[UNITS];
 	/* the target a texture was made for */
 	GLenum texture_target[NAMES];
+	/* each sampler object's parameters, by GL_TEXTURE_MIN_FILTER and so on */
+	struct sampler_object
+	{
+		BOOL made;
+		GLint integers[GL_TEXTURE_WRAP_R - GL_TEXTURE_MIN_FILTER + 1];
+		GLfloat floats[GL_TEXTURE_MAX_ANISOTROPY - GL_TEXTURE_LOD_BIAS + 1];
+		GLfloat border[4];
+	} sampler_objects[NAMES];
 	GLuint next_name;
 } gl = { .next_name = 1 };
 
@@ -210,7 +218,11 @@ static void glGenSamplers(GLsizei count, GLuint *samplers)
 {
 	while (count--)
 	{
-		*samplers++ = new_name();
+		*samplers = new_name();
+		gl.sampler_objects[*samplers].made = TRUE;
+		/* (an object's own defaults, which the renderer never relies on) */
+		gl.sampler_objects[*samplers].floats[GL_TEXTURE_MAX_ANISOTROPY - GL_TEXTURE_LOD_BIAS] = 1.0f;
+		samplers++;
 		calls.generated_samplers++;
 	}
 }
@@ -218,25 +230,35 @@ static void glGenSamplers(GLsizei count, GLuint *samplers)
 static void glBindSampler(GLuint unit, GLuint sampler)
 {
 	CHECK(unit < UNITS && sampler < NAMES, "unit %u sampler %u", unit, sampler);
+	CHECK(!sampler || gl.sampler_objects[sampler].made, "sampler %u was never made", sampler);
 	gl.samplers[unit] = sampler;
 	calls.bind_sampler++;
 }
 
+static struct sampler_object *sampler_object(GLuint sampler)
+{
+	CHECK(sampler && sampler < NAMES && gl.sampler_objects[sampler].made, "sampler %u was never made", sampler);
+	return &gl.sampler_objects[sampler];
+}
+
 static void glSamplerParameteri(GLuint sampler, GLenum name, GLint value)
 {
-	(void)sampler; (void)name; (void)value;
+	CHECK(name >= GL_TEXTURE_MIN_FILTER && name <= GL_TEXTURE_WRAP_R, "integer parameter %x", name);
+	sampler_object(sampler)->integers[name - GL_TEXTURE_MIN_FILTER] = value;
 	calls.sampler_parameter++;
 }
 
 static void glSamplerParameterf(GLuint sampler, GLenum name, GLfloat value)
 {
-	(void)sampler; (void)name; (void)value;
+	CHECK(name >= GL_TEXTURE_LOD_BIAS && name <= GL_TEXTURE_MAX_ANISOTROPY, "float parameter %x", name);
+	sampler_object(sampler)->floats[name - GL_TEXTURE_LOD_BIAS] = value;
 	calls.sampler_parameter++;
 }
 
 static void glSamplerParameterfv(GLuint sampler, GLenum name, const GLfloat *value)
 {
-	(void)sampler; (void)name; (void)value;
+	CHECK(name == GL_TEXTURE_BORDER_COLOR, "vector parameter %x", name);
+	memcpy(sampler_object(sampler)->border, value, sizeof(gl.sampler_objects[0].border));
 	calls.sampler_parameter++;
 }
 
@@ -373,6 +395,69 @@ static void stage_set(int stage, struct game_texture *texture)
 		D3D__RenderState[D3DRS_PSTEXTUREMODES] |= 1u << (5 * stage);
 }
 
+/* ---------- what Direct3D's sampler state means in OpenGL, stated apart from the renderer */
+
+static GLint expected_wrap(DWORD address)
+{
+	switch (address)
+	{
+	case D3DTADDRESS_MIRROR: return GL_MIRRORED_REPEAT;
+	case D3DTADDRESS_CLAMP: case D3DTADDRESS_CLAMPTOEDGE: return GL_CLAMP_TO_EDGE;
+	case D3DTADDRESS_BORDER:
+#ifdef HALO_ANDROID
+		if (!xgpu_capabilities.border_clamp)
+			return GL_CLAMP_TO_EDGE;
+#endif
+		return GL_CLAMP_TO_BORDER;
+	default: return GL_REPEAT;
+	}
+}
+
+/* the sampler bound to the stage's unit samples as the stage's state says */
+static void sampler_check(const char *what, int stage, const struct game_texture *texture)
+{
+	static const GLint minification[2][3] =
+	{
+		{ GL_NEAREST, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR },
+		{ GL_LINEAR, GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR },
+	};
+	const DWORD *state = D3D__TextureState[stage];
+	const struct sampler_object *sampler = sampler_object(gl.samplers[stage]);
+	/* a high-res HUD texture is always filtered, from all of its levels, unbiased */
+	DWORD minify = texture->hires ? D3DTEXF_LINEAR : state[D3DTSS_MINFILTER];
+	DWORD mip = texture->hires ? D3DTEXF_LINEAR : texture->levels > 1 ? state[D3DTSS_MIPFILTER] : D3DTEXF_NONE;
+	DWORD magnify = texture->hires ? D3DTEXF_LINEAR : state[D3DTSS_MAGFILTER];
+	GLfloat anisotropy = minify == D3DTEXF_ANISOTROPIC && state[D3DTSS_MAXANISOTROPY] > 1 ?
+		(GLfloat)state[D3DTSS_MAXANISOTROPY] : 1.0f;
+	GLfloat border[4];
+	BOOL has_anisotropy = TRUE, has_border = TRUE;
+
+#ifdef HALO_ANDROID
+	has_anisotropy = xgpu_capabilities.anisotropy;
+	has_border = xgpu_capabilities.border_clamp;
+#endif
+	CHECK(sampler->integers[0] == minification[minify != D3DTEXF_POINT][mip == D3DTEXF_NONE ? 0 : mip == D3DTEXF_POINT ? 1 : 2],
+		"%s: stage %d minification", what, stage);
+	CHECK(sampler->integers[GL_TEXTURE_MAG_FILTER - GL_TEXTURE_MIN_FILTER] == (magnify == D3DTEXF_POINT ? GL_NEAREST : GL_LINEAR),
+		"%s: stage %d magnification", what, stage);
+	CHECK(sampler->integers[GL_TEXTURE_WRAP_S - GL_TEXTURE_MIN_FILTER] == expected_wrap(state[D3DTSS_ADDRESSU]) &&
+		sampler->integers[GL_TEXTURE_WRAP_T - GL_TEXTURE_MIN_FILTER] == expected_wrap(state[D3DTSS_ADDRESSV]) &&
+		sampler->integers[GL_TEXTURE_WRAP_R - GL_TEXTURE_MIN_FILTER] == expected_wrap(state[D3DTSS_ADDRESSW]),
+		"%s: stage %d addressing", what, stage);
+	CHECK(sampler->floats[GL_TEXTURE_MIN_LOD - GL_TEXTURE_LOD_BIAS] == (texture->hires ? 0.0f : (GLfloat)state[D3DTSS_MAXMIPLEVEL]),
+		"%s: stage %d most detailed level", what, stage);
+#ifndef HALO_ANDROID
+	/* (ES has no sampler bias: the pixel shader applies it) */
+	CHECK(sampler->floats[0] == (texture->hires ? 0.0f : dword_to_float(state[D3DTSS_MIPMAPLODBIAS])),
+		"%s: stage %d level bias", what, stage);
+#endif
+	if (has_anisotropy)
+		CHECK(sampler->floats[GL_TEXTURE_MAX_ANISOTROPY - GL_TEXTURE_LOD_BIAS] == anisotropy, "%s: stage %d anisotropy", what, stage);
+	color_to_vec4(state[D3DTSS_BORDERCOLOR], border);
+	if (has_border)
+		CHECK(!memcmp(sampler->border, border, sizeof(border)), "%s: stage %d border colour", what, stage);
+}
+
 /* binds the draw's textures and checks every unit the draw's shader reads */
 static void draw_textures(const char *what)
 {
@@ -398,6 +483,7 @@ static void draw_textures(const char *what)
 		CHECK(gl.textures[stage][target_index(texture->target)] == texture->name,
 			"%s: unit %d holds texture %u, the draw asked for %u", what, stage,
 			gl.textures[stage][target_index(texture->target)], texture->name);
+		sampler_check(what, stage, texture);
 	}
 }
 
@@ -410,6 +496,7 @@ static void case_textures(void)
 	int stage;
 
 	textures_initialize();
+	glGenSamplers(D3DTSS_MAXSTAGES, device.samplers);
 	/* a draw's stages are found in order, and one found later can be new or
 	rewritten: its upload lands on whichever unit the draws before left selected */
 	stage_set(0, &game_textures[0]);
@@ -437,11 +524,113 @@ static void case_textures(void)
 	}
 }
 
+enum { SAMPLER_PALETTE = 48 };
+static DWORD sampler_palette[SAMPLER_PALETTE][D3DTSS_MAX];
+
+/* any sampler state */
+static void sampler_state_random(DWORD *state)
+{
+	static const DWORD filters[] = { D3DTEXF_POINT, D3DTEXF_LINEAR, D3DTEXF_ANISOTROPIC };
+	static const DWORD mip_filters[] = { D3DTEXF_NONE, D3DTEXF_POINT, D3DTEXF_LINEAR };
+	static const DWORD addresses[] =
+		{ D3DTADDRESS_WRAP, D3DTADDRESS_MIRROR, D3DTADDRESS_CLAMP, D3DTADDRESS_BORDER, D3DTADDRESS_CLAMPTOEDGE };
+	static const float biases[] = { 0.0f, -0.5f, 1.25f };
+	float bias = biases[random_below(3)];
+
+	state[D3DTSS_MINFILTER] = filters[random_below(3)];
+	state[D3DTSS_MAGFILTER] = filters[random_below(2)];
+	state[D3DTSS_MIPFILTER] = mip_filters[random_below(3)];
+	state[D3DTSS_ADDRESSU] = addresses[random_below(5)];
+	state[D3DTSS_ADDRESSV] = addresses[random_below(5)];
+	state[D3DTSS_ADDRESSW] = addresses[random_below(5)];
+	memcpy(&state[D3DTSS_MIPMAPLODBIAS], &bias, sizeof(bias));
+	state[D3DTSS_MAXMIPLEVEL] = random_below(3);
+	state[D3DTSS_MAXANISOTROPY] = 1 + random_below(4);
+	state[D3DTSS_BORDERCOLOR] = random_below(4) ? 0xff000000u + random_below(100000) : 0;
+}
+
+/* a stage's sampler state: one of a fixed few dozen, or (palette 0) any */
+static void sampler_state_set(int stage, unsigned long palette)
+{
+	if (palette)
+		memcpy(D3D__TextureState[stage], sampler_palette[random_below(palette)], sizeof(sampler_palette[0]));
+	else
+		sampler_state_random(D3D__TextureState[stage]);
+}
+
+static void sampler_draws(unsigned long draws, unsigned long palette)
+{
+	unsigned long draw;
+	int stage;
+
+	for (draw = 0; draw < draws; draw++)
+	{
+		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+		{
+			if (!random_below(2))
+				sampler_state_set(stage, palette);
+			if (!random_below(4))
+				stage_set(stage, random_below(8) ? &game_textures[random_below(TEXTURES)] : NULL);
+		}
+		if (!random_below(40))
+			xgpu_gl_state_invalidate();
+		draw_textures("sampler sequence");
+	}
+}
+
+/* Each stage's unit samples as the stage's state says, whatever states came
+   before. A state seen before costs no parameter change: its sampler object
+   is bound. */
+static void case_samplers(BOOL optional_features)
+{
+	unsigned long parameters, generated, entry;
+	int stage;
+
+	textures_initialize();
+#ifdef HALO_ANDROID
+	/* (what the context has, found once: without them a border is an edge clamp) */
+	xgpu_capabilities.anisotropy = xgpu_capabilities.border_clamp = optional_features;
+#else
+	(void)optional_features;
+#endif
+	glGenSamplers(D3DTSS_MAXSTAGES, device.samplers);
+	for (entry = 0; entry < SAMPLER_PALETTE; entry++)
+		sampler_state_random(sampler_palette[entry]);
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		sampler_state_set(stage, 1);
+		stage_set(stage, &game_textures[stage]);
+	}
+	/* the states a game uses: a few dozen, met over and over. Each makes at
+	most a few sampler objects: a texture without levels below its first is
+	not filtered between them, and a high-res HUD texture has its own filters. */
+	sampler_draws(20000, SAMPLER_PALETTE);
+	parameters = calls.sampler_parameter;
+	generated = calls.generated_samplers;
+	CHECK(generated >= SAMPLER_PALETTE && generated <= D3DTSS_MAXSTAGES + SAMPLER_PALETTE * 3,
+		"%lu sampler objects for %d states", generated, SAMPLER_PALETTE);
+	sampler_draws(20000, SAMPLER_PALETTE);
+	CHECK(calls.sampler_parameter == parameters && calls.generated_samplers == generated,
+		"states seen before changed %lu parameters and made %lu samplers",
+		calls.sampler_parameter - parameters, calls.generated_samplers - generated);
+	/* far more states than sampler objects are kept for: still right */
+	sampler_draws(20000, 0);
+	CHECK(calls.generated_samplers < 512, "%lu sampler objects", calls.generated_samplers);
+	parameters = calls.sampler_parameter;
+	sampler_draws(20000, SAMPLER_PALETTE);
+	CHECK(calls.sampler_parameter == parameters, "states kept before the rest changed %lu parameters",
+		calls.sampler_parameter - parameters);
+}
+
 int main(int argc, char **argv)
 {
 	CHECK(argc == 2, "usage: gl_state_cache <case>");
 	if (!strcmp(argv[1], "textures"))
 		case_textures();
+	else if (!strcmp(argv[1], "samplers"))
+		case_samplers(TRUE);
+	else if (!strcmp(argv[1], "samplers-without-extensions"))
+		case_samplers(FALSE);
 	else
 		CHECK(0, "unknown case %s", argv[1]);
 	return 0;
