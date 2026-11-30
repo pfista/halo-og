@@ -255,7 +255,11 @@ functions of OpenGL ES 3.2 if they are available:
   changes the indices.
 - On OpenGL ES 3.1 and later, the visibility tests (lens flares) count
   samples with an atomic counter, as the NV2A did. OpenGL ES 3.0 tells only
-  if a sample is visible.
+  if a sample is visible. The GPU copies the counters at the end of each
+  frame, and the CPU reads the copy two frames later, when that frame's fence
+  has passed: a flare's brightness follows the latest count the GPU has
+  finished, as with the query buffer of desktop OpenGL. Reading the counters
+  themselves stops the CPU until the GPU has caught up.
 
 ### Calling conventions
 
