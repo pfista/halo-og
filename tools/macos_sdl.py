@@ -90,8 +90,7 @@ def main():
     cmake = shutil.which("cmake") or "/opt/homebrew/bin/cmake"
     options = [*OPTIONS, "-DCMAKE_OSX_DEPLOYMENT_TARGET=" + entry["macos"]]
     stamp = json.dumps({"version": entry["version"], "sha256": entry["sha256"], "options": options,
-                        "compiler": output("clang", "--version"), "sdk": output("xcrun", "--show-sdk-version")},
-                       indent=2, sort_keys=True) + "\n"
+                        "compiler": output("clang", "--version")}, indent=2, sort_keys=True) + "\n"
     if LIBRARY.is_file() and STAMP.is_file() and STAMP.read_text() == stamp:
         print(f"SDL {entry['version']} for macOS {entry['macos']} is ready in {PREFIX.relative_to(ROOT)}")
         return

@@ -80,12 +80,20 @@ jobs:
             build/macos/sdl3
             build/macos/downloads
       - name: Public toolchain
-        # (python3 here is Homebrew's, which the image has)
+        # The image has Homebrew's python3 and cmake; the last lines say
+        # which, since nothing here pins them. ccache is its own macOS
+        # build, by checksum: Homebrew's installs six more formulae with it.
         run: |
           test "$(uname -m)" = arm64
-          brew install llvm@22 lld@22 ninja cmake ccache
+          brew install llvm@22 lld@22 ninja
           printf '%s\n' /opt/homebrew/opt/lld@22/bin >> "$GITHUB_PATH"
-          command -v python3 && python3 --version
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/ccache.tar.gz" \
+            https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-darwin.tar.gz
+          echo "d90514fff15943a8607e84e3f42d45f823915a92f99984f3fc88202f6295d1e8  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-darwin/ccache
+          printf '%s\n' "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          python3 --version && cmake --version | head -n 1 && clang --version | head -n 1 && xcode-select -p
       - name: Prepare dependencies
         # (the pip fallback: Homebrew's pip installs only into a virtual
         # environment or the user's own site)
