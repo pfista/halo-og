@@ -122,7 +122,7 @@ normalized fractions or raw vitality instead; follow the individual command.
 | `script_doc` | Writes the full function reference to `hs_doc.txt`. | Yes |
 | `cls` | Clears console text. | Yes |
 | `print "Hello"` | Prints a line. Avoid literal percent signs: this legacy function treats text as a printf format. | Yes |
-| `version` | Prints engine build version information. | No |
+| `version` | Prints the Halo OG release, the platform and the engine build it was rebuilt from, such as `Halo OG 0.7.0 (Mac), engine 01.01.14.2342`. | No |
 | `show_hud false` / `show_hud true` | Hides / restores the local HUD. | Yes |
 | `show_hud_help_text false` / `true` | Hides / restores HUD help text. | Yes |
 | `hud_show_crosshair false` / `true` | Hides / restores the crosshair. | Yes |

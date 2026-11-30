@@ -267,6 +267,51 @@ fast vehicle's shadow at a high frame rate, a campaign mission (checkpoints, dea
 titles), split screen, and the OpenGL change. These rest on fixtures or on
 reading the code.
 
+### Fixes reviewed on November 30
+
+Before Halo OG's licence changes, every commit OpenCE made while it was CC0
+is either taken or decided. Eighteen had only been judged from their subject
+line. Each was read on November 30. Nine are in, one of them as three changes:
+
+| Area | Upstream | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- |
+| Bodies on System Link clients | `e791cf9ae` | `f69fe1ab0` | Adapted | A body the host moves is no longer drawn twisted, in the air or in a wall on a client: its pose is freed before the client puts it somewhere, and a body the host's word puts at rest is on the ground. Placed to fit Halo OG's own handling of object states. Nothing sent changes. |
+| Host leaving its game | `3a6e146fd` | `5c232f9ca` | Adopted | The Xbox slept a second so its network stack could send the last messages. Halo OG sends them as it closes each connection, so the sleep is gone and backing out of Create Game no longer freezes. |
+| Frame scratch memory | `d9c43e347` | `50279af87` | Adopted | The pool a frame draws from was the Xbox's size, for 1,024 particles. It grows with Halo OG's limit of 8,192. A frame that still runs out is logged once. |
+| Overlong error line | `d9c43e347` | `9fe5e1640` | Adopted | A line longer than the console's buffer is cut instead of halting the game inside the error printer, and the log file is written first. |
+| Surface break without an effect | `d9c43e347` | `2b5493053` | Adopted | A break whose damage names no effect tag no longer reads the scenario as one. Unchanged for every break that has an effect. |
+| Score text | `bcb0e5e63` | `553bfc696` | Adapted | Copies of a map's score headings and the end-of-game title are bounded and terminated. Halo OG's own scoreboard rows already were. Community maps. |
+| Console and Escape | `6694d6180` | `c0e3b1f4f`, `5d0d42749` | Adapted | With the console open in the campaign, Escape restarted the level: the main loop reads Escape and End as its reset hotkeys. Escape now closes the console, the hotkeys are ignored while it is open and until the key is let go of, and keys held as it opens or closes count as released. The held-key mask is Halo OG's own, for its keyboard handling. |
+| Log messages | `65e690321` | `fb164b8e2` | Adopted | Messages that passed fewer values than their formats read, or the wrong ones, pass the right ones. A saved game's name is printed through `%s`. Original faults; only the log changes. |
+| Unset locals | `7df9be778` | `6e2187142` | Adapted | Variables left unset on paths that only assert start with a value, since a release build's assertions return. A map whose header gives a type no cache file is for is refused instead of copied to cache file -1. |
+| Halt screen | `48342f528` | `9c06baa4b` | Adapted | The halt screen starts with the release, platform and engine build, says where the log is, and lists the last eight errors newest first. The Xbox's line named only the January 2002 build. The console's `version` prints the same label. |
+| Guest memcmp | `b34e56fa0` | `44c9e5842` | Adopted | Mac, iPhone and Android compare eight bytes at a time. The renderer compares cached shader keys with it on every draw. |
+
+Nine are not taken:
+
+| Upstream | Subject | Why not |
+| --- | --- | --- |
+| `aa7b10757` | Camera snapshot after a long frame | Halo OG's catch-up frames already draw the camera and the world at the current tick, so the previous snapshot is never more than a tick old (`tools/test_render_interpolation.py`, tracking case). |
+| `f2aec7bee` | Reflection at the display's pixel density | Superseded upstream by `c92b9defc`, which Halo OG has for OpenGL and Metal (`2ef502d70`). |
+| `712d1ebe3` | Projectile trail bitmaps read before the first shot | OpenCE took this from Halo OG (`4e66af914`). |
+| `22fe5628b` | A remote player the host teleported stays put | Halo OG's own fix restores the teleporter latch (`4e66af914`, `tools/test_teleporter_network.py`). |
+| `2598dbe8b` | Overshield drain, and a second weapon readied while firing | The drain is Halo OG's own fix (`174fc7fcb`). Readying a pickup while the trigger is held changes what the Xbox does and what machines agree on. |
+| `7e0750632` | A joiner starts at zero, not with the slot's last score | Halo OG does not reuse a departed player's slot within a game, so a joiner's slot has no earlier score. |
+| `1e7946659` | config.toml with a section twice | OpenCE's settings table listed `[display]` twice. Halo OG's lists each section once. |
+| `5f1abf161`, `051b3aa69` | Broken lights array; held Enter across typing modes | Each builds on OpenCE code Halo OG does not have: its checkpoint image checks, and its keyboard menu handling. |
+
+Validation on November 30: the fixtures pass, with new ones for the body's
+pose (`tools/test_limp_body_moves.py`), the console's Escape
+(`tools/test_console_escape.py`, adapted from OpenCE's), the halt screen
+(`tools/test_halt_screen.py`) and the guest's memcmp
+(`tools/test_guest_memcmp.py`); each fails with its fix taken out. The
+controller settings fixture caught a fault in the first version of the
+held-key mask, which ignored a key held as the game started. The Mac app
+builds, the Pause walk passes, and a two-instance System Link match on one Mac
+(`tools/macos_multiplayer_smoke.py`) ends cleanly with both machines playing.
+Not watched: bodies after a grenade on a second machine's screen, and the halt
+screen itself, which needs a forced halt.
+
 ## Desktop OpenGL lens flare visibility
 
 Since `42256112`, Windows and Linux use the latest completed visibility test for each light and
