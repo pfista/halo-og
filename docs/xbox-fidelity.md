@@ -425,7 +425,7 @@ table above.
 
 | Area | Upstream | Halo OG | How | Decision |
 | --- | --- | --- | --- | --- |
-| SteamOS trace markers | `db44dba83`, `388cb86aa`, `f39f7df58`, `7809af086` | `87f1e072b` | Adapted | The Linux executable has its own `open()` and `openat()`, which refuse the kernel's `trace_marker` and pass every other call on, so the GPU driver stops writing a marker for each call. OpenCE measured a Steam Frame held at about 50 frames a second instead of 72, and no difference on a Steam Deck, whose Mesa writes none. `HALO_GPU_TRACE_MARKERS=1` allows the markers. One change from OpenCE's file: a null path still gets the C library's error. glibc declares the path as never null, so the compiler removed OpenCE's test for one and a null path faulted. |
+| SteamOS trace markers | `db44dba83`, `388cb86aa`, `f39f7df58`, `7809af086` | `87f1e072b`, `c9049bbe3` | Adapted | The Linux executable has its own `open()` and `openat()`, which refuse the kernel's `trace_marker` and pass every other call on, so the GPU driver stops writing a marker for each call. OpenCE measured a Steam Frame held at about 50 frames a second instead of 72, and no difference on a Steam Deck, whose Mesa writes none. `HALO_GPU_TRACE_MARKERS=1` allows the markers. Two changes from OpenCE's file. A null path still gets the C library's error: glibc declares the path as never null, so the compiler removed OpenCE's test for one and a null path faulted. And only a file named `trace_marker` or `trace_marker_raw` is refused, where OpenCE refused every path that contains `trace_marker`, such as a game folder or a disc image with that text in its name. |
 | Steam Deck Game Mode | `20861c06d` | `2b90d4c72` | Adapted | gamescope makes the window the size of the display and never confirms fullscreen, so the game drew a 4:3 picture with bars beside it and the Fullscreen setting read off. A window that was asked to be fullscreen and covers its display counts as fullscreen. Written into Halo OG's own fullscreen functions, where a request SDL refuses is not counted. |
 | Disc image names | `d2256722c` | `50c95f518` | Adapted | Setup copies only plainly named files out of a disc image: printable ASCII without path, drive or wildcard characters. Every platform. A real disc's names are all plain. The half that refused links is not taken: Halo OG already writes into a new folder and opens each file exclusively. |
 | Write tracking on an x86 Android emulator | `98a791a7d` | none | Not taken | It lets the app start where page faults cannot reach it, by comparing page contents once a frame. Left out for now: OpenCE needed a second fix for the same emulator after its licence change (`e2e62e706`, known here by its subject only), this Mac has no Android tools and would not translate anyway, the change adds a host function to the Mac and iPhone apps that gain nothing from it, and its one line in `d3d8_gl.c` is where the OpenGL work is merging. It stays CC0 and can go in with the later fix when someone has an emulator. |
@@ -433,9 +433,11 @@ table above.
 Validation on November 30. `tools/test_trace_marker.py` links the file as it
 is in front of a stand-in for the C library that records each call: ordinary
 files open and read, flags, mode and errors pass through unchanged under all
-four names, and `trace_marker` is refused unless the setting allows it. It
-fails against OpenCE's first version of the file, which read a mode that was
-never passed, and against four other deliberate faults. The file and the
+four names, `trace_marker` is refused unless the setting allows it, and a
+path that only contains that text opens. It fails against OpenCE's first
+version of the file, which read a mode that was never passed, against its
+rule of refusing any path that contains the text, and against six other
+deliberate faults. The file and the
 desktop half of `sdl_platform.c` were compiled for 32-bit Linux on a Mac,
 through the build's own rules and against glibc 2.44's headers. That compile
 is what showed the missing test for a null path. `tools/test_gamescope_fullscreen.py`
@@ -449,11 +451,14 @@ walk passes. The two-instance System Link match did not pass in this session,
 and did not pass on a build of the commit before these changes either:
 another session's matches held the Mac's LAN address throughout.
 
-Not run on its platform: the trace marker change on a Steam Frame or any
-Linux machine, the fullscreen change under gamescope, and the Android half of
-the disc image check. The Linux job is the first place the trace marker
-fixture runs against glibc, including its check that a library loaded at run
-time reaches the game's functions.
+The Linux job runs the trace marker fixture against glibc, where it also
+checks that a library loaded at run time reaches the game's functions, and
+its links fail unless the game exports them. Both passed there, and the
+Windows and Android jobs built.
+
+Not run on its platform: the trace marker change on a Steam Frame, the
+fullscreen change under gamescope, and the Android half of the disc image
+check beyond compiling. Nobody has started the Linux game with these changes.
 
 ## Desktop OpenGL lens flare visibility
 
