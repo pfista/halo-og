@@ -369,6 +369,11 @@ struct flare_query_batch
 	GLsync fence;
 	unsigned count;
 	struct flare_query_record records[FLARE_BATCH_CAPACITY];
+	/* the bank's own query objects, one for each of its records: a test's
+	count is copied at the frame's present, not as the test ends, so its
+	query must not be begun again before then (nor before the bank's fence
+	has passed, for the copy to have run) */
+	GLuint queries[FLARE_BATCH_CAPACITY];
 };
 #endif
 #ifdef HALO_ANDROID
@@ -1282,6 +1287,15 @@ static void gl_initialize(void)
 	glBindBuffer(GL_QUERY_BUFFER, 0);
 	if (!device.visibility_results)
 		platform_log("cannot map the visibility test results; tests wait for the GPU");
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+	if (device.visibility_results)
+	{
+		unsigned bank;
+
+		for (bank = 0; bank < FLARE_BATCH_COUNT; bank++)
+			glGenQueries(FLARE_BATCH_CAPACITY, device.flare_batches[bank].queries);
+	}
+#endif
 #endif
 #ifdef HALO_ANDROID
 	if (xgpu_capabilities.atomic_counters)
@@ -1699,25 +1713,49 @@ unsigned long long xgpu_visibility_test_counted(unsigned long index)
 	return device.flare_tests_counted[index];
 }
 
-static void flare_query_buffer_submit(unsigned slot)
+/* The query a test that begins now runs on: the next of the frame's bank, or
+0 while every bank waits for the GPU or this one is full (the test then runs
+on the scratch query and its count is dropped). */
+static GLuint flare_query_buffer_query(void)
 {
 	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
-	unsigned word;
-	if (device.flare_sealed_banks == FLARE_BATCH_COUNT || batch->count == FLARE_BATCH_CAPACITY)
-		return;
-	word = VISIBILITY_TEST_SLOTS + device.flare_write_bank * FLARE_BATCH_CAPACITY + batch->count;
-	batch->records[batch->count++] = (struct flare_query_record){
-		device.flare_tests_ended[slot], slot, device.query_area[slot]};
-	glBindBuffer(GL_QUERY_BUFFER, device.visibility_results_buffer);
-	glGetQueryObjectuiv(device.queries[slot], GL_QUERY_RESULT, (GLuint *)(size_t)(word * sizeof(GLuint)));
-	glBindBuffer(GL_QUERY_BUFFER, 0);
+
+	if (!device.visibility_results || device.flare_sealed_banks == FLARE_BATCH_COUNT ||
+		batch->count == FLARE_BATCH_CAPACITY)
+		return 0;
+	return batch->queries[batch->count];
 }
 
+/* notes the flare test that just ended on the bank's query */
+static void flare_query_buffer_record(unsigned slot)
+{
+	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
+
+	if (!device.active_query || device.active_query != flare_query_buffer_query())
+		return;
+	batch->records[batch->count++] = (struct flare_query_record){
+		device.flare_tests_ended[slot], slot, device.query_area[slot]};
+}
+
+/* At the frame's present: the GPU is asked to copy the counts of the frame's
+flare tests into the bank's words, one after another, and the bank is fenced.
+A copy asked for as each test ended made the GPU wait for that test, hundreds
+of times a frame where a level has that many lights; here every test's draws
+are long queued. The copies are given the buffer by name: Mesa's GL thread
+waits for everything queued before a glGetQueryObjectuiv, even one that
+writes into a bound buffer. */
 static void flare_query_buffer_seal(void)
 {
 	struct flare_query_batch *batch = &device.flare_batches[device.flare_write_bank];
+	unsigned first = VISIBILITY_TEST_SLOTS + device.flare_write_bank * FLARE_BATCH_CAPACITY;
+	unsigned i;
 	if (device.flare_sealed_banks == FLARE_BATCH_COUNT || !batch->count)
 		return;
+	for (i = 0; i < batch->count; i++)
+	{
+		glGetQueryBufferObjectuiv(batch->queries[i], device.visibility_results_buffer, GL_QUERY_RESULT,
+			(GLintptr)((first + i) * sizeof(GLuint)));
+	}
 	batch->fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 	if (!batch->fence)
 		glFinish(); /* A failed fence allocation must not expose an unfinished write. */
@@ -1749,7 +1787,6 @@ void WINAPI D3DDevice_BeginVisibilityTest(void)
 {
 	if (!device.gl_ready || device.visibility_test_active)
 		return;
-	/* the query object is chosen when the test ends; use a scratch one */
 	device.visibility_test_active = TRUE;
 #ifdef HALO_ANDROID
 	if (xgpu_capabilities.atomic_counters)
@@ -1765,7 +1802,14 @@ void WINAPI D3DDevice_BeginVisibilityTest(void)
 		return;
 	}
 #endif
-	glBeginQuery(VISIBILITY_QUERY, device.queries[VISIBILITY_TEST_SLOTS]);
+	/* (the result slot is given as the test ends: until then it runs on the
+	scratch query, or on the desktop on the next query of the frame's bank) */
+	device.active_query = device.queries[VISIBILITY_TEST_SLOTS];
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+	if (flare_query_buffer_query())
+		device.active_query = flare_query_buffer_query();
+#endif
+	glBeginQuery(VISIBILITY_QUERY, device.active_query);
 #if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
 	metal_frame_visibility("visibility_begin", VISIBILITY_TEST_SLOTS, 0);
 #endif
@@ -1796,33 +1840,38 @@ HRESULT WINAPI D3DDevice_EndVisibilityTest(DWORD index)
 	test's area (lens flares, rasterizer_lights.c), a split-screen window's
 	or the screen's alike */
 	device.query_area[index] = target_scale[0] * target_scale[1];
-	/* swap the scratch query into the requested slot */
+#ifndef HALO_ANDROID
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		device.flare_tests_ended[index]++;
+#endif
+	if (device.visibility_results)
+	{
+		device.query_pending[index] = TRUE;
+#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
+		if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
+		{
+			/* a flare's: copied with the rest of the frame's at its present */
+			flare_query_buffer_record(index);
+			return S_OK;
+		}
+#endif
+		/* any other test's (the transparent geometry's debug count, a flare
+		without a slot): the GPU writes the count into the slot's word once it
+		is known. The query is free for the next test, whose commands come
+		after this copy. */
+		glGetQueryBufferObjectuiv(device.active_query, device.visibility_results_buffer, GL_QUERY_RESULT,
+			(GLintptr)(index * sizeof(GLuint)));
+		return S_OK;
+	}
+#endif
+	/* read on the CPU: swap the scratch query into the requested slot */
 	scratch = device.queries[VISIBILITY_TEST_SLOTS];
 	device.queries[VISIBILITY_TEST_SLOTS] = device.queries[index];
 	device.queries[index] = scratch;
 	device.query_pending[index] = TRUE;
 #if defined(HALO_MACOS) && HALO_MACOS_METAL_FRAME_CAPTURE
 	metal_frame_visibility("visibility_end", index, 0);
-#endif
-#ifndef HALO_ANDROID
-#ifdef HALO_DESKTOP_GL_FLARE_QUERIES
-	if (index < LENS_FLARE_OCCLUSION_SLOT_COUNT)
-	{
-		device.flare_tests_ended[index]++;
-		if (device.visibility_results)
-		{
-			flare_query_buffer_submit(index);
-			return S_OK;
-		}
-	}
-#endif
-	if (device.visibility_results)
-	{
-		/* the GPU writes the count into the slot once it is known */
-		glBindBuffer(GL_QUERY_BUFFER, device.visibility_results_buffer);
-		glGetQueryObjectuiv(device.queries[index], GL_QUERY_RESULT, (GLuint *)(index * sizeof(GLuint)));
-		glBindBuffer(GL_QUERY_BUFFER, 0);
-	}
 #endif
 	return S_OK;
 }

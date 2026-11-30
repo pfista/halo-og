@@ -37,7 +37,7 @@ class DesktopFlareTests(unittest.TestCase):
                                                        *defines, str(HEADER)], text=True)
                 self.assertEqual("xgpu_visibility_tests_ended" in preprocessed, enabled)
 
-    def run_fixture(self, name, files, cases):
+    def run_fixture(self, name, files, cases, fails=False):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             for filename, contents in files.items():
@@ -52,7 +52,12 @@ class DesktopFlareTests(unittest.TestCase):
                            check=True)
             for case in cases:
                 with self.subTest(case=case):
-                    subprocess.run([str(probe), case], check=True, timeout=10)
+                    if fails:
+                        # (a broken variant of the production code: the fixture must stop at an assertion)
+                        result = subprocess.run([str(probe), case], capture_output=True, timeout=10)
+                        self.assertNotEqual(result.returncode, 0, f"{case} passed with broken code")
+                    else:
+                        subprocess.run([str(probe), case], check=True, timeout=10)
 
     def test_reordered_reused_and_delayed_flare_slots(self):
         source = LIGHTS.read_text()
@@ -70,12 +75,33 @@ class DesktopFlareTests(unittest.TestCase):
                          ("own-counts", "stable-slots", "reused-late", "reused-dropped", "no-slot",
                           "split-screen", "new-map", "occlusion-off"))
 
-    def test_desktop_query_buffer_ownership_and_synchronous_fallback(self):
+    def query_fixture(self):
         source = GL.read_text()
         config = "\n".join((enum(HEADER.read_text(), "LENS_FLARE_OCCLUSION_SLOT_COUNT"),
                             enum(source, "FLARE_BATCH_COUNT"), declaration(source, "flare_query_record"),
                             declaration(source, "flare_query_batch")))
         adapter = source.split("/* ---------- visibility (occlusion) tests */", 1)[1]
         adapter = adapter.split("/* ---------- render and texture stage state */", 1)[0]
+        return config, adapter
+
+    def test_desktop_query_buffer_ownership_and_synchronous_fallback(self):
+        config, adapter = self.query_fixture()
         self.run_fixture("desktop_flare_queries", {"config.inc": config, "under_test.inc": adapter},
-                         ("buffer", "direct"))
+                         ("buffer", "frame", "direct"))
+
+    def test_flare_counts_copied_early_or_from_a_reused_query_fail(self):
+        config, adapter = self.query_fixture()
+        noted = "\tbatch->records[batch->count++] = (struct flare_query_record){\n"
+        each = "\treturn batch->queries[batch->count];\n"
+        for what, whole, broken in (
+                ("a count copied as its test ends, which makes the GPU wait for the test", noted,
+                 "\tglGetQueryBufferObjectuiv(device.active_query, device.visibility_results_buffer, GL_QUERY_RESULT,\n"
+                 "\t\t(GLintptr)((VISIBILITY_TEST_SLOTS + device.flare_write_bank * FLARE_BATCH_CAPACITY + batch->count) *\n"
+                 "\t\tsizeof(GLuint)));\n" + noted),
+                ("every test of a frame on one query, so that only the last count survives", each,
+                 "\treturn batch->queries[0];\n")):
+            with self.subTest(what=what):
+                self.assertEqual(adapter.count(whole), 1)
+                self.run_fixture("desktop_flare_queries",
+                                 {"config.inc": config, "under_test.inc": adapter.replace(whole, broken)},
+                                 ("frame",), fails=True)

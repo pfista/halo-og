@@ -239,6 +239,7 @@ this list to generate the guest's entry points */
 	X(glBeginQuery) \
 	X(glEndQuery) \
 	X(glGetQueryObjectuiv) \
+	X(glGetQueryBufferObjectuiv) \
 	X(glFenceSync) \
 	X(glClientWaitSync) \
 	X(glDeleteSync) \
@@ -460,6 +461,7 @@ pointers, sees the declarations without these aliases */
 #define glBeginQuery halo_glBeginQuery
 #define glEndQuery halo_glEndQuery
 #define glGetQueryObjectuiv halo_glGetQueryObjectuiv
+#define glGetQueryBufferObjectuiv halo_glGetQueryBufferObjectuiv
 #define glFenceSync halo_glFenceSync
 #define glClientWaitSync halo_glClientWaitSync
 #define glDeleteSync halo_glDeleteSync

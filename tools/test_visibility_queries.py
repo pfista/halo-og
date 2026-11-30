@@ -34,7 +34,7 @@ static struct {
     BOOL query_pending[VISIBILITY_TEST_SLOTS];
     GLuint query_results[VISIBILITY_TEST_SLOTS];
     float query_area[VISIBILITY_TEST_SLOTS];
-    GLuint visibility_counters, counter_next, counter_active;
+    GLuint visibility_counters, counter_next, counter_active, active_query;
     GLuint counter_of_slot[VISIBILITY_TEST_SLOTS];
 } device;
 static float target_scale[2] = {1,1};
