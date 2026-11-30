@@ -169,6 +169,7 @@ this list to generate the guest's entry points */
 	X(glGenTextures) \
 	X(glDeleteTextures) \
 	X(glBindTexture) \
+	X(glBindTextures) \
 	X(glActiveTexture) \
 	X(glTexImage2D) \
 	X(glTexImage3D) \
@@ -389,6 +390,7 @@ pointers, sees the declarations without these aliases */
 #define glGenTextures halo_glGenTextures
 #define glDeleteTextures halo_glDeleteTextures
 #define glBindTexture halo_glBindTexture
+#define glBindTextures halo_glBindTextures
 #define glActiveTexture halo_glActiveTexture
 #define glTexImage2D halo_glTexImage2D
 #define glTexImage3D halo_glTexImage3D

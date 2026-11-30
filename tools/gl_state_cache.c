@@ -451,6 +451,34 @@ static void glBindTexture(GLenum target, GLuint texture)
 	calls.bind_texture++;
 }
 
+/* the units from first on, each given its texture on the target the texture
+was made for; no texture unbinds every target of the unit */
+static struct { GLuint first; GLsizei count; } last_bind_textures;
+
+static void glBindTextures(GLuint first, GLsizei count, const GLuint *textures)
+{
+	GLsizei index;
+
+	CHECK(textures && count > 0 && first + (GLuint)count <= UNITS, "units %u to %u", first, first + (GLuint)count);
+	for (index = 0; index < count; index++)
+	{
+		GLuint texture = textures[index];
+
+		CHECK(texture < NAMES, "texture %u", texture);
+		if (!texture)
+		{
+			memset(gl.textures[first + (GLuint)index], 0, sizeof(gl.textures[0]));
+			continue;
+		}
+		/* (a name that was never bound to a target is not yet a texture: GL_INVALID_OPERATION) */
+		CHECK(gl.texture_target[texture], "texture %u was never bound to a target", texture);
+		gl.textures[first + (GLuint)index][target_index(gl.texture_target[texture])] = texture;
+	}
+	last_bind_textures.first = first;
+	last_bind_textures.count = count;
+	calls.bind_textures++;
+}
+
 static void glGenTextures(GLsizei count, GLuint *textures)
 {
 	while (count--)
@@ -556,6 +584,8 @@ static struct game_texture
 	GLuint name;
 	/* its next use uploads it: binds it on the selected unit, as xbox_textures.c does */
 	BOOL upload;
+	/* its memory is outside what the texture cache reads: never uploaded, an empty texture */
+	BOOL unreadable;
 } game_textures[TEXTURES];
 
 static void xgpu_gl_state_invalidate(void);
@@ -586,13 +616,27 @@ static GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, G
 	*target = texture->target;
 	if (!texture->name)
 	{
+		unsigned long counted = calls.bind_texture;
+
 		glGenTextures(1, &texture->name);
+#ifndef HALO_ANDROID
+		/* (the desktop texture cache binds a texture as it makes it: xbox_textures.c) */
+		glBindTexture(texture->target, texture->name);
+		xgpu_gl_state_invalidate();
+#endif
+		calls.bind_texture = counted;
 		texture->upload = TRUE;
 	}
+	if (texture->unreadable)
+		texture->upload = FALSE;
 	if (texture->upload)
 	{
+		/* (the texture cache's own bind, not counted as the draw's) */
+		unsigned long counted = calls.bind_texture;
+
 		texture->upload = FALSE;
 		glBindTexture(texture->target, texture->name);
+		calls.bind_texture = counted;
 		xgpu_gl_state_invalidate();
 	}
 	return texture->name;
@@ -655,6 +699,7 @@ static void textures_initialize(void)
 		game_textures[index].target = index % 4 == 2 ? GL_TEXTURE_CUBE_MAP : index % 4 == 3 ? GL_TEXTURE_3D : GL_TEXTURE_2D;
 		game_textures[index].levels = index % 3 ? 1 : 6;
 		game_textures[index].hires = index == 5;
+		game_textures[index].unreadable = index == 9 || index == 10;
 	}
 	xgpu_gl_state_invalidate();
 }
@@ -787,6 +832,8 @@ static void case_textures(void)
 	draw_textures("the third stage uploaded again");
 	for (draw = 0; draw < 20000; draw++)
 	{
+		unsigned long binds = calls.bind_textures;
+
 		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 		{
 			if (!random_below(3))
@@ -797,7 +844,37 @@ static void case_textures(void)
 		if (!random_below(50))
 			xgpu_gl_state_invalidate();
 		draw_textures("sequence");
+#ifndef HALO_ANDROID
+		CHECK(calls.bind_textures <= binds + 1, "a draw bound its textures in %lu calls", calls.bind_textures - binds);
+#endif
 	}
+#ifndef HALO_ANDROID
+	{
+		/* the desktop renderer binds a draw's changed units in one call, without
+		selecting a unit; a draw with the textures of the one before binds nothing */
+		unsigned long binds;
+
+		CHECK(!calls.active_texture && !calls.bind_texture, "%lu units selected and %lu textures bound one at a time",
+			calls.active_texture, calls.bind_texture);
+		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+			stage_set(stage, &game_textures[stage]);
+		draw_textures("four stages");
+		binds = calls.bind_textures;
+		draw_textures("the same four");
+		CHECK(calls.bind_textures == binds, "a draw with the same textures bound them again");
+		stage_set(2, &game_textures[6]);
+		draw_textures("the third changed");
+		CHECK(calls.bind_textures == binds + 1 && last_bind_textures.first == 2 && last_bind_textures.count == 1,
+			"one changed stage bound units %u to %u", last_bind_textures.first,
+			last_bind_textures.first + (GLuint)last_bind_textures.count);
+		stage_set(0, NULL);
+		stage_set(3, &game_textures[7]);
+		draw_textures("the first and last changed");
+		CHECK(calls.bind_textures == binds + 2 && last_bind_textures.first == 0 && last_bind_textures.count == 4,
+			"two changed stages bound units %u to %u", last_bind_textures.first,
+			last_bind_textures.first + (GLuint)last_bind_textures.count);
+	}
+#endif
 }
 
 enum { SAMPLER_PALETTE = 48 };

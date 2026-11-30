@@ -112,9 +112,16 @@ class GlStateCacheTests(unittest.TestCase):
                  "\t\tstate_texture(stage, gl_targets[stage], gl_textures[stage]);\n", "")):
             self.assertEqual(code.count(deferred), 1, deferred)
             code = code.replace(deferred, immediate)
-        for defines in ([], ["-DHALO_ANDROID=1"]):
-            with self.subTest(defines=defines):
-                self.assertIn("the draw asked for", self.failure(code, defines, "textures"))
+        # (OpenGL ES still binds a stage at a time; the desktop renderer has no such order to put back)
+        self.assertIn("the draw asked for", self.failure(code, ["-DHALO_ANDROID=1"], "textures"))
+
+    def test_a_unit_unbound_whole_but_remembered_in_part_fails(self):
+        # Binding no texture in the one call unbinds every target of the unit, not only the 2D one.
+        code = production(SOURCE.read_text())
+        whole = "\t\t\t\t\tmemset(gl_state.textures[stage], 0, sizeof(gl_state.textures[stage]));\n"
+        self.assertEqual(code.count(whole), 1)
+        code = code.replace(whole, "\t\t\t\t\tgl_state.textures[stage][0] = 0;\n")
+        self.assertIn("the draw asked for", self.failure(code, [], "textures"))
 
 
     def test_a_sampler_object_found_without_its_border_colour_fails(self):
