@@ -121,6 +121,9 @@ struct interpolated_object
 	/* ... the two snapshots' rotations, found when first blended */
 	struct interpolation_rotation *rotations;
 	boolean rotations_valid[2];
+	real_vector3d *moves;
+	boolean moves_valid;
+	boolean pose_jumps;
 };
 
 struct interpolated_camera
@@ -395,6 +398,62 @@ static real distance_squared(real_point3d const *a, real_point3d const *b)
 	return x * x + y * y + z * z;
 }
 
+/* whether a pose (count nodes, root first) is a new one, not one blended to
+from the pose before: a node moved further in the root's frame than a tick
+allows (NODE_SNAP_DISTANCE), and, when its move the tick before is known
+(moves_valid), its move changed by more than that too, or than half its
+move the tick before, if more; a node moving steadily, however fast, is no
+jump (so written that a position not a number is one). Each node's move
+(moves, from node 1 on) becomes this tick's. */
+static boolean pose_jumps(
+	real_matrix4x3 const *previous,
+	real_matrix4x3 const *latest,
+	short count,
+	real_vector3d *moves,
+	boolean moves_valid)
+{
+	boolean jumps = FALSE;
+	short node_index;
+
+	for (node_index = 1; node_index < count; node_index++)
+	{
+		real_point3d previous_local, latest_local;
+		real_vector3d move;
+
+		matrix4x3_inverse_transform_point(&previous[0], &previous[node_index].position, &previous_local);
+		matrix4x3_inverse_transform_point(&latest[0], &latest[node_index].position, &latest_local);
+		move.i = latest_local.x - previous_local.x;
+		move.j = latest_local.y - previous_local.y;
+		move.k = latest_local.z - previous_local.z;
+		if (!(move.i * move.i + move.j * move.j + move.k * move.k <= NODE_SNAP_DISTANCE * NODE_SNAP_DISTANCE))
+		{
+			if (!moves_valid)
+			{
+				jumps = TRUE;
+			}
+			else
+			{
+				real_vector3d change;
+				real before_squared = moves[node_index].i * moves[node_index].i +
+					moves[node_index].j * moves[node_index].j + moves[node_index].k * moves[node_index].k;
+				/* (the larger of NODE_SNAP_DISTANCE and half the move before, squared) */
+				real allowed_squared = fmaxf(NODE_SNAP_DISTANCE * NODE_SNAP_DISTANCE, 0.25f * before_squared);
+
+				change.i = move.i - moves[node_index].i;
+				change.j = move.j - moves[node_index].j;
+				change.k = move.k - moves[node_index].k;
+				if (!(change.i * change.i + change.j * change.j + change.k * change.k <= allowed_squared))
+				{
+					jumps = TRUE;
+				}
+			}
+		}
+		moves[node_index] = move;
+	}
+
+	return jumps;
+}
+
 /* ---------- ticks */
 
 /* The same raw object snapshot path seeds a first enabled frame and records
@@ -434,6 +493,7 @@ static void render_interpolation_snapshot_objects(boolean advance, unsigned long
 		{
 			real_matrix4x3 *nodes = realloc(record->nodes, 3 * node_count * sizeof(real_matrix4x3));
 			struct interpolation_rotation *rotations;
+			real_vector3d *moves;
 
 			if (!nodes)
 			{
@@ -448,6 +508,13 @@ static void render_interpolation_snapshot_objects(boolean advance, unsigned long
 				continue;
 			}
 			record->rotations = rotations;
+			moves = realloc(record->moves, node_count * sizeof(real_vector3d));
+			if (!moves)
+			{
+				record->object_index = NONE;
+				continue;
+			}
+			record->moves = moves;
 			record->node_capacity = node_count;
 			record->object_index = NONE; /* the old snapshots moved */
 		}
@@ -469,6 +536,13 @@ static void render_interpolation_snapshot_objects(boolean advance, unsigned long
 			object_get_node_matrices(iterator.index),
 			node_count * sizeof(real_matrix4x3));
 		record->rotations_valid[record->latest] = FALSE;
+		record->pose_jumps = continuing && pose_jumps(
+			record->nodes + (record->latest ^ 1) * record->node_capacity,
+			record->nodes + record->latest * record->node_capacity,
+			node_count,
+			record->moves,
+			record->moves_valid);
+		record->moves_valid = continuing;
 		record->object_index = iterator.index;
 		record->node_count = node_count;
 		record->tick = interpolation_tick;
@@ -605,20 +679,9 @@ real_matrix4x3 *render_interpolation_object_node_matrices(long object_index)
 		real_matrix4x3 *blended = record->nodes + 2 * record->node_capacity;
 		short node_index;
 		/* (so written that a position not a number snaps) */
-		boolean snap = !(distance_squared(&previous[0].position, &latest[0].position) <=
-			OBJECT_SNAP_DISTANCE * OBJECT_SNAP_DISTANCE);
-
-		/* a node moved further in the root's frame than a tick allows: the
-		two snapshots are different poses, not one moving (so written that
-		a position not a number snaps) */
-		for (node_index = 1; !snap && node_index < record->node_count; node_index++)
-		{
-			real_point3d previous_local, latest_local;
-
-			matrix4x3_inverse_transform_point(&previous[0], &previous[node_index].position, &previous_local);
-			matrix4x3_inverse_transform_point(&latest[0], &latest[node_index].position, &latest_local);
-			snap = !(distance_squared(&previous_local, &latest_local) <= NODE_SNAP_DISTANCE * NODE_SNAP_DISTANCE);
-		}
+		boolean snap = record->pose_jumps ||
+			!(distance_squared(&previous[0].position, &latest[0].position) <=
+				OBJECT_SNAP_DISTANCE * OBJECT_SNAP_DISTANCE);
 		if (!snap)
 		{
 			struct interpolation_rotation *previous_rotations =

@@ -164,7 +164,7 @@ static void reset_fixture(unsigned long tick,boolean interpolation) {
     render_interpolation_reset();
     if(interpolated_objects) {
         for(unsigned i=0;i<MAXIMUM_INTERPOLATED_OBJECTS;i++) {
-            free(interpolated_objects[i].nodes); free(interpolated_objects[i].rotations);
+            free(interpolated_objects[i].nodes); free(interpolated_objects[i].rotations); free(interpolated_objects[i].moves);
         }
         free(interpolated_objects); interpolated_objects=NULL;
     }
