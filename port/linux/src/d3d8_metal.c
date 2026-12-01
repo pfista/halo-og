@@ -1282,6 +1282,9 @@ static void native_raster_scale(const struct native_resource *target,struct halo
         (int64_t)state->viewport[1]+(int64_t)state->viewport[3]};
     struct halo_metal_render_rectangle rectangle;
     require_status("scale native viewport",halo_metal_render_scale_rectangle(&dimensions,&edges,&rectangle));
+    float scale_x=(float)dimensions.storage_width/dimensions.logical_width;
+    float scale_y=(float)dimensions.storage_height/dimensions.logical_height;
+    state->slope_depth_bias *= scale_x > scale_y ? scale_x : scale_y;
     state->viewport[0]=rectangle.x;state->viewport[1]=rectangle.y;
     state->viewport[2]=rectangle.width;state->viewport[3]=rectangle.height;
     edges=(struct halo_metal_render_edges){state->scissor[0],state->scissor[1],

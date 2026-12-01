@@ -3312,6 +3312,7 @@ static void apply_raster_state(BOOL has_depth)
 		float offset[2];
 
 		offset[0] = dword_to_float(rs[D3DRS_POLYGONOFFSETZSLOPESCALE]);
+		offset[0] *= fmaxf(target_scale[0], target_scale[1]);
 		offset[1] = dword_to_float(rs[D3DRS_POLYGONOFFSETZOFFSET]);
 		if (memcmp(gl_state.polygon_offset, offset, sizeof(offset)))
 		{
