@@ -54,6 +54,8 @@ fit, which the file it writes checks when it is compiled */
 
 extern const struct hud_hires_embedded hud_hires_embedded[];
 extern const unsigned int hud_hires_embedded_count;
+void hud_hires_map_loaded(const long *assets, long count);
+void hud_hires_map_unloaded(void);
 
 /* the texture standing for the bitmap whose pixels are uploaded from address
 (guest virtual) with this size, its first mip level being level0_size bytes,

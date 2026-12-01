@@ -30,6 +30,10 @@ enlarged to the texture's size and the PNG's cells are laid over it.
 
 #include "memory/zlib/zlib.h"
 
+#if !defined(HALO_ANDROID) && !defined(HALO_IOS) && !defined(HALO_WEB)
+#define HUD_HIRES_DECODE_AHEAD
+#include <pthread.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,13 +42,24 @@ long hud_hires_asset_at(unsigned long address, long width, long height);
 
 #define MAXIMUM_TEXTURES HUD_HIRES_MAXIMUM_TEXTURES
 
+enum { _decode_none, _decode_queued, _decode_decoding, _decode_done };
+
 static struct
 {
+	int decode_state;
+	unsigned char *pixels;
 	unsigned int texture;
 	unsigned long levels;
 	int failed;
 	int other_pixels_logged;
 } textures[MAXIMUM_TEXTURES];
+
+#ifdef HUD_HIRES_DECODE_AHEAD
+/* (the thread, detached, is waited for by its decode_running) */
+static pthread_mutex_t decode_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t decode_finished = PTHREAD_COND_INITIALIZER;
+static int decode_running, decode_stopping;
+#endif
 
 long hud_hires_asset_count(void)
 {
@@ -233,6 +248,23 @@ failed:
 	return NULL;
 }
 
+static unsigned char *take_png_pixels(long asset)
+{
+#ifdef HUD_HIRES_DECODE_AHEAD
+	unsigned char *pixels;
+	pthread_mutex_lock(&decode_lock);
+	while (textures[asset].decode_state == _decode_decoding)
+		pthread_cond_wait(&decode_finished, &decode_lock);
+	pixels = textures[asset].pixels;
+	textures[asset].pixels = NULL;
+	textures[asset].decode_state = _decode_none;
+	pthread_mutex_unlock(&decode_lock);
+	if (pixels)
+		return pixels;
+#endif
+	return png_decode(&hud_hires_embedded[asset]);
+}
+
 unsigned char *hud_hires_override_pixels(long asset, unsigned long *width, unsigned long *height)
 {
 	const struct hud_hires_embedded *embedded;
@@ -244,7 +276,7 @@ unsigned char *hud_hires_override_pixels(long asset, unsigned long *width, unsig
 		hud_hires_override_needs_original(asset))
 		return NULL;
 	embedded = &hud_hires_embedded[asset];
-	pixels = png_decode(embedded);
+	pixels = take_png_pixels(asset);
 	if (!pixels)
 	{
 		platform_log("high-res hud: could not decode the texture for %s bitmap %d", embedded->tag, embedded->bitmap);
@@ -397,7 +429,7 @@ unsigned char *hud_hires_override_pixels_over(long asset, const unsigned char *o
 	scale = embedded->width / original_width;
 	if (embedded->png)
 	{
-		redraw = png_decode(embedded);
+		redraw = take_png_pixels(asset);
 		if (!redraw)
 		{
 			platform_log("high-res hud: could not decode the texture for %s bitmap %d", embedded->tag,
@@ -471,7 +503,8 @@ unsigned int hud_hires_override_texture(long asset, unsigned long *levels)
 		*levels = textures[asset].levels;
 		return textures[asset].texture;
 	}
-	return override_upload(asset, hud_hires_override_pixels(asset, &width, &height), width, height, levels);
+	unsigned char *pixels = hud_hires_override_pixels(asset, &width, &height);
+	return override_upload(asset, pixels, width, height, levels);
 }
 
 unsigned int hud_hires_override_texture_over(long asset, const unsigned char *original,
@@ -486,7 +519,110 @@ unsigned int hud_hires_override_texture_over(long asset, const unsigned char *or
 		*levels = textures[asset].levels;
 		return textures[asset].texture;
 	}
-	return override_upload(asset, hud_hires_override_pixels_over(asset, original, original_width,
-		original_height, &width, &height), width, height, levels);
+	unsigned char *pixels = hud_hires_override_pixels_over(asset, original, original_width,
+		original_height, &width, &height);
+	return override_upload(asset, pixels, width, height, levels);
 }
 #endif
+
+/* ---------- decoding ahead */
+
+#ifdef HUD_HIRES_DECODE_AHEAD
+static void *decode_thread_main(void *unused)
+{
+	long asset, count = hud_hires_asset_count();
+
+	(void)unused;
+	for (asset = 0; asset < count; asset++)
+	{
+		const struct hud_hires_embedded *embedded = &hud_hires_embedded[asset];
+		unsigned char *pixels;
+
+		pthread_mutex_lock(&decode_lock);
+		if (decode_stopping)
+		{
+			pthread_mutex_unlock(&decode_lock);
+			break;
+		}
+		if (textures[asset].decode_state != _decode_queued)
+		{
+			pthread_mutex_unlock(&decode_lock);
+			continue;
+		}
+		textures[asset].decode_state = _decode_decoding;
+		pthread_mutex_unlock(&decode_lock);
+		pixels = png_decode(embedded);
+		pthread_mutex_lock(&decode_lock);
+		textures[asset].pixels = pixels;
+		textures[asset].decode_state = _decode_done;
+		pthread_cond_broadcast(&decode_finished);
+		pthread_mutex_unlock(&decode_lock);
+	}
+	pthread_mutex_lock(&decode_lock);
+	decode_running = 0;
+	pthread_cond_broadcast(&decode_finished);
+	pthread_mutex_unlock(&decode_lock);
+	return NULL;
+}
+#endif
+
+void hud_hires_map_unloaded(void)
+{
+#ifdef HUD_HIRES_DECODE_AHEAD
+	long asset;
+
+	pthread_mutex_lock(&decode_lock);
+	decode_stopping = 1;
+	while (decode_running)
+		pthread_cond_wait(&decode_finished, &decode_lock);
+	pthread_mutex_unlock(&decode_lock);
+	for (asset = 0; asset < MAXIMUM_TEXTURES; asset++)
+	{
+		free(textures[asset].pixels);
+		textures[asset].pixels = NULL;
+		textures[asset].decode_state = _decode_none;
+	}
+#endif
+}
+
+void hud_hires_map_loaded(const long *assets, long count)
+{
+#ifdef HUD_HIRES_DECODE_AHEAD
+	long index, queued = 0;
+	pthread_t thread;
+
+	hud_hires_map_unloaded();
+	/* (none for a test's run that draws nothing, or with the high-res HUD
+	off: then each is decoded when first drawn, as titles are) */
+	if (!asset_quality_upres() || config_boolean("debug.null_renderer"))
+		return;
+	for (index = 0; index < count; index++)
+	{
+		long asset = assets[index];
+
+		if (asset >= 0 && asset < hud_hires_asset_count() && hud_hires_embedded[asset].png && !hud_hires_embedded[asset].title &&
+			!textures[asset].texture && !textures[asset].failed)
+		{
+			textures[asset].decode_state = _decode_queued;
+			queued++;
+		}
+	}
+	if (!queued)
+		return;
+	decode_stopping = 0;
+	decode_running = 1;
+	if (pthread_create(&thread, NULL, decode_thread_main, NULL) == 0)
+	{
+		pthread_detach(thread);
+	}
+	else
+	{
+		decode_running = 0;
+		for (index = 0; index < MAXIMUM_TEXTURES; index++)
+			textures[index].decode_state = _decode_none;
+	}
+#else
+	(void)assets;
+	(void)count;
+#endif
+}

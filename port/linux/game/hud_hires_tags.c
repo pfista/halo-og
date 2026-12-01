@@ -14,6 +14,7 @@ reused for another bitmap, or a map unloaded, is a write, which asks again.
 */
 
 #include "cseries.h"
+#include "../src/hud_hires.h"
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/bitmap_group_lookup.h"
 #include "cache/cache_files.h"
@@ -149,6 +150,7 @@ void hud_hires_tags_loaded(
 	long asset;
 	long missing = 0;
 	long present = 0;
+	long assets[HUD_HIRES_MAXIMUM_TEXTURES];
 
 	hud_hires_tags_unloaded();
 	for (asset = 0; asset < asset_count; asset++)
@@ -187,8 +189,9 @@ void hud_hires_tags_loaded(
 		if (!found)
 			missing++; /* the main menu's map has only some of the HUD */
 		if (registered)
-			present++;
+			assets[present++] = asset;
 	}
+	hud_hires_map_loaded(assets, present);
 	platform_log("high-res hud: %ld of %ld assets in this map, %ld bitmap copies (%ld not in it)",
 		present, asset_count, hires_bitmap_count, missing);
 
@@ -198,6 +201,7 @@ void hud_hires_tags_loaded(
 void hud_hires_tags_unloaded(
 	void)
 {
+	hud_hires_map_unloaded();
 	if (hires_bitmaps)
 		free(hires_bitmaps);
 	hires_bitmaps = NULL;
