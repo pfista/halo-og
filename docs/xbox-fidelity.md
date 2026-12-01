@@ -365,18 +365,18 @@ retail executable's order.
 | Variables read unset | `60cd1254d` | `25a010942` | Adapted | AI vehicle entry points, escape direction, grenade aim from a vehicle and the point an AI speaks about start with values; the editor's squad and platoon records move whole; a console `cond` clause without a result is refused. Gameplay the Xbox has is kept: the emotion scan that starts one element early, squad and platoon references compared crosswise, the swarm walked from the wrong actor, and the minor pain timer counted twice. Twenty of its 25 files; the rest are comments or already covered. |
 | Shader key compare, debug vertices | `1068da0c3`, `eea1c3641` | `0a476d59d`, `022785473` | Adapted, adopted | Two of the plan's seven OpenGL speed-ups: the two that change no OpenGL state. |
 
-Read and still open, because each needs a machine or a match this work could
-not give it:
+Read and left open that morning, because each needed a machine or a match
+this work could not give it. Each was settled later on November 30:
 
-| Upstream | What | Needs |
+| Upstream | What | Outcome |
 | --- | --- | --- |
-| `1d3b8184c`, `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d` | OpenGL vertex array objects, sampler objects, one-call texture binds, the water's mip texture rebuilt only when it changed | A Windows or Linux run. They change how OpenGL state is kept, and a mistake is a wrong picture, not a failed build. |
-| `3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`, `dc9b842ce` | Lens flare counts read without waiting for the GPU; base vertex draws on OpenGL ES | An Android device, and Halo OG's flare ownership fix extended to Android first, or a flare can take another light's brightness. |
-| `db44dba83`, `7809af086` | SteamOS's GPU driver kept from writing kernel trace markers | A Steam Deck. It replaces `open()` for the whole process. |
-| `20861c06d`, `98a791a7d`, `d2256722c` | gamescope fullscreen, write tracking under x86 Android emulation, plain names in disc image setup | Low value; each needs rewriting for Halo OG's own code. |
-| `de5206064`, `792711ca5` | The host takes grenade damage reports only for grenades actually thrown | A two-machine grenade test: it is the one change here that could reject honest hits. |
-| `0a5a235f5`, `2db317436` | Internet play recovers after the machine sleeps; a banned machine is told it is banned | A sleep and wake on two networks; low value. |
-| `767a4edb0` | Units' flashlights carried in the object states | 0.8, or the owner's word that an addition old clients ignore may ship in a patch. |
+| `1d3b8184c`, `9c6ed2481`, `bf4d5d8fa`, `ef6ea26fd`, `f876a526d` | OpenGL vertex array objects, sampler objects, one-call texture binds, the water's mip texture rebuilt only when it changed | Taken, on fixtures and compile checks: [How OpenGL state is kept](#how-opengl-state-is-kept). Still not run on Windows or Linux. |
+| `3ddec6392`, `76b1898ee`, `81be9a5df`, `a27c205c3`, `dc9b842ce` | Lens flare counts read without waiting for the GPU; base vertex draws on OpenGL ES | Taken, with Halo OG's flare ownership fix extended to Android first: [Visibility tests and OpenGL ES drawing](#visibility-tests-and-opengl-es-drawing). Still not run on a device. |
+| `db44dba83`, `7809af086` | SteamOS's GPU driver kept from writing kernel trace markers | Declined by the owner: it helps only a Steam Frame, and Mac and Windows come first. Built and kept on the branch `t3/opence-platform-fixes`. |
+| `20861c06d`, `98a791a7d`, `d2256722c` | gamescope fullscreen, write tracking under x86 Android emulation, plain names in disc image setup | Declined by the owner with the row above. The fullscreen change and the plain names are on the same branch; the emulator change was not built. |
+| `de5206064`, `792711ca5` | The host takes grenade damage reports only for grenades actually thrown | Taken, wider than OpenCE's check so that it refuses no fair hit, and played between two Macs: [Network checks](#network-checks). |
+| `0a5a235f5`, `2db317436` | Internet play recovers after the machine sleeps; a banned machine is told it is banned | Taken: [Network checks](#network-checks). |
+| `767a4edb0` | Units' flashlights carried in the object states | Not taken: [Network checks](#network-checks) says what it would reach. |
 
 The rest were read and are not applicable: they fix co-op clients, map
 sharing between machines, slot reuse, vehicle respawn homes, OpenCE's chat,
@@ -465,6 +465,35 @@ campaign vehicle labels and the other enlarged sheets on screen, any OpenGL
 run (Windows, Linux, Android), iPhone, split screen, and a comparison with an
 Xbox. The one PNG drawn here, `hud_msg_icons__0`, used resvg-py; OpenCE's
 were drawn with rsvg-convert and are kept byte for byte.
+
+### 0.7.1 as a whole
+
+Checked on November 30 on `main` at `b848f1734`, which holds everything
+above, the OpenGL renderer work and the network checks, on an Apple M5 Max:
+
+- **It plays with 0.7.0.** The published 0.7.0 Mac build (`f983e0e1c`) and
+  this one played a match by invite twice, each hosting once
+  (`tools/macos_multiplayer_smoke.py` with `--client-executable` and
+  `--client-guest`). Both ended cleanly with both machines moving players
+  and receiving the other's updates. The network version is unchanged, 20007.
+- **Two copies of this build** played the same match by invite.
+- **Menus.** The menu walk passes on its five tours, 35 screens, with no text
+  outside its box and no overlapping rows.
+- **Fixtures.** All 233 `tools/test_*.py` modules were run, 1,917 tests. Seven
+  modules are scripts with no unittest cases. Fifteen fail, each the same way
+  on the 0.7.0 tag: they want captured frames that are not in the repository,
+  a Python package this Mac lacks, or have not compiled since before 0.7.0.
+  One had been broken since 0.7.0 by a test-only function its fixture did not
+  stub (`tools/test_pb_sound_smoke.py`) and is repaired. OpenCE's sound
+  harness passes its 83 cases.
+- **The Mac app** builds, its signature verifies, and CI's DMG from this
+  commit asks for macOS 26.0.
+
+Not done for 0.7.1: any run on Windows, Linux, Android or iPhone (CI compiles
+the first three; nothing in CI compiles the iPhone app since November 30), a build
+opened on a macOS 26 machine, a campaign played through, a listen to the new
+mixer by ear, a match between machines on two networks, and a comparison
+with an Xbox.
 
 ## Desktop OpenGL lens flare visibility
 
@@ -829,10 +858,24 @@ and asked for its public address again. A banned machine's rejoin, also on one
 Mac, was told code 5 by a host without the fix and code 6 by a host with it,
 and a joining game without the fix read the 6.
 
-Not done, and needing two machines or two networks:
+Two Macs, an M5 Max and an M1 Max, then played six matches against each
+other by invite, each hosting three, on the merged code with added logging:
+on their network as it is, with 100 ms added to the round trip and 3% of
+datagrams lost, and with 300 ms added and a kill every six seconds. The hosts
+refused 8 of 2,159 reports, all for a target the host had already removed
+when the report came, and none for want of a grenade. In the two harshest
+matches the host never saw 13 of the joining player's 128 throws. Ten of
+those explosions hit something and were paid for from held grenades: 112
+reports that OpenCE's check would have refused. Both machines ended every
+match with the same score, with no assertion or fault in either log. The
+logs and scripts are kept with the adoption research notes
+(`opence-netcode-checks-2026-11-30`).
 
-- A grenade match between two real machines over the internet. The host's
-  `debug.txt` now says when a grenade went off where it saw no throw, and
+Not done, and needing two networks or people:
+
+- A grenade match between machines on two different networks, and one played
+  by people. The Macs above shared a network and were played by bots. The
+  host's `debug.txt` says when a grenade went off where it saw no throw, and
   when it refused a grenade's damage for want of a grenade. A playtest with
   no "is refused" line is the result wanted.
 - A real sleep and wake, and an iPhone left in the background. On Linux the
@@ -845,7 +888,7 @@ Not done, and needing two machines or two networks:
 - A host that is stopped for long loses its game on any build: its own
   connection to itself times out. That is not changed here.
 
-Still waiting: `767a4edb0`, which adds two flag bits to the object states so
+Not taken: `767a4edb0`, which adds two flag bits to the object states so
 that a vehicle's lights follow the host's. A 0.7.0 game ignores the bits, as
 host or as client, so it breaks nothing in a patch, but it does add to what
 machines send. In Halo OG it would reach only vehicles' lights, since a
