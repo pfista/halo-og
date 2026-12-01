@@ -188,6 +188,8 @@ the setting for one start of the game. It has priority over the file.
 | `display.direct_camera` | `false` (iPhone: `true`) | `HALO_DIRECT_CAMERA` | `true`: in first person, on foot, the view points where the player aims in each frame, not where the last tick left it. The Mac shows it in Game Settings → Controller and the iPhone in Video. Refer to "Frame rate". |
 | `display.high_res_hud` | `true` | `HALO_HIGH_RES_HUD` | `true`: the HUD (meters, counters, panels and their outlines, the motion sensor, reticles, waypoints, scopes) is drawn from the high-res assets in `port/assets/hud`, 8x the size of the maps' bitmaps. The bitmaps with English text keep the maps' own. `false`: the maps' own bitmaps. |
 | `audio.enabled` | `true` | `HALO_NO_AUDIO=1` sets `false` | `false`: no audio device. The sound continues without output. |
+| `audio.xbox_spatial` | `false` | — | Apply Doppler pitch shifts to moving 3D voices. A vehicle engine should hold its pitch for a passenger as the vehicle turns. |
+| `audio.stereo_doppler` | `false` | — | With Xbox spatial audio enabled, also shift positioned stereo voices. Compare a passing vehicle with stationary menu music. |
 | `audio.volume` | `1.0` | `HALO_VOLUME` | The master volume. |
 | `audio.menu_music` | `true` | — | `false` disables only the main menu title music; menu effects and gameplay audio keep playing. Restart after editing. |
 | `input.mouse_sensitivity` | `1.0` | `HALO_MOUSE_SENSITIVITY` | The multiplier for the mouse aim. |

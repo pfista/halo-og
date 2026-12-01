@@ -3812,6 +3812,7 @@ static void update_channels(
 			else
 			{
 				real_point3d relative_position = sound->source.location.position;
+				real approach = 0.f;
 
 				switch (sound->source.spatialization_mode)
 				{
@@ -3831,6 +3832,18 @@ static void update_channels(
 							&listener->matrix,
 							&sound->source.location.position,
 							&relative_position);
+						if (xbox_spatial_audio && TEST_FLAG(channel->type_flags, _sound_channel_stereo_bit))
+						{
+							real_vector3d velocity;
+							real distance = square_root(relative_position.x * relative_position.x +
+								relative_position.y * relative_position.y + relative_position.z * relative_position.z);
+							matrix4x3_inverse_transform_vector(&listener->matrix,
+								&sound->source.location.translational_velocity, &velocity);
+							if (distance > 0.0001f)
+								approach = -((TICKS_PER_SECOND * velocity.i - listener->velocity.i) * relative_position.x +
+									(TICKS_PER_SECOND * velocity.j - listener->velocity.j) * relative_position.y +
+									(TICKS_PER_SECOND * velocity.k - listener->velocity.k) * relative_position.z) / distance;
+						}
 					}
 					/* fall through */
 
@@ -3861,6 +3874,11 @@ static void update_channels(
 						FALSE,
 						NULL);
 					break;
+				}
+				if (xbox_spatial_audio && TEST_FLAG(channel->type_flags, _sound_channel_stereo_bit))
+				{
+					extern void dsound_port_stereo_approach(short virtual_index, real approach);
+					dsound_port_stereo_approach(channel_index, approach);
 				}
 			}
 

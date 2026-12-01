@@ -171,6 +171,8 @@ static const struct config_setting config_settings[] =
 		"Sound effects and multiplayer announcer volume, 0.0 to 1.0." },
 	{ "audio.dialogue_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Unit and scripted dialogue volume, 0.0 to 1.0." },
+	{ "audio.stereo_doppler", _config_boolean, "false", NULL, _environment_value, _platform_all,
+		"Also shift positioned stereo sounds when Xbox spatial audio is enabled." },
 	{ "audio.xbox_spatial", _config_boolean, "false", NULL, _environment_value, _platform_all,
 		"Enable Xbox spatial audio processing." },
 	{ "audio.reverb", _config_boolean, "false", "HALO_REVERB", _environment_value, _platform_all,

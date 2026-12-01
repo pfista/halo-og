@@ -19,7 +19,7 @@ resampling) and applies:
 	  and occlusion levels, their high frequency levels a low pass at the
 	  environment's HF reference: a sound behind a wall is muffled.
 3D voices also send to an I3DL2 reverb of the environment the listener is in
-(reverb). Doppler and cones are not modelled. A look-ahead limiter keeps the
+(reverb). Optional Xbox spatial audio applies Doppler pitch shifts. Cones are not modelled. A look-ahead limiter keeps the
 sum under full scale (limit).
 
 Packets the mixer has finished are completed from DirectSoundDoWork, which
@@ -63,8 +63,8 @@ device (port_config.c).
 #define RESAMPLER_TABLE_STEPS 256
 #define RESAMPLER_CUTOFF 0.96
 #define RESAMPLER_KAISER_BETA 6.5
-#define RESAMPLER_MAXIMUM_STRETCH 2
-#define RESAMPLER_HISTORY 128
+#define RESAMPLER_MAXIMUM_STRETCH 4
+#define RESAMPLER_HISTORY 256
 #if defined(__GNUC__) || defined(__clang__)
 #define RESAMPLER_ALIGNED __attribute__((aligned(16)))
 #else
@@ -106,6 +106,9 @@ struct sdl_stream
 	the game made (dsound_sdl_stream_set_stereo_position) */
 	BOOL stereo_positioned;
 	float stereo_pan;
+	float stereo_approach;
+	float velocity[3];
+	float doppler;
 	float stereo_distance;
 	float stereo_distance_fade;
 	float headroom;
@@ -164,10 +167,13 @@ static struct
 	float top[3];
 	float rolloff_factor;
 	/* meters a unit (SetDistanceFactor): the game sets 3.048, a world unit
-	being 10 feet. Only Doppler, which is not modelled, would use it */
+	being 10 feet. Used by Doppler */
 	float distance_factor;
+	float velocity[3];
 } listener = { { 0, 0, 0 }, { 0, 0, 1 }, { 0, 1, 0 }, 1.0f, 1.0f };
 
+static BOOL spatial_audio_enabled;
+static BOOL stereo_doppler_enabled;
 static float master_volume = 1.0f;
 
 static float audio_setting_volume(const char *name)
@@ -657,6 +663,7 @@ static void resampler_reset(struct sdl_stream *stream)
 	memset(stream->history, 0, sizeof(stream->history));
 	stream->history_count = RESAMPLER_ZERO_CROSSINGS * RESAMPLER_MAXIMUM_STRETCH;
 	stream->center = stream->history_count;
+	stream->doppler = 0.0f;
 	stream->phase = 0.0;
 	stream->silence = 0;
 }
@@ -724,9 +731,37 @@ static BOOL voice_has_frames(struct sdl_stream *stream)
 
 /* mixes one voice into output (frames of stereo float), and into the reverb's
 send (frames of mono) */
+/* DirectSound velocities are in world units per second. */
+static double doppler_ratio(const struct sdl_stream *stream)
+{
+	double towards, away = 0.0;
+	if (stream->has_3d && stream->mode != DS3DMODE_DISABLE)
+	{
+		float direction[3];
+		int axis;
+		for (axis = 0; axis < 3; axis++)
+			direction[axis] = (stream->mode == DS3DMODE_HEADRELATIVE ? 0.0f : listener.position[axis]) -
+				stream->position[axis];
+		double distance = sqrt(dot3(direction, direction));
+		if (!(distance > 0.0001))
+			return 1.0;
+		double scale = listener.distance_factor / distance;
+		towards = dot3(stream->velocity, direction) * scale;
+		if (stream->mode != DS3DMODE_HEADRELATIVE)
+			away = dot3(listener.velocity, direction) * scale;
+	}
+	else if (stereo_doppler_enabled && stream->channels == 2)
+		towards = stream->stereo_approach * listener.distance_factor;
+	else
+		return 1.0;
+	if (!isfinite(towards) || !isfinite(away))
+		return 1.0;
+	return towards >= 343.3 ? 1.e6 : fmax(0.0, (343.3 - away) / (343.3 - towards));
+}
+
 static void mix_voice(struct sdl_stream *stream, float *output, float *send, unsigned long frames)
 {
-	double step;
+	double step, target_step, ramp_step = 0.0;
 	float target_left, target_right, target_room, left, right, room, ramp_left, ramp_right, ramp_room, scale;
 	float target_direct_lowpass, target_room_lowpass, direct_lowpass, room_lowpass;
 	float ramp_direct_lowpass, ramp_room_lowpass;
@@ -739,9 +774,20 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	if (stream->paused || stream->flushing || !stream->packet_count || !stream->sample_rate)
 		return;
 	step = (double)(stream->frequency ? stream->frequency : stream->sample_rate) / OUTPUT_RATE;
+	target_step = step;
+	if (spatial_audio_enabled && frames)
+	{
+		double minimum = 188.0 / OUTPUT_RATE, maximum = 191983.0 / OUTPUT_RATE;
+		target_step = fmin(maximum, fmax(minimum, step * doppler_ratio(stream)));
+		if (stream->doppler > 0.0f)
+			step = fmin(maximum, fmax(minimum, step * stream->doppler));
+		else
+			step = target_step;
+		ramp_step = (target_step - step) / frames;
+	}
 	/* the low pass narrowed for a voice taking frames faster than the output
 	rate, and the frames it reaches on each side */
-	scale = step > 1.0 ? (float)(1.0 / (step < RESAMPLER_MAXIMUM_STRETCH ? step : RESAMPLER_MAXIMUM_STRETCH)) : 1.0f;
+	scale = (float)(1.0 / fmin(spatial_audio_enabled ? RESAMPLER_MAXIMUM_STRETCH : 2, fmax(1.0, fmax(step, target_step))));
 	width = (long)ceilf(RESAMPLER_ZERO_CROSSINGS / scale);
 	/* a voice that ran dry and stopped (below) starts over once it has
 	frames again: stream_process starts over only a stream with no packets,
@@ -751,6 +797,8 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		if (!voice_has_frames(stream))
 			return;
 		resampler_reset(stream);
+		step = target_step;
+		ramp_step = 0.0;
 		stream->gains_valid = FALSE;
 	}
 	voice_gains(stream, &target_left, &target_right, &target_room, &target_direct_lowpass, &target_room_lowpass);
@@ -905,12 +953,14 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		direct_lowpass += ramp_direct_lowpass;
 		room_lowpass += ramp_room_lowpass;
 		stream->phase += step;
+		step += ramp_step;
 		while (stream->phase >= 1.0)
 		{
 			stream->phase -= 1.0;
 			stream->center++;
 		}
 	}
+	stream->doppler = (float)(target_step * OUTPUT_RATE / (stream->frequency ? stream->frequency : stream->sample_rate));
 	stream->direct_lowpass[0] = direct_state[0];
 	stream->direct_lowpass[1] = direct_state[1];
 	stream->room_lowpass = room_state;
@@ -1446,6 +1496,8 @@ static void audio_start(void)
 	if (audio_started)
 		return;
 	audio_started = TRUE;
+	spatial_audio_enabled = config_boolean("audio.xbox_spatial");
+	stereo_doppler_enabled = config_boolean("audio.stereo_doppler");
 	/* (the volumes, audio.reverb, audio.muffling and audio.resampler) */
 	halo_audio_apply_settings();
 	resampler_initialize();
@@ -1711,6 +1763,14 @@ void dsound_sdl_stream_set_stereo_position(IDirectSoundStream *object, BOOL posi
 	pthread_mutex_unlock(&mixer_lock);
 }
 
+void dsound_sdl_set_stereo_approach(IDirectSoundStream *object, float approach)
+{
+	struct sdl_stream *stream = stream_from_interface(object);
+	pthread_mutex_lock(&mixer_lock);
+	stream->stereo_approach = approach;
+	pthread_mutex_unlock(&mixer_lock);
+}
+
 static IDirectSoundStreamVtbl stream_vtable =
 {
 	stream_add_reference,
@@ -1833,7 +1893,13 @@ HRESULT WINAPI IDirectSound_SetPosition(LPDIRECTSOUND sound, FLOAT x, FLOAT y, F
 	return DS_OK;
 }
 
-HRESULT WINAPI IDirectSound_SetVelocity(LPDIRECTSOUND sound, FLOAT x, FLOAT y, FLOAT z, DWORD apply) { (void)sound; (void)x; (void)y; (void)z; (void)apply; return DS_OK; }
+HRESULT WINAPI IDirectSound_SetVelocity(LPDIRECTSOUND sound, FLOAT x, FLOAT y, FLOAT z, DWORD apply) {
+	(void)sound; (void)apply;
+	pthread_mutex_lock(&mixer_lock);
+	listener.velocity[0] = x; listener.velocity[1] = y; listener.velocity[2] = z;
+	pthread_mutex_unlock(&mixer_lock);
+	return DS_OK;
+}
 
 static void normalize3(float *vector)
 {
@@ -2023,7 +2089,10 @@ HRESULT WINAPI IDirectSoundStream_Pause(LPDIRECTSOUNDSTREAM stream, DWORD pause)
 	STREAM_SETTER(record->paused = pause == DSSTREAMPAUSE_PAUSE)
 }
 
-HRESULT WINAPI IDirectSoundStream_SetVelocity(LPDIRECTSOUNDSTREAM stream, FLOAT x, FLOAT y, FLOAT z, DWORD apply) { (void)stream; (void)x; (void)y; (void)z; (void)apply; return DS_OK; }
+HRESULT WINAPI IDirectSoundStream_SetVelocity(LPDIRECTSOUNDSTREAM stream, FLOAT x, FLOAT y, FLOAT z, DWORD apply) {
+	(void)apply;
+	STREAM_SETTER(record->velocity[0] = x; record->velocity[1] = y; record->velocity[2] = z)
+}
 HRESULT WINAPI IDirectSoundStream_SetConeAngles(LPDIRECTSOUNDSTREAM stream, DWORD inside, DWORD outside, DWORD apply) { (void)stream; (void)inside; (void)outside; (void)apply; return DS_OK; }
 HRESULT WINAPI IDirectSoundStream_SetConeOrientation(LPDIRECTSOUNDSTREAM stream, FLOAT x, FLOAT y, FLOAT z, DWORD apply) { (void)stream; (void)x; (void)y; (void)z; (void)apply; return DS_OK; }
 HRESULT WINAPI IDirectSoundStream_SetConeOutsideVolume(LPDIRECTSOUNDSTREAM stream, LONG volume, DWORD apply) { (void)stream; (void)volume; (void)apply; return DS_OK; }

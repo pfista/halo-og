@@ -1927,6 +1927,14 @@ static void dsound_virtual_set_location(
 	return;
 }
 
+void dsound_port_stereo_approach(short virtual_index, real approach)
+{
+	extern void dsound_sdl_set_stereo_approach(IDirectSoundStream *object, float approach);
+	short index = dsound_virtual_touch(virtual_index);
+	if (index != NONE && channel_get(index)->stream)
+		dsound_sdl_set_stereo_approach(channel_get(index)->stream, approach);
+}
+
 static void dsound_virtual_set_properties(
 	short virtual_channel_index,
 	struct platform_sound_channel_properties const *properties,
