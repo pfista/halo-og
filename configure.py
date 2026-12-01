@@ -81,7 +81,13 @@ parser.add_argument("--android-guest-only", action="store_true", help="build the
 parser.add_argument("--android-guest-llvm-bin", type=Path, help="directory containing llvm-ar and ld.lld")
 parser.add_argument("--android-guest-gl-include", type=Path, help="directory containing Khronos GLES headers")
 parser.add_argument("--android-guest-builtins", type=Path, help="optional AArch64 compiler builtins archive")
+parser.add_argument("--windows-cross", action="store_true", help="cross-compile the Windows target on Linux")
+parser.add_argument("--windows-cc", metavar="BINARY", help="Clang executable for the Windows target")
+parser.add_argument("--windows-vctools-dir", type=Path, help="versioned MSVC directory containing include and lib")
+parser.add_argument("--windows-sdk-dir", type=Path, help="Windows SDK directory containing Include and Lib")
 args = parser.parse_args()
+if args.windows_cross and (not sys.platform.startswith("linux") or args.macos or args.ios):
+    parser.error("--windows-cross selects a Windows build on a Linux host")
 if args.macos and args.ios:
     parser.error("Choose either --macos or --ios")
 if args.macos_renderer and not args.macos:
@@ -91,6 +97,10 @@ if args.macos_renderer and not args.macos:
 sln = SimpleNamespace(
     build_dir=Path("build"),
     linux_cc=args.linux_cc,
+    windows_cross=args.windows_cross,
+    windows_cc=args.windows_cc,
+    windows_vctools_dir=args.windows_vctools_dir,
+    windows_sdk_dir=args.windows_sdk_dir,
     compiler_launcher=args.compiler_launcher,
     port_release=args.release,
     port_lto=args.lto,
@@ -154,7 +164,7 @@ n.newline()
 
 # the build for this computer, where it could be generated (the Windows
 # build is left out when SDL cannot be fetched, for instance)
-default = "ios_guest" if args.ios else "macos_guest" if args.macos else "windows" if is_windows() else "linux"
+default = "ios_guest" if args.ios else "macos_guest" if args.macos else "windows" if is_windows() or args.windows_cross else "linux"
 if f"\nbuild {default}: " in out.getvalue():
     n.comment("Default rule: the build for this computer")
     n.default(default)

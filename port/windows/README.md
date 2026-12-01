@@ -2,7 +2,7 @@
 
 `ninja windows` compiles the game with clang for 32-bit x86 Windows. The
 result is a native executable, `build/windows/halo.exe`, with `SDL3.dll`
-next to it. You must build on Windows.
+next to it. The build runs on Windows or cross-compiles on Linux.
 
 The Windows build uses the platform layer of the Linux build
 (`port/linux/src`). The graphics, the sound, the input, the settings and
@@ -28,7 +28,16 @@ You do not need the Xbox SDK.
 2. Enter `python configure.py`.
 3. Enter `ninja windows`.
 
-`configure.py` generates the Windows build only on Windows.
+On Linux, provide the versioned Visual C++ tools directory and the Windows
+SDK root from your toolchain. Clang, lld and llvm-rc must be available.
+
+```sh
+python3 configure.py --windows-cross --windows-vctools-dir /path/to/VC/Tools/MSVC/version --windows-sdk-dir "/path/to/Windows Kits/10" --portable --pgo off
+ninja windows
+```
+
+The cross build creates case-compatible links under `build/windows`.
+The resulting executable runs on Windows.
 
 The build uses all the instructions of the processor of the computer that
 builds it (`-march=native`). Such a build does not always start on a
