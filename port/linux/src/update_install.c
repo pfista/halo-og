@@ -89,6 +89,11 @@ static int zip_extract_entry(SDL_IOStream *zip, unsigned long local_offset, int 
 	unsigned long remaining = packed_size, written = 0, checksum = crc32(0L, Z_NULL, 0);
 	int succeeded = 0, ended = 0;
 
+	if (method == 0 && packed_size != size)
+	{
+		snprintf(reason, reason_size, "the stored entry has inconsistent sizes");
+		return 0;
+	}
 	if (SDL_SeekIO(zip, (Sint64)local_offset, SDL_IO_SEEK_SET) < 0 ||
 		SDL_ReadIO(zip, header, sizeof(header)) != sizeof(header) || zip_long(header) != 0x04034b50 ||
 		SDL_SeekIO(zip, (Sint64)(zip_word(header + 26) + zip_word(header + 28)), SDL_IO_SEEK_CUR) < 0)
@@ -145,6 +150,12 @@ static int zip_extract_entry(SDL_IOStream *zip, unsigned long local_offset, int 
 				if (result != Z_OK && result != Z_STREAM_END)
 					break;
 				produced = sizeof(output) - stream.avail_out;
+				if (produced > size - written)
+				{
+					snprintf(reason, reason_size, "the entry exceeds its declared size");
+					result = Z_ERRNO;
+					break;
+				}
 				if (SDL_WriteIO(file, output, produced) != produced)
 				{
 					snprintf(reason, reason_size, "could not write %s after %lu bytes (%s)", path, written, SDL_GetError());
@@ -246,12 +257,15 @@ static int zip_extract(const char *zip_path, char names[][256], int *name_count,
 		next = SDL_TellIO(zip) + (Sint64)(extra_length + comment_length);
 		/* (a folder, or a name that would leave the game's folder, is left
 		out: the release's files are all at its top) */
-		if (name_length && name[name_length - 1] != '/' && !strchr(name, '/') && !strchr(name, '\\') &&
-			strcmp(name, "..") && strcmp(name, ".") && strcmp(name, "config.toml") &&
-			*name_count < MAXIMUM_UPDATE_FILES)
+		if (strlen(name) == name_length && install_name_is_flat(name) && strcmp(name, "config.toml"))
 		{
 			int method = (int)zip_word(header + 10);
 
+			if (*name_count >= MAXIMUM_UPDATE_FILES)
+			{
+				snprintf(error, error_size, "the release exceeds the limit of %d installable files", MAXIMUM_UPDATE_FILES);
+				goto done;
+			}
 			if (method != 0 && method != 8)
 			{
 				snprintf(error, error_size, "the download packs %s in a way this build cannot read", name);
@@ -288,6 +302,7 @@ struct install_download
 	const char *url;
 	char zip_path[1200];
 	unsigned long long received, total;
+	unsigned long long maximum_bytes;
 	int finished, succeeded;
 	char error[512];
 };
@@ -306,7 +321,7 @@ static int SDLCALL install_download_thread(void *context)
 {
 	struct install_download *download = context;
 	char error[512] = "";
-	int succeeded = update_download(download->url, download->zip_path, install_download_progress, download, error,
+	int succeeded = update_download_limited(download->url, download->zip_path, download->maximum_bytes, install_download_progress, download, error,
 		sizeof(error));
 
 	SDL_LockMutex(download->lock);
@@ -331,6 +346,7 @@ static int install_download(const struct update_install_request *request, const 
 	memset(&download, 0, sizeof(download));
 	download.lock = SDL_CreateMutex();
 	download.url = request->url;
+	download.maximum_bytes = request->sha256 ? request->size : 256ULL * 1024 * 1024;
 	snprintf(download.zip_path, sizeof(download.zip_path), "%s", zip_path);
 	thread = SDL_CreateThread(install_download_thread, "update download", &download);
 	if (!thread)
@@ -527,6 +543,11 @@ int update_install(const struct update_install_request *request, char *error, si
 	int name_count = 0, placed = 0, index;
 
 	error[0] = 0;
+	if (request->sha256 && !request->size)
+	{
+		snprintf(error, error_size, "the release declares an empty archive");
+		return 0;
+	}
 	if (!update_install_prepare())
 	{
 		snprintf(error, error_size, "could not find the game's folder");

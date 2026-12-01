@@ -121,13 +121,18 @@ bool SDL_RenderPresent(SDL_Renderer *r) { (void)r; return true; }
 void SDL_Delay(unsigned milliseconds) { (void)milliseconds; }
 
 /* update.h: the files behave as posix_update.c's do */
-int update_download(const char *url, const char *path, update_progress_proc progress, void *context, char *error, int error_size) {
+int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes, update_progress_proc progress, void *context, char *error, int error_size) {
     FILE *from, *to; char buffer[4096]; size_t count; unsigned long long total = 0;
     assert(!strcmp(url, "https://github.com/pfista/halo-og/releases/download/v0.6.1/halo-linux-release.zip"));
     from = fopen(fixture_zip, "rb");
     if (!from) { snprintf(error, (size_t)error_size, "the server could not be reached"); return 0; }
     to = fopen(path, "wb"); assert(to);
-    while ((count = fread(buffer, 1, sizeof(buffer), from)) > 0) { assert(fwrite(buffer, 1, count, to) == count); total += count; }
+    while ((count = fread(buffer, 1, sizeof(buffer), from)) > 0) {
+        if (count > maximum_bytes - total) {
+            fclose(from); fclose(to); snprintf(error, (size_t)error_size, "download exceeds size limit"); return 0;
+        }
+        assert(fwrite(buffer, 1, count, to) == count); total += count;
+    }
     fclose(from); fclose(to); progress(context, total, total); return 1;
 }
 int update_executable_path(char *path, int size) { return snprintf(path, (size_t)size, "%s/halo", game_folder) < size; }
@@ -238,7 +243,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn("failed:", self.install())
         self.assertEqual(self.contents(), OLD)
         self.zip.unlink()
-        self.assertEqual(self.install(), "failed: the server could not be reached")
+        self.assertEqual(self.install(size=len(data)), "failed: the server could not be reached")
         self.assertEqual(self.contents(), OLD)
 
     def test_a_file_that_cannot_be_replaced_puts_the_previous_version_back(self):
