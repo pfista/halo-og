@@ -190,6 +190,7 @@ the setting for one start of the game. It has priority over the file.
 | `audio.enabled` | `true` | `HALO_NO_AUDIO=1` sets `false` | `false`: no audio device. The sound continues without output. |
 | `audio.xbox_spatial` | `false` | — | Apply Doppler pitch shifts to moving 3D voices. A vehicle engine should hold its pitch for a passenger as the vehicle turns. |
 | `audio.stereo_doppler` | `false` | — | With Xbox spatial audio enabled, also shift positioned stereo voices. Compare a passing vehicle with stationary menu music. |
+| `audio.channels` | `"stereo"` | — | On desktop, select `"5.1"` for surround. Linux and Windows also accept `"auto"` to follow the output device. Restart to apply. |
 | `audio.volume` | `1.0` | `HALO_VOLUME` | The master volume. |
 | `audio.menu_music` | `true` | — | `false` disables only the main menu title music; menu effects and gameplay audio keep playing. Restart after editing. |
 | `input.mouse_sensitivity` | `1.0` | `HALO_MOUSE_SENSITIVITY` | The multiplier for the mouse aim. |

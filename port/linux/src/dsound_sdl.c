@@ -51,6 +51,7 @@ device (port_config.c).
 
 #define OUTPUT_RATE 48000
 #define OUTPUT_CHANNELS 2
+#define MAXIMUM_OUTPUT_CHANNELS 6
 #define CUT_FADE_FRAMES 240 /* 5 ms at the mixer output rate */
 #define MAXIMUM_STREAM_PACKETS 64
 #define MIX_CHUNK_FRAMES 1024
@@ -112,6 +113,9 @@ struct sdl_stream
 	float stereo_distance;
 	float stereo_distance_fade;
 	float headroom;
+	/* on 5.1 (output_channels 6): the gains from each source channel to
+	each speaker mix bin (SetMixBins, SetMixBinVolumes) */
+	float surround_bins[2][MAXIMUM_OUTPUT_CHANNELS];
 
 	/* 3D */
 	BOOL has_3d;
@@ -146,11 +150,12 @@ struct sdl_stream
 	clicks */
 	float current_left, current_right, current_room;
 	float current_direct_lowpass, current_room_lowpass;
+	float current_surround[2][MAXIMUM_OUTPUT_CHANNELS];
 	BOOL gains_valid;
 	/* the direct path's low pass, for each channel, and the room send's */
 	float direct_lowpass[2];
 	float room_lowpass;
-	float cut[CUT_FADE_FRAMES * OUTPUT_CHANNELS];
+	float cut[CUT_FADE_FRAMES * MAXIMUM_OUTPUT_CHANNELS];
 	float cut_send[CUT_FADE_FRAMES];
 	unsigned long cut_played;
 	BOOL flushing;
@@ -174,6 +179,7 @@ static struct
 
 static BOOL spatial_audio_enabled;
 static BOOL stereo_doppler_enabled;
+static unsigned long output_channels = OUTPUT_CHANNELS;
 static float master_volume = 1.0f;
 
 static float audio_setting_volume(const char *name)
@@ -480,6 +486,138 @@ static void voice_gains(const struct sdl_stream *stream, float *left, float *rig
 	*room *= stream->volume * master_volume;
 }
 
+/* the 5.1 speakers around the listener, clockwise from the center, and
+their directions in radians (ITU-R BS.775: fronts at 30 degrees, backs at
+110) */
+#define SURROUND_RING_SPEAKERS 5
+static const unsigned long surround_ring_channel[SURROUND_RING_SPEAKERS] = { 2, 1, 5, 4, 0 };
+static const float surround_ring_angle[SURROUND_RING_SPEAKERS + 1] =
+{
+	0.0f, 0.52359878f, 1.91986218f, 4.36332313f, 5.75958653f, 6.28318531f,
+};
+
+/* the speaker gains of a sound from a direction, side (right) and ahead: an
+equal power pan between the two speakers either side of it, blended (in
+power) towards all five equally by spread, 0 to 1. Their power sums to 1, as
+the stereo pan's does */
+static void surround_pan(float side, float ahead, float spread, float *gains)
+{
+	float angle = atan2f(side, ahead);
+	unsigned long segment, speaker;
+
+	for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+		gains[speaker] = 0.0f;
+	if (angle < 0.0f)
+		angle += 6.28318531f;
+	for (segment = 0; segment < SURROUND_RING_SPEAKERS - 1; segment++)
+	{
+		if (angle < surround_ring_angle[segment + 1])
+			break;
+	}
+	{
+		float width = surround_ring_angle[segment + 1] - surround_ring_angle[segment];
+		float position = (angle - surround_ring_angle[segment]) / width;
+
+		position = position < 0.0f ? 0.0f : position > 1.0f ? 1.0f : position;
+		gains[surround_ring_channel[segment]] = cosf(position * 1.57079633f);
+		gains[surround_ring_channel[(segment + 1) % SURROUND_RING_SPEAKERS]] = sinf(position * 1.57079633f);
+	}
+	for (speaker = 0; speaker < SURROUND_RING_SPEAKERS; speaker++)
+	{
+		float *gain = &gains[surround_ring_channel[speaker]];
+
+		*gain = sqrtf((1.0f - spread) * *gain * *gain + spread / SURROUND_RING_SPEAKERS);
+	}
+}
+
+/* on 5.1, a voice's gains from each source channel to each speaker (the
+direct path's; its room send and low passes are voice_gains'):
+	- a 3D voice is panned around the speakers from its direction, a little
+	  spread so that it never vanishes between two, spread out towards all
+	  five inside its minimum distance and above or below, as the stereo pan
+	  centres those;
+	- a stereo voice positioned in the world has its channels' middle (the
+	  first row) panned towards it in the front half, and their difference
+	  (the second) kept on the front pair as wide as the stereo mix keeps it;
+	- a 2D voice goes by its mix bins. */
+static void voice_surround_gains(const struct sdl_stream *stream, float gains[2][MAXIMUM_OUTPUT_CHANNELS])
+{
+	float scale = stream->volume * master_volume;
+	unsigned long speaker;
+
+	memset(gains, 0, 2 * sizeof(gains[0]));
+	if (stream->has_3d && stream->mode != DS3DMODE_DISABLE)
+	{
+		float offset[3], right_axis[3], side, ahead, distance, horizontal, attenuation, spread = 0.1f;
+		int axis;
+
+		if (stream->mode == DS3DMODE_HEADRELATIVE)
+		{
+			for (axis = 0; axis < 3; axis++)
+				offset[axis] = stream->position[axis];
+			side = offset[0];
+			ahead = offset[2];
+		}
+		else
+		{
+			for (axis = 0; axis < 3; axis++)
+				offset[axis] = stream->position[axis] - listener.position[axis];
+			right_axis[0] = listener.top[1] * listener.front[2] - listener.top[2] * listener.front[1];
+			right_axis[1] = listener.top[2] * listener.front[0] - listener.top[0] * listener.front[2];
+			right_axis[2] = listener.top[0] * listener.front[1] - listener.top[1] * listener.front[0];
+			side = dot3(offset, right_axis);
+			ahead = dot3(offset, listener.front);
+		}
+		horizontal = sqrtf(side * side + ahead * ahead);
+		distance = sqrtf(dot3(offset, offset));
+		if (horizontal <= 1.0e-4f)
+			spread = 1.0f;
+		else if (distance > 1.0e-4f && 0.5f * (1.0f - horizontal / distance) > spread)
+			spread = 0.5f * (1.0f - horizontal / distance);
+		if (distance < stream->minimum_distance && stream->minimum_distance > 0.0f &&
+			1.0f - distance / stream->minimum_distance > spread)
+		{
+			spread = 1.0f - distance / stream->minimum_distance;
+		}
+		surround_pan(side, ahead, spread, gains[0]);
+		attenuation = distance_attenuation(stream, distance, listener.rolloff_factor) *
+			gain_from_millibels(stream->direct);
+		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+		{
+			gains[0][speaker] *= attenuation;
+			/* a stereo 3D voice: both channels from where it is */
+			if (stream->channels == 2)
+				gains[1][speaker] = gains[0][speaker] *= 0.5f;
+		}
+	}
+	else if (stream->channels == 2 && stream->stereo_positioned)
+	{
+		float pan = stream->stereo_pan < -1.0f ? -1.0f : stream->stereo_pan > 1.0f ? 1.0f : stream->stereo_pan;
+		float angle = (pan + 1.0f) * 0.25f * 3.14159265f;
+		float direct = gain_from_millibels(stream->direct);
+		float far_gain = (cosf(angle) < sinf(angle) ? cosf(angle) : sinf(angle)) * 1.41421356f;
+
+		/* the middle at the stereo pan's level (1 on each side when centred,
+		a power of 2) */
+		surround_pan(sinf(pan * 1.57079633f), cosf(pan * 1.57079633f), 0.1f, gains[0]);
+		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+			gains[0][speaker] *= 1.41421356f * stream->mix_left * direct;
+		gains[1][0] = far_gain * stream->mix_left * direct;
+		gains[1][1] = -far_gain * stream->mix_right * direct;
+	}
+	else
+	{
+		memcpy(gains, stream->surround_bins, 2 * sizeof(gains[0]));
+		if (stream->channels == 1)
+			memset(gains[1], 0, sizeof(gains[1]));
+	}
+	for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+	{
+		gains[0][speaker] *= scale;
+		gains[1][speaker] *= scale;
+	}
+}
+
 /* ---------- resampling
 
 Each voice is resampled to the output rate by band-limited interpolation (J.
@@ -770,6 +908,11 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	unsigned long frame;
 	/* (a stereo voice panned towards its sound: voice_gains) */
 	BOOL positioned = stream->channels == 2 && stream->stereo_positioned;
+	BOOL surround = output_channels == 6;
+	float target_surround[2][MAXIMUM_OUTPUT_CHANNELS], surround_gains[2][MAXIMUM_OUTPUT_CHANNELS];
+	float ramp_surround[2][MAXIMUM_OUTPUT_CHANNELS];
+	unsigned long speaker;
+
 
 	if (stream->paused || stream->flushing || !stream->packet_count || !stream->sample_rate)
 		return;
@@ -802,8 +945,12 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		stream->gains_valid = FALSE;
 	}
 	voice_gains(stream, &target_left, &target_right, &target_room, &target_direct_lowpass, &target_room_lowpass);
+	if (surround)
+		voice_surround_gains(stream, target_surround);
 	if (!stream->gains_valid)
 	{
+		if (surround)
+			memcpy(stream->current_surround, target_surround, sizeof(target_surround));
 		stream->current_left = target_left;
 		stream->current_right = target_right;
 		stream->current_room = target_room;
@@ -828,6 +975,16 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	ramp_room = (target_room - room) / (float)frames;
 	ramp_direct_lowpass = (target_direct_lowpass - direct_lowpass) / (float)frames;
 	ramp_room_lowpass = (target_room_lowpass - room_lowpass) / (float)frames;
+	if (surround)
+	{
+		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+		{
+			surround_gains[0][speaker] = stream->current_surround[0][speaker];
+			surround_gains[1][speaker] = stream->current_surround[1][speaker];
+			ramp_surround[0][speaker] = (target_surround[0][speaker] - surround_gains[0][speaker]) / (float)frames;
+			ramp_surround[1][speaker] = (target_surround[1][speaker] - surround_gains[1][speaker]) / (float)frames;
+		}
+	}
 
 	for (frame = 0; frame < frames; frame++)
 	{
@@ -857,7 +1014,7 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		if (stream->silence > (unsigned long)(2 * width))
 			break;
 
-		if (!left && !right && !room && !ramp_left && !ramp_right && !ramp_room)
+		if (!surround && !left && !right && !room && !ramp_left && !ramp_right && !ramp_room)
 		{
 			/* a voice turned all the way down (out of earshot), and not
 			sending to the reverb, only moves on */
@@ -925,7 +1082,23 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		}
 		direct_state[0] = sample_left;
 		direct_state[1] = sample_right;
-		if (stream->channels == 1)
+		if (surround)
+		{
+			/* the first row's gains take the left (a mono voice's only)
+			channel, or a positioned voice's middle; the second the right, or
+			its difference */
+			float *speakers = output + frame * MAXIMUM_OUTPUT_CHANNELS;
+			float first = positioned ? 0.5f * (sample_left + sample_right) : sample_left;
+			float second = positioned ? 0.5f * (sample_left - sample_right) : stream->channels == 2 ? sample_right : 0.0f;
+
+			for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
+			{
+				speakers[speaker] += first * surround_gains[0][speaker] + second * surround_gains[1][speaker];
+				surround_gains[0][speaker] += ramp_surround[0][speaker];
+				surround_gains[1][speaker] += ramp_surround[1][speaker];
+			}
+		}
+		else if (stream->channels == 1)
 		{
 			output[frame * 2] += sample_left * left;
 			output[frame * 2 + 1] += sample_left * right;
@@ -969,6 +1142,8 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	stream->current_room = target_room;
 	stream->current_direct_lowpass = target_direct_lowpass;
 	stream->current_room_lowpass = target_room_lowpass;
+	if (surround)
+		memcpy(stream->current_surround, target_surround, sizeof(target_surround));
 }
 
 /* The game cuts a voice off (Flush) to play the next sound on its channel:
@@ -986,7 +1161,7 @@ it played (an HRTF's filters, a delay) must take the fade through itself
 too, or the cut jumps from the one to the other and clicks again. */
 static void voice_cut(struct sdl_stream *stream)
 {
-	static float output[CUT_FADE_FRAMES * OUTPUT_CHANNELS], send[CUT_FADE_FRAMES];
+	static float output[CUT_FADE_FRAMES * MAXIMUM_OUTPUT_CHANNELS], send[CUT_FADE_FRAMES];
 	unsigned long frame, channel, left = CUT_FADE_FRAMES - stream->cut_played;
 
 	if (stream->paused || !stream->packet_count || !stream->gains_valid)
@@ -1000,10 +1175,10 @@ static void voice_cut(struct sdl_stream *stream)
 
 		/* (what is left of the earlier cut is read only where it is: past
 		it is whatever it was, a NaN perhaps, which no factor of 0 hides) */
-		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
+		for (channel = 0; channel < output_channels; channel++)
 		{
-			stream->cut[frame * OUTPUT_CHANNELS + channel] = output[frame * OUTPUT_CHANNELS + channel] * fade +
-				(frame < left ? stream->cut[(stream->cut_played + frame) * OUTPUT_CHANNELS + channel] : 0.0f);
+			stream->cut[frame * output_channels + channel] = output[frame * output_channels + channel] * fade +
+				(frame < left ? stream->cut[(stream->cut_played + frame) * output_channels + channel] : 0.0f);
 		}
 		stream->cut_send[frame] = send[frame] * fade +
 			(frame < left ? stream->cut_send[stream->cut_played + frame] : 0.0f);
@@ -1018,8 +1193,8 @@ static void mix_cut(struct sdl_stream *stream, float *output, float *send, unsig
 
 	for (frame = 0; frame < frames && stream->cut_played < CUT_FADE_FRAMES; frame++, stream->cut_played++)
 	{
-		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
-			output[frame * OUTPUT_CHANNELS + channel] += stream->cut[stream->cut_played * OUTPUT_CHANNELS + channel];
+		for (channel = 0; channel < output_channels; channel++)
+			output[frame * output_channels + channel] += stream->cut[stream->cut_played * output_channels + channel];
 		send[frame] += stream->cut_send[stream->cut_played];
 	}
 }
@@ -1289,8 +1464,19 @@ static void reverb_process(const float *send, float *output, unsigned long frame
 			float left = early[0] * reflections_gain + late_left * late_gain;
 			float right = early[1] * reflections_gain + late_right * late_gain;
 
-			output[frame * 2] += left * reverb.level;
-			output[frame * 2 + 1] += right * reverb.level;
+			if (output_channels == 6)
+			{
+				/* from the front and back pairs, at the same power */
+				output[frame * 6] += left * reverb.level * 0.70710678f;
+				output[frame * 6 + 1] += right * reverb.level * 0.70710678f;
+				output[frame * 6 + 4] += left * reverb.level * 0.70710678f;
+				output[frame * 6 + 5] += right * reverb.level * 0.70710678f;
+			}
+			else
+			{
+				output[frame * 2] += left * reverb.level;
+				output[frame * 2 + 1] += right * reverb.level;
+			}
 			peak = fabsf(left) > peak ? fabsf(left) : peak;
 			peak = fabsf(right) > peak ? fabsf(right) : peak;
 			peak = fabsf(send[frame]) > peak ? fabsf(send[frame]) : peak;
@@ -1335,7 +1521,7 @@ The gain comes back up over LIMITER_RELEASE_SECONDS. */
 static struct
 {
 	/* the frames the output is delayed by, and the gain each needs */
-	float delay[LIMITER_LOOKAHEAD][OUTPUT_CHANNELS];
+	float delay[LIMITER_LOOKAHEAD][MAXIMUM_OUTPUT_CHANNELS];
 	float needed[LIMITER_LOOKAHEAD];
 	/* how many of them are under 1: none while nothing is too loud, when the
 	smallest is 1 without looking */
@@ -1367,13 +1553,13 @@ static void limit(float *output, unsigned long frames)
 	}
 	for (frame = 0; frame < frames; frame++)
 	{
-		float *sample = output + frame * OUTPUT_CHANNELS;
+		float *sample = output + frame * output_channels;
 		unsigned long position = limiter.position;
 		unsigned long oldest = (position + 1) % LIMITER_LOOKAHEAD;
 		float peak = 0.0f, lowest, gain;
 
 		/* the new frame takes the slot of the oldest, which has played */
-		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
+		for (channel = 0; channel < output_channels; channel++)
 		{
 			if (fabsf(sample[channel]) > peak)
 				peak = fabsf(sample[channel]);
@@ -1400,7 +1586,7 @@ static void limit(float *output, unsigned long frames)
 		limiter.history[position] = limiter.held;
 		gain = (float)(limiter.history_sum / LIMITER_LOOKAHEAD);
 		/* the frame LIMITER_LOOKAHEAD - 1 frames old plays */
-		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
+		for (channel = 0; channel < output_channels; channel++)
 			sample[channel] = limiter.delay[oldest][channel] * gain;
 		limiter.position = oldest;
 	}
@@ -1413,7 +1599,7 @@ static void mix(float *output, unsigned long frames)
 	BOOL enabled = reverb_enabled, changed = FALSE;
 	unsigned long serial = 0;
 
-	memset(output, 0, frames * OUTPUT_CHANNELS * sizeof(float));
+	memset(output, 0, frames * output_channels * sizeof(float));
 	memset(reverb.send, 0, frames * sizeof(float));
 	pthread_mutex_lock(&mixer_lock);
 	for (stream = streams; stream; stream = stream->next)
@@ -1449,28 +1635,28 @@ static BOOL audio_started = FALSE;
 
 static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount)
 {
-	float buffer[MIX_CHUNK_FRAMES * OUTPUT_CHANNELS];
+	float buffer[MIX_CHUNK_FRAMES * MAXIMUM_OUTPUT_CHANNELS];
 
 	(void)userdata;
 	(void)total_amount;
 	while (additional_amount > 0)
 	{
-		unsigned long frames = (unsigned long)additional_amount / (OUTPUT_CHANNELS * sizeof(float));
+		unsigned long frames = (unsigned long)additional_amount / (output_channels * sizeof(float));
 
 		if (frames > MIX_CHUNK_FRAMES)
 			frames = MIX_CHUNK_FRAMES;
 		if (!frames)
 			frames = 1;
 		mix(buffer, frames);
-		SDL_PutAudioStreamData(stream, buffer, (int)(frames * OUTPUT_CHANNELS * sizeof(float)));
-		additional_amount -= (int)(frames * OUTPUT_CHANNELS * sizeof(float));
+		SDL_PutAudioStreamData(stream, buffer, (int)(frames * output_channels * sizeof(float)));
+		additional_amount -= (int)(frames * output_channels * sizeof(float));
 	}
 }
 
 /* without a device, drain voices in real time */
 static void *silent_clock_thread(void *parameter)
 {
-	float buffer[480 * OUTPUT_CHANNELS];
+	float buffer[480 * MAXIMUM_OUTPUT_CHANNELS];
 	struct timespec next;
 
 	(void)parameter;
@@ -1487,6 +1673,28 @@ static void *silent_clock_thread(void *parameter)
 		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 	}
 	return NULL;
+}
+
+/* audio.channels: "stereo", "5.1", or "auto" for 5.1 when the device has
+at least six channels. Android and the browser play stereo */
+static unsigned long choose_output_channels(SDL_AudioDeviceID device)
+{
+#if (defined(HALO_ANDROID) && !defined(HALO_MACOS)) || defined(HALO_IOS) || defined(HALO_WEB)
+	(void)device;
+	return 2;
+#else
+	const char *setting = config_string("audio.channels");
+	if (!strcmp(setting, "5.1"))
+		return 6;
+#if !defined(HALO_ARM64_GUEST) && !defined(HALO_MACOS)
+	SDL_AudioSpec format;
+	if (!strcmp(setting, "auto") && SDL_GetAudioDeviceFormat(device, &format, NULL) && format.channels >= 6)
+		return 6;
+#else
+	(void)device;
+#endif
+	return 2;
+#endif
 }
 
 static void audio_start(void)
@@ -1507,7 +1715,8 @@ static void audio_start(void)
 	if (config_boolean("audio.enabled") && platform_sdl_initialize())
 	{
 		spec.format = SDL_AUDIO_F32;
-		spec.channels = OUTPUT_CHANNELS;
+		output_channels = choose_output_channels(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK);
+		spec.channels = (int)output_channels;
 		spec.freq = OUTPUT_RATE;
 #if defined(HALO_ANDROID) && !defined(HALO_MACOS)
 		/* frames per callback: on Android each callback is handed to a thread
@@ -1528,12 +1737,19 @@ static void audio_start(void)
 		}
 #endif
 		audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_callback, NULL);
+		if (!audio_stream && output_channels == 6)
+		{
+			output_channels = 2;
+			spec.channels = 2;
+			audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_callback, NULL);
+		}
 		if (audio_stream)
 		{
 			SDL_ResumeAudioStreamDevice(audio_stream);
 			return;
 		}
 		platform_log("cannot open an audio device (%s); sound is silent", SDL_GetError());
+		output_channels = 2;
 	}
 	{
 		pthread_t thread;
@@ -1832,7 +2048,7 @@ HRESULT WINAPI IDirectSound_GetCaps(LPDIRECTSOUND sound, LPDSCAPS caps)
 HRESULT WINAPI IDirectSound_GetSpeakerConfig(LPDIRECTSOUND sound, LPDWORD speaker_config)
 {
 	(void)sound;
-	*speaker_config = DSSPEAKER_STEREO;
+	*speaker_config = output_channels == 6 ? DSSPEAKER_ENABLE_AC3 : DSSPEAKER_STEREO;
 	return DS_OK;
 }
 
@@ -1955,6 +2171,8 @@ HRESULT WINAPI IDirectSound_CreateSoundStream(LPDIRECTSOUND sound, LPCDSSTREAMDE
 	stereo voice's channels to the front left and right */
 	stream->mix_left = 1.0f;
 	stream->mix_right = 1.0f;
+	stream->surround_bins[0][0] = 1.0f;
+	stream->surround_bins[stream->channels - 1][1] = 1.0f;
 	stream->has_3d = (description->dwFlags & DSSTREAMCAPS_CTRL3D) != 0;
 	stream->mode = DS3DMODE_NORMAL;
 	stream->minimum_distance = DS3D_DEFAULTMINDISTANCE;
@@ -2004,11 +2222,36 @@ HRESULT WINAPI IDirectSoundStream_SetVolume(LPDIRECTSOUNDSTREAM stream, LONG vol
 	STREAM_SETTER(record->volume = gain_from_millibels(volume))
 }
 
+/* the speaker bins of a mask, for 5.1, in the order of its set bits: a stereo
+voice sends its left channel to the first, third, ... and its right to the
+second, fourth, ... (the game's stereo voices on AC-3 take front left, front
+right, back left, back right). The crosstalk, reverb and effect sends are not
+speakers. volumes is NULL for 0 dB. */
+static void stream_set_surround_bins(struct sdl_stream *record, DWORD mix_bin_mask, const LONG *volumes, BOOL clear)
+{
+	unsigned long bit, index = 0;
+
+	if (clear)
+		memset(record->surround_bins, 0, sizeof(record->surround_bins));
+	for (bit = 0; bit < 32; bit++)
+	{
+		if (!(mix_bin_mask & (1UL << bit)))
+			continue;
+		if ((1UL << bit) & DSMIXBIN_SPEAKER_MASK)
+		{
+			record->surround_bins[record->channels == 2 ? index & 1 : 0][bit] =
+				volumes ? gain_from_millibels(volumes[index]) : 1.0f;
+		}
+		index++;
+	}
+}
+
 HRESULT WINAPI IDirectSoundStream_SetMixBins(LPDIRECTSOUNDSTREAM stream, DWORD mix_bin_mask)
 {
 	STREAM_SETTER(
 		record->mix_left = (mix_bin_mask & DSMIXBIN_FRONT_LEFT) ? 1.0f : 0.0f;
-		record->mix_right = (mix_bin_mask & DSMIXBIN_FRONT_RIGHT) ? 1.0f : 0.0f)
+		record->mix_right = (mix_bin_mask & DSMIXBIN_FRONT_RIGHT) ? 1.0f : 0.0f;
+		stream_set_surround_bins(record, mix_bin_mask, NULL, TRUE))
 }
 
 /* volumes come in the order of the set bits of the mask */
@@ -2028,6 +2271,7 @@ HRESULT WINAPI IDirectSoundStream_SetMixBinVolumes(LPDIRECTSOUNDSTREAM stream, D
 			record->mix_right = gain_from_millibels(volumes[index]);
 		index++;
 	}
+	stream_set_surround_bins(record, mix_bin_mask, volumes, FALSE);
 	pthread_mutex_unlock(&mixer_lock);
 	return DS_OK;
 }
