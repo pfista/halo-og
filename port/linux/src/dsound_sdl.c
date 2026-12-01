@@ -160,6 +160,10 @@ struct sdl_stream
 	float current_left, current_right, current_room;
 	float current_direct_lowpass, current_room_lowpass;
 	float current_surround[2][MAXIMUM_OUTPUT_CHANNELS];
+	unsigned long gain_ramp_remaining;
+	float target_left, target_right, target_room;
+	float target_direct_lowpass, target_room_lowpass;
+	float target_surround[2][MAXIMUM_OUTPUT_CHANNELS];
 	BOOL gains_valid;
 	/* the direct path's low pass, for each channel, and the room send's */
 	float direct_lowpass[2];
@@ -1171,10 +1175,11 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	BOOL surround = output_channels == 6;
 	float target_surround[2][MAXIMUM_OUTPUT_CHANNELS], surround_gains[2][MAXIMUM_OUTPUT_CHANNELS];
 	float ramp_surround[2][MAXIMUM_OUTPUT_CHANNELS];
-	unsigned long speaker;
+	unsigned long speaker, gain_frames;
+	float share;
 
 
-	if (stream->paused || stream->flushing || !stream->packet_count || !stream->sample_rate)
+	if (!frames || stream->paused || stream->flushing || !stream->packet_count || !stream->sample_rate)
 		return;
 	step = (double)(stream->frequency ? stream->frequency : stream->sample_rate) / OUTPUT_RATE;
 	target_step = step;
@@ -1233,8 +1238,23 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		stream->current_room_lowpass = target_room_lowpass;
 		stream->direct_lowpass[0] = stream->direct_lowpass[1] = 0.0f;
 		stream->room_lowpass = 0.0f;
+		stream->gain_ramp_remaining = 0;
 		stream->gains_valid = TRUE;
 	}
+	else if (spatial_audio_enabled && (target_left != stream->target_left || target_right != stream->target_right ||
+		target_room != stream->target_room || target_direct_lowpass != stream->target_direct_lowpass ||
+		target_room_lowpass != stream->target_room_lowpass ||
+		(surround && memcmp(target_surround, stream->target_surround, sizeof(target_surround)))))
+		stream->gain_ramp_remaining = 64;
+	stream->target_left = target_left;
+	stream->target_right = target_right;
+	stream->target_room = target_room;
+	stream->target_direct_lowpass = target_direct_lowpass;
+	stream->target_room_lowpass = target_room_lowpass;
+	if (surround)
+		memcpy(stream->target_surround, target_surround, sizeof(target_surround));
+	gain_frames = spatial_audio_enabled ? stream->gain_ramp_remaining : frames;
+	share = gain_frames ? 1.0f / (float)gain_frames : 0.0f;
 	left = stream->current_left;
 	right = stream->current_right;
 	room = stream->current_room;
@@ -1245,19 +1265,19 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	direct_state[0] = stream->direct_lowpass[0];
 	direct_state[1] = stream->direct_lowpass[1];
 	room_state = stream->room_lowpass;
-	ramp_left = (target_left - left) / (float)frames;
-	ramp_right = (target_right - right) / (float)frames;
-	ramp_room = (target_room - room) / (float)frames;
-	ramp_direct_lowpass = (target_direct_lowpass - direct_lowpass) / (float)frames;
-	ramp_room_lowpass = (target_room_lowpass - room_lowpass) / (float)frames;
+	ramp_left = (target_left - left) * share;
+	ramp_right = (target_right - right) * share;
+	ramp_room = (target_room - room) * share;
+	ramp_direct_lowpass = (target_direct_lowpass - direct_lowpass) * share;
+	ramp_room_lowpass = (target_room_lowpass - room_lowpass) * share;
 	if (surround)
 	{
 		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
 		{
 			surround_gains[0][speaker] = stream->current_surround[0][speaker];
 			surround_gains[1][speaker] = stream->current_surround[1][speaker];
-			ramp_surround[0][speaker] = (target_surround[0][speaker] - surround_gains[0][speaker]) / (float)frames;
-			ramp_surround[1][speaker] = (target_surround[1][speaker] - surround_gains[1][speaker]) / (float)frames;
+			ramp_surround[0][speaker] = (target_surround[0][speaker] - surround_gains[0][speaker]) * share;
+			ramp_surround[1][speaker] = (target_surround[1][speaker] - surround_gains[1][speaker]) * share;
 		}
 	}
 
@@ -1415,6 +1435,20 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		room += ramp_room;
 		direct_lowpass += ramp_direct_lowpass;
 		room_lowpass += ramp_room_lowpass;
+		if (frame + 1 == gain_frames)
+		{
+			left = target_left;
+			right = target_right;
+			room = target_room;
+			direct_lowpass = target_direct_lowpass;
+			room_lowpass = target_room_lowpass;
+			ramp_left = ramp_right = ramp_room = ramp_direct_lowpass = ramp_room_lowpass = 0.0f;
+			if (surround)
+			{
+				memcpy(surround_gains, target_surround, sizeof(surround_gains));
+				memset(ramp_surround, 0, sizeof(ramp_surround));
+			}
+		}
 		stream->phase += step;
 		step += ramp_step;
 		if (stream->pitch_ramp_remaining && !--stream->pitch_ramp_remaining)
@@ -1438,13 +1472,14 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	stream->direct_lowpass[0] = direct_state[0];
 	stream->direct_lowpass[1] = direct_state[1];
 	stream->room_lowpass = room_state;
-	stream->current_left = target_left;
-	stream->current_right = target_right;
-	stream->current_room = target_room;
-	stream->current_direct_lowpass = target_direct_lowpass;
-	stream->current_room_lowpass = target_room_lowpass;
+	stream->current_left = left;
+	stream->current_right = right;
+	stream->current_room = room;
+	stream->current_direct_lowpass = direct_lowpass;
+	stream->current_room_lowpass = room_lowpass;
 	if (surround)
-		memcpy(stream->current_surround, target_surround, sizeof(target_surround));
+		memcpy(stream->current_surround, surround_gains, sizeof(target_surround));
+	stream->gain_ramp_remaining = gain_frames > frame ? gain_frames - frame : 0;
 }
 
 /* The game cuts a voice off (Flush) to play the next sound on its channel:
