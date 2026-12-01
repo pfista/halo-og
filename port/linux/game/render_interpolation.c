@@ -1084,7 +1084,7 @@ void render_interpolation_first_person(
 		real_matrix4x3 const *previous = &first_person->previous[node_index];
 		real_matrix4x3 const *latest = &first_person->latest[node_index];
 
-		if (!isfinite(distance_squared(&previous->position, &latest->position)))
+		if (!__builtin_isfinite(distance_squared(&previous->position, &latest->position)))
 			return;
 		rotation_from_matrix(previous, &previous_rotations[node_index]);
 		rotation_from_matrix(latest, &latest_rotations[node_index]);
