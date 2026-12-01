@@ -606,7 +606,8 @@ direct path's; its room send and low passes are voice_gains'):
 	  first row) panned towards it in the front half, and their difference
 	  (the second) kept on the front pair as wide as the stereo mix keeps it;
 	- a 2D voice goes by its mix bins. */
-static void voice_surround_gains(const struct sdl_stream *stream, float gains[2][MAXIMUM_OUTPUT_CHANNELS])
+static void voice_surround_gains(const struct sdl_stream *stream, float left, float right,
+	float gains[2][MAXIMUM_OUTPUT_CHANNELS])
 {
 	float scale = stream->volume * master_volume;
 	unsigned long speaker;
@@ -634,6 +635,19 @@ static void voice_surround_gains(const struct sdl_stream *stream, float gains[2]
 			side = dot3(offset, right_axis);
 			ahead = dot3(offset, listener.front);
 		}
+		if (spatial_audio_enabled)
+		{
+			float pair[2];
+			float up = stream->mode == DS3DMODE_HEADRELATIVE ? offset[1] : dot3(offset, listener.top);
+			unsigned long right_channel = stream->channels == 2 ? 1 : 0;
+
+			surround_split(side, up, ahead, pair);
+			gains[0][0] = left * pair[0];
+			gains[0][4] = left * pair[1];
+			gains[right_channel][1] = right * pair[0];
+			gains[right_channel][5] = right * pair[1];
+			return;
+		}
 		horizontal = sqrtf(side * side + ahead * ahead);
 		distance = sqrtf(dot3(offset, offset));
 		if (horizontal <= 1.0e-4f)
@@ -648,8 +662,6 @@ static void voice_surround_gains(const struct sdl_stream *stream, float gains[2]
 		surround_pan(side, ahead, spread, gains[0]);
 		attenuation = distance_attenuation(stream, distance, listener.rolloff_factor) *
 			gain_from_millibels(stream->direct);
-		if (spatial_audio_enabled)
-			scale *= voice_level_ratio(2.0f * attenuation * stream->volume);
 		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
 		{
 			gains[0][speaker] *= attenuation;
@@ -1147,7 +1159,8 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	long width;
 	unsigned long frame;
 	/* (a stereo voice panned towards its sound: voice_gains) */
-	BOOL positioned = stream->channels == 2 && stream->stereo_positioned;
+	BOOL positioned = stream->channels == 2 && stream->stereo_positioned &&
+		!(spatial_audio_enabled && stream->has_3d && stream->mode != DS3DMODE_DISABLE);
 	BOOL use_ears = spatial_audio_enabled && stream->has_3d && stream->channels == 1 && stream->mode != DS3DMODE_DISABLE;
 	struct hrtf_parameters ears;
 	float direct_samples[MIX_CHUNK_FRAMES];
@@ -1196,7 +1209,7 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	}
 	stream->hrtf_active = use_ears;
 	if (surround)
-		voice_surround_gains(stream, target_surround);
+		voice_surround_gains(stream, target_left, target_right, target_surround);
 	if (!stream->gains_valid)
 	{
 		if (surround)
