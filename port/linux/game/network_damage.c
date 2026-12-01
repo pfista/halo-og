@@ -59,6 +59,10 @@ being hit looks and feels like on the clients).
 #include <math.h>
 
 /* damage.c's */
+boolean network_game_client_static_damage_supported(void);
+boolean network_game_server_static_damage_supported(long machine_index);
+void damage_replay_static(long object_index, struct damage_data *damage, short node_index, short region_index,
+	short material_index);
 void damage_replay_player_effect(long player_index, struct damage_data *damage, real total_damage);
 void damage_replay_aftermath(long object_index, struct damage_data *damage, unsigned long being_damaged_flags,
 	real shield_damage, real body_damage, real body_damage_multiplier, short body_part);
@@ -155,6 +159,7 @@ enum
 	_damage_event_player_effect,
 	_damage_event_aftermath,
 	_damage_event_kill,
+	_damage_event_static,
 };
 
 /* what a player's damage is, by how the game deals it (the shape of their
@@ -630,6 +635,19 @@ players' hits instead), the host all but its clients' players' (but for
 their reports); authorized: a client carrying out the host's word. Where it
 does not, what the damage would show is filled in (the damage is
 object_cause_damage's own). */
+#define STATIC_TARGET_TYPES (_object_mask_scenery | _object_mask_device)
+static boolean static_target(long object_index)
+{
+	return object_try_and_get_and_verify_type(object_index, STATIC_TARGET_TYPES) &&
+		(object_get_maximum_body_vitality(object_index, TRUE) > 0.0f ||
+			object_get_maximum_shield_vitality(object_index, TRUE) > 0.0f);
+}
+
+boolean network_damage_client_updates_static_shield(long object_index)
+{
+	return network_game_client_static_damage_supported() && static_target(object_index);
+}
+
 boolean network_damage_deals(
 	struct damage_data const *damage,
 	long object_index,
@@ -658,7 +676,8 @@ boolean network_damage_deals(
 			damage_replay_player_effect(unit->unit.player_index, &effect, 0.0f);
 		}
 		/* a hit of this machine's own player's, on the host's object */
-		if (distributed_player_is_local(damage->owner_player_index) && network_objects_client_has(object_index) &&
+		if (distributed_player_is_local(damage->owner_player_index) &&
+			(network_objects_client_has(object_index) || network_damage_client_updates_static_shield(object_index)) &&
 			damage_report_count < MAXIMUM_HIT_REPORTS_PER_TICK)
 		{
 			struct distributed_hit_report *report = &damage_reports[damage_report_count++];
@@ -761,20 +780,20 @@ void network_damage_aftermath(
 {
 	struct distributed_damage_event *event;
 	struct unit_datum *unit;
-	boolean kill;
+	boolean kill, scenery;
 
 	if (game_connection() != _game_connection_network_server)
 		return;
-	/* (units only: items and the like the objects' states place) */
 	unit = (struct unit_datum *)object_try_and_get_and_verify_type(object_index, _object_mask_unit);
-	if (!unit)
+	scenery = !unit && static_target(object_index);
+	if (!unit && !scenery)
 		return;
 	/* (the last events kept for killing blows: of a player's unit, whose
 	player the blow's aftermath has already taken from it, unit_died; or of
 	a biped no player's that was alive, an actor's: a body gibbed, or a
 	vehicle, whose riders the blow would kill again where it is replayed,
 	goes as other damage does) */
-	kill = TEST_FLAG(being_damaged_flags, _object_being_damaged_body_depleted_bit) &&
+	kill = unit && TEST_FLAG(being_damaged_flags, _object_being_damaged_body_depleted_bit) &&
 		(victim_player_index != NONE ||
 			(TEST_FLAG(_object_mask_biped, unit->object.type) &&
 				!TEST_FLAG(being_damaged_flags, _object_being_damaged_body_destroyed_bit)));
@@ -782,7 +801,7 @@ void network_damage_aftermath(
 		return;
 	event = &damage_events[damage_event_count++];
 	csmemset(event, 0, sizeof(*event));
-	event->kind = _damage_event_aftermath;
+	event->kind = scenery ? _damage_event_static : _damage_event_aftermath;
 	event->player_index = NO_PLAYER;
 	event->object_index = object_index;
 	distributed_damage_from_data(damage, &event->damage);
@@ -1967,6 +1986,8 @@ static boolean distributed_report_valid(
 		return FALSE;
 	target = (struct object_datum *)object_try_and_get_and_verify_type(report->object_index,
 		_object_mask_biped | _object_mask_vehicle | _object_mask_weapon | _object_mask_equipment);
+	if (!target && network_game_server_static_damage_supported(machine_index) && static_target(report->object_index))
+		target = object_get(report->object_index);
 	if (!target || !tag_index_is_group(report->damage.definition_index, DAMAGE_EFFECT_DEFINITION_TAG))
 		return FALSE;
 	/* numbers the game can take */
@@ -2276,7 +2297,8 @@ void network_damage_host_tick(
 
 		for (index = 0; index < damage_event_count; index++)
 		{
-			if (!distributed_event_goes_to(index, machine_index))
+			if ((damage_events[index].kind == _damage_event_static && !network_game_server_static_damage_supported(machine_index)) ||
+				!distributed_event_goes_to(index, machine_index))
 				continue;
 			message.events[count++] = damage_events[index];
 			if (count == limit)
@@ -2319,6 +2341,14 @@ void network_damage_handle_events(
 		damage_replayed_events++;
 		switch (event->kind)
 		{
+		case _damage_event_static:
+			if (distributed_object_index_valid(event->object_index) &&
+				network_damage_client_updates_static_shield(event->object_index) &&
+				distributed_damage_indices_valid(event->object_index, event->node_index, event->region_index,
+					event->material_index))
+				damage_replay_static(event->object_index, &damage, event->node_index, event->region_index,
+					event->material_index);
+			break;
 		case _damage_event_player_effect:
 		{
 			long player_index = distributed_player_from_byte(event->player_index);

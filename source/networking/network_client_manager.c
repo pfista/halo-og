@@ -1296,6 +1296,11 @@ void platform_show_message(char const *title, char const *message);
 /* One active client: retain the selected host's original-rule capability. */
 static boolean network_game_client_original_rules_host;
 
+boolean network_game_client_static_damage_supported(void)
+{
+	return (network_game_client_performance_host_capabilities & NETWORK_STATIC_DAMAGE_CAPABILITY) != 0;
+}
+
 static boolean network_game_client_receive_performance_capability(
 	struct network_game_client const *client,
 	byte const *packet,
@@ -3192,6 +3197,10 @@ static boolean network_game_client_idle_joining(
 					return FALSE;
 				network_performance_encode((byte *)capability, NETWORK_PERFORMANCE_CAPABILITY,
 					supported & 16383);
+				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))
+					return FALSE;
+				network_performance_encode((byte *)capability, NETWORK_PERFORMANCE_CAPABILITY,
+					supported & 32767);
 				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))
 					return FALSE;
 				network_performance_encode((byte *)capability, NETWORK_PERFORMANCE_CAPABILITY,

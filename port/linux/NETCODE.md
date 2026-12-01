@@ -1,5 +1,12 @@
 # Distributed netcode
 
+Hosts and clients that advertise scenery damage share hits on destructible map
+scenery and devices, including Rat Race’s energy shields. The host checks each
+reported hit and sends the accepted damage to participating clients. Each
+machine runs the shield’s stun and recharge timers locally. This uses the
+existing reliable damage event layout and an optional pre-join capability.
+Peers with an older capability set continue to use their existing damage rules.
+
 The Xbox game plays system link in lockstep: clients send their input to
 the host, the host sends every machine every player's input for each 30 Hz
 tick, and every machine simulates the whole game from them, waiting for

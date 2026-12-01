@@ -916,6 +916,12 @@ void network_game_server_performance_capability(
 			(word)(flags & NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES);
 }
 
+boolean network_game_server_static_damage_supported(long machine_index)
+{
+	return VALID_INDEX(machine_index, MAXIMUM_NETWORK_MACHINE_COUNT) &&
+		(network_game_server_performance_capabilities[machine_index] & NETWORK_STATIC_DAMAGE_CAPABILITY) != 0;
+}
+
 boolean network_game_server_performance_supported(
 	struct network_game_server_client_machine *machine,
 	unsigned flags)

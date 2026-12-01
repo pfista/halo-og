@@ -6,6 +6,8 @@
 #define NETWORK_PERFORMANCE_MESSAGE_TYPE 0xE0
 #define NETWORK_PERFORMANCE_MESSAGE_SIZE 16
 #define NETWORK_PERFORMANCE_VERSION 7
+#define NETWORK_STATIC_DAMAGE_VERSION 8
+#define NETWORK_STATIC_DAMAGE_CAPABILITY 32768u
 #define NETWORK_PERFORMANCE_SELF_AUDIO_VERSION 6
 #define NETWORK_PERFORMANCE_DOWNLOAD_WAIT_VERSION 5
 #define NETWORK_PERFORMANCE_GLOBAL_ARSENAL_VERSION 4
@@ -21,7 +23,7 @@
 #define NETWORK_PERFORMANCE_SELF_MOVEMENT_FLAG 4096
 #define NETWORK_PERFORMANCE_SELF_WEAPON_READY_FLAG 8192
 #define NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS 12288
-#define NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES 32767
+#define NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES 65535u
 #define NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG 16384
 #define NETWORK_PERFORMANCE_SILENT_MOVEMENT_FLAG 8
 #define NETWORK_PERFORMANCE_SILENT_WEAPON_READY_FLAG 16
@@ -49,6 +51,7 @@ static inline unsigned network_performance_runtime_supported_flags(
     if (queue_supported) flags |= NETWORK_PERFORMANCE_MATCH_RULE_FLAGS |
         NETWORK_PERFORMANCE_EXPANDED_WEAPONS_CAPABILITY | NETWORK_PERFORMANCE_GLOBAL_ARSENAL_CAPABILITY |
         NETWORK_PERFORMANCE_DOWNLOAD_WAIT_CAPABILITY | NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS;
+    if (!queue_supported) flags &= ~NETWORK_STATIC_DAMAGE_CAPABILITY;
     if (timer_audio_available) flags |= NETWORK_PERFORMANCE_TIMER_AUDIO_FLAG;
     return flags;
 }
@@ -123,7 +126,8 @@ static inline void network_performance_encode(unsigned char *message,
     message[3] = 1;
     message[8] = 'H'; message[9] = 'P'; message[10] = 'F'; message[11] = 'O';
     /* Use the earliest generation able to represent the flags. */
-    message[12] = flags >= NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG ? NETWORK_PERFORMANCE_VERSION :
+    message[12] = flags & NETWORK_STATIC_DAMAGE_CAPABILITY ? NETWORK_STATIC_DAMAGE_VERSION :
+        flags >= NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG ? NETWORK_PERFORMANCE_VERSION :
         flags > 4095 ? NETWORK_PERFORMANCE_SELF_AUDIO_VERSION :
         (flags > 2047 ? NETWORK_PERFORMANCE_DOWNLOAD_WAIT_VERSION :
         (flags > 1023 ? NETWORK_PERFORMANCE_GLOBAL_ARSENAL_VERSION :
@@ -156,7 +160,9 @@ static inline int network_performance_decode(unsigned char const *message,
           (message[12] == NETWORK_PERFORMANCE_SELF_AUDIO_VERSION &&
            message[15] >= 16 && message[15] <= 63) ||
           (message[12] == NETWORK_PERFORMANCE_VERSION &&
-           message[15] >= 64 && message[15] <= 127)))
+           message[15] >= 64 && message[15] <= 127) ||
+          (message[12] == NETWORK_STATIC_DAMAGE_VERSION &&
+           kind == NETWORK_PERFORMANCE_CAPABILITY && message[15] >= 128)))
         return 0;
     for (index = 4; index < 8; ++index)
         if (message[index] != 0) return 0;

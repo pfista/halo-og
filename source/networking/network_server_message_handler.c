@@ -738,6 +738,8 @@ static boolean network_game_server_send_performance_capability(
 #else
 	supported = network_performance_runtime_supported_flags(FALSE, FALSE);
 #endif
+	if (!network_game_server_performance_supported(machine, NETWORK_STATIC_DAMAGE_CAPABILITY))
+		supported &= ~NETWORK_STATIC_DAMAGE_CAPABILITY;
 	supported = network_performance_capability_for_peer(supported,
 		network_game_server_performance_supported(machine, _performance_option_hardcore),
 		network_game_server_performance_supported(machine, _performance_option_fiesta),

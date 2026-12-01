@@ -55,8 +55,8 @@ int main(void)
 
     assert(network_performance_runtime_supported_flags(0,0)==27);
     assert(network_performance_runtime_supported_flags(0,1)==31);
-    assert(network_performance_runtime_supported_flags(1,0)==32763);
-    assert(network_performance_runtime_supported_flags(1,1)==32767);
+    assert(network_performance_runtime_supported_flags(1,0)==65531);
+    assert(network_performance_runtime_supported_flags(1,1)==65535);
     assert(network_performance_capability_for_peer(1023,0,0,0,0,0,0,0,0)==63);
     assert(network_performance_capability_for_peer(1023,1,0,0,0,0,0,0,0)==127);
     assert(network_performance_capability_for_peer(1023,1,1,0,0,0,0,0,0)==255);
@@ -122,7 +122,8 @@ int main(void)
     assert(network_performance_can_join(12288, 16383));
     assert(!network_performance_can_join(16384, 16383));
     assert(network_performance_can_join(16384, 32767));
-    assert(!network_performance_can_join(32768, 65535));
+    assert(network_performance_can_join(NETWORK_STATIC_DAMAGE_CAPABILITY, 65535));
+    assert(!network_performance_can_join(NETWORK_STATIC_DAMAGE_CAPABILITY, 32767));
     /* The prior timer/marker client can still join those modes, but cannot
      * join or remain in a session where the host enables timer audio. */
     assert(network_performance_can_join(3, 3));
@@ -147,7 +148,7 @@ int main(void)
      * subset before current capabilities. The earlier v1 decoder has the
      * same packet format but rejects any payload flag outside mask 3. */
     {
-        const unsigned capabilities[] = {3, 7, 31, 63, 127, 255, 511, 1023, 2047, 4095, 16383, NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES};
+        const unsigned capabilities[] = {3, 7, 31, 63, 127, 255, 511, 1023, 2047, 4095, 16383, 32767, NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES};
         unsigned prior_host_support = 0, audio_host_support = 0, sound_host_support = 0;
         unsigned delay_host_support = 0, hardcore_host_support = 0, fiesta_host_support = 0, camo_host_support = 0, expanded_host_support = 0, global_host_support = 0, wait_host_support = 0, self_audio_host_support = 0, current_host_support = 0;
         for (index = 0; index < sizeof(capabilities) / sizeof(capabilities[0]); ++index) {
@@ -170,7 +171,7 @@ int main(void)
             sound_host_support == 31 && delay_host_support == 63 &&
             hardcore_host_support == 127 && fiesta_host_support == 255 &&
             camo_host_support == 511 && expanded_host_support == 1023 && global_host_support == 2047 &&
-            wait_host_support == 4095 && self_audio_host_support == 16383 && current_host_support == 32767);
+            wait_host_support == 4095 && self_audio_host_support == 16383 && current_host_support == 65535);
     }
 
     for (kind = NETWORK_PERFORMANCE_CAPABILITY; kind <= NETWORK_PERFORMANCE_SETTINGS; ++kind) {
@@ -227,8 +228,10 @@ int main(void)
                 assert(!expanded_decode(message, &decoded));
                 assert(!camo_decode(message, &decoded));
                 assert(!legacy_decode(message,255,&decoded));
-            } else {
+            } else if (flags <= 32767) {
                 assert(message[12] == 7 && message[15] >= 64 && message[15] <= 127);
+            } else {
+                assert(kind == NETWORK_PERFORMANCE_CAPABILITY && message[12] == 8 && message[15] >= 128);
             }
             /* Capability never grants host-setting authority, or vice versa. */
             assert(!network_performance_decode(message, sizeof(message), 3 - kind, &decoded));

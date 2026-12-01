@@ -156,7 +156,8 @@ static boolean distributed_damage_authorized;
 /* whether this machine runs objects' shields (their stun, recharge and
 overcharge): not a client of the distributed netcode, which has the host's
 (damage_set_network_state) */
-#define objects_update_shields() (!network_game_distributed_client())
+boolean network_damage_client_updates_static_shield(long object_index);
+#define objects_update_shields(index) (!network_game_distributed_client() || network_damage_client_updates_static_shield(index))
 
 /* ---------- constants */
 
@@ -1939,10 +1940,10 @@ void object_damage_update(
 				FLAG(_object_die_act_of_god_no_statistics_bit));
 	}
 
-	if (objects_update_shields())
+	if (objects_update_shields(object_index))
 		SET_FLAG(object->object.damage_flags, _object_shield_charging_bit, FALSE);
 	damage_flags = object->object.damage_flags;
-	if (objects_update_shields() &&
+	if (objects_update_shields(object_index) &&
 		object->object.maximum_shield_vitality > 0.f &&
 		!TEST_FLAG(damage_flags, _object_dead_bit))
 	{
@@ -2644,6 +2645,15 @@ void damage_replay_kill(
 	distributed_damage_authorized = TRUE;
 	object_cause_damage(damage, object_index, node_index, region_index, material_index, NULL);
 	distributed_damage_authorized = FALSE;
+}
+
+void damage_replay_static(long object_index, struct damage_data *damage, short node_index,
+	short region_index, short material_index)
+{
+	boolean previous = distributed_damage_authorized;
+	distributed_damage_authorized = TRUE;
+	object_cause_damage(damage, object_index, node_index, region_index, material_index, NULL);
+	distributed_damage_authorized = previous;
 }
 
 /* the host's: what damage_set_network_state takes */
