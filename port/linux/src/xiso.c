@@ -307,6 +307,47 @@ static int copy_file(struct xiso_image *image, const struct xiso_file *file, con
 	return 1;
 }
 
+static int maps_directory_index(const struct xiso_file *entries, int count)
+{
+	const char *locale = getenv("LC_ALL");
+	char preferred[] = "maps_en";
+	int index, best = count, best_rank = 0;
+
+	if (!locale || !*locale)
+		locale = getenv("LC_MESSAGES");
+	if (!locale || !*locale)
+		locale = getenv("LANG");
+	if (locale && locale[0] && locale[1] &&
+		(!locale[2] || locale[2] == '_' || locale[2] == '-' || locale[2] == '.' || locale[2] == '@'))
+	{
+		preferred[5] = locale[0];
+		preferred[6] = locale[1];
+	}
+	for (index = 0; index < count; index++)
+	{
+		const char *name = entries[index].name;
+		char candidate[] = "maps_xx";
+		int rank;
+		if (names_match(name, "maps"))
+			return index;
+		if (strlen(name) != 7)
+			continue;
+		candidate[5] = name[5];
+		candidate[6] = name[6];
+		if (!names_match(name, candidate) ||
+			!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", name[5]) ||
+			!strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", name[6]))
+			continue;
+		rank = names_match(name, preferred) ? 3 : names_match(name, "maps_en") ? 2 : 1;
+		if (rank > best_rank)
+		{
+			best = index;
+			best_rank = rank;
+		}
+	}
+	return best;
+}
+
 /* Both automatic discovery and extraction inspect the same file-system
 structure. The probe does not create directories or read/copy map payloads. */
 static int load_maps_directory(struct xiso_image *image, struct xiso_file *entries, int *entry_count)
@@ -330,8 +371,7 @@ static int load_maps_directory(struct xiso_image *image, struct xiso_file *entri
 		struct directory_walk walk = { table, root_size, entries, 0, MAXIMUM_FILES, 0, 1 };
 
 		walk_directory(&walk, 0, 0);
-		for (index = 0; index < walk.entry_count && !names_match(entries[index].name, "maps"); index++)
-			;
+		index = maps_directory_index(entries, walk.entry_count);
 		if (index == walk.entry_count)
 		{
 			fail(image, "The disc image has no maps folder: it is not a Halo disc.%s", NULL);

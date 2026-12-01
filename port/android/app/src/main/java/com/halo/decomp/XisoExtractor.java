@@ -9,6 +9,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Copies the maps folder out of an Xbox disc image (an "xiso", or a whole
@@ -206,9 +207,20 @@ final class XisoExtractor {
         List<Entry> directories = new ArrayList<>();
         walk(table, 0, 0, true, directories, new int[1]);
         Entry maps = null;
+        String preferred = "maps_" + Locale.getDefault().getLanguage();
+        int bestRank = 0;
         for (Entry entry : directories) {
-            if (entry.name.equalsIgnoreCase("maps"))
+            if (entry.name.equalsIgnoreCase("maps")) {
                 maps = entry;
+                break;
+            }
+            if (!entry.name.matches("(?i)maps_[a-z]{2}"))
+                continue;
+            int rank = entry.name.equalsIgnoreCase(preferred) ? 3 : entry.name.equalsIgnoreCase("maps_en") ? 2 : 1;
+            if (rank > bestRank) {
+                maps = entry;
+                bestRank = rank;
+            }
         }
         if (maps == null)
             throw new ExtractException("The disc image has no maps folder: it is not a Halo disc.");
