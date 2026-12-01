@@ -2342,6 +2342,7 @@ boolean network_game_server_accept_client_machine_into_game(
 						}
 					}
 				}
+				network_game_server_forget_datagram_endpoint(machine_index);
 				network_game_server_client_machine_addresses[machine_index] = address.address.long_words[0];
 				network_game_server_client_machine_join_times[machine_index] = system_milliseconds();
 			}
@@ -3464,6 +3465,27 @@ struct network_game_server_client_machine *network_game_server_get_client_machin
 	/* (none: a datagram from a machine not in the game, which is dropped
 	without a line in the log for each) */
 	return client_machine;
+}
+
+struct network_game_server_client_machine *network_game_server_get_remote_client_machine_at_address(
+	struct network_game_server *server,
+	unsigned long ip_address)
+{
+	long i;
+
+	for (i = 0; i < MAXIMUM_NETWORK_MACHINE_COUNT; i++)
+	{
+		struct network_game_server_client_machine *client_machine = &server->client_machines[i];
+
+		if (network_game_server_client_machine_addresses[i] == ip_address &&
+			network_game_server_client_machine_is_joined_to_game(server, client_machine) &&
+			!network_game_server_client_machine_is_local(server, client_machine))
+		{
+			return client_machine;
+		}
+	}
+
+	return network_game_server_get_client_machine_at_address(server, ip_address);
 }
 
 boolean network_game_server_game_can_start(
