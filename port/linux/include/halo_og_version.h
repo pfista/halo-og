@@ -10,7 +10,7 @@
  * they send each other or to the simulation, needs a new minor version before
  * 1.0 and a new major version after it. HALO_PORT_NETWORK_VERSION
  * (halo_port_limits.h) follows this version and enforces the rule in the game. */
-#define HALO_OG_VERSION "0.7.0"
+#define HALO_OG_VERSION "0.7.1"
 
 /* Historical reconstruction target, independent of the selected game data. */
 #define HALO_OG_ENGINE_BUILD_NUMBER "01.01.14.2342"
