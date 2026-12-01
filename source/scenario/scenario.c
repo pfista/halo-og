@@ -193,6 +193,7 @@ symbols in this file:
 #include "sound/sound_definitions.h"
 #include "sound/sound_manager.h"
 #include "structures/structure_bsp_definitions.h"
+#include "rasterizer/rasterizer.h"
 #include "units/units.h"
 
 /* ---------- constants */
@@ -1039,6 +1040,7 @@ boolean scenario_switch_structure_bsp(
 				struct collision_bsp);
 			scenario_globals->structure_bsp_index = structure_bsp_index;
 			global_structure_bsp_index = structure_bsp_index;
+			rasterizer_lights_reset_for_new_structure_bsp();
 
 			if (had_old_structure_bsp)
 			{

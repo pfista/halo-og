@@ -600,6 +600,14 @@ static real lens_flare_evaluate_corona_rotation_function(
 
 /* ---------- public code */
 
+void rasterizer_lights_reset_for_new_structure_bsp(void)
+{
+	memset(local_lens_flare_occlusion_test_results2, 0, sizeof(local_lens_flare_occlusion_test_results2));
+#ifdef HALO_GL_FLARE_OWNERSHIP
+	memset(lens_flare_occlusion_slots, 0, sizeof(lens_flare_occlusion_slots));
+#endif
+}
+
 void rasterizer_lights_reset_for_new_map(
 	void)
 {
@@ -607,11 +615,8 @@ void rasterizer_lights_reset_for_new_map(
 		local_lens_flare_occlusion_test_results,
 		0,
 		sizeof(local_lens_flare_occlusion_test_results));
-	memset(local_lens_flare_occlusion_test_results2, 0, sizeof(local_lens_flare_occlusion_test_results2));
+	rasterizer_lights_reset_for_new_structure_bsp();
 	local_lens_flare_count = 0;
-#ifdef HALO_GL_FLARE_OWNERSHIP
-	memset(lens_flare_occlusion_slots, 0, sizeof(lens_flare_occlusion_slots));
-#endif
 
 	return;
 }
