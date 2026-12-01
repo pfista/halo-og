@@ -126,6 +126,8 @@ symbols in this file:
 #include "game/players.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "render/teammate_view.h"
+int asset_quality_upres(void);
+struct bitmap_data *hud_hires_prompt_face(short button);
 #else
 #define teammate_view_hud_player_count local_player_count
 #endif
@@ -536,14 +538,27 @@ static void render_state_bitmap(
 	real scale;
 	point2d point;
 
-	if (icon->frame_rate)
-		frame_index = game_time_get() / icon->frame_rate;
-	hud_retrieve_bitmap_and_bounding_rect(
-		bitmap_group_index,
-		icon->sequence_index,
-		frame_index,
-		&bitmap,
-		&clip);
+	if (bitmap_group_index != NONE && icon->sequence_index >= 0 &&
+		icon->sequence_index < bitmap_group_get(bitmap_group_index)->sequences.count)
+	{
+		if (icon->frame_rate)
+			frame_index = game_time_get() / icon->frame_rate;
+		hud_retrieve_bitmap_and_bounding_rect(
+			bitmap_group_index, icon->sequence_index, frame_index, &bitmap, &clip);
+	}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (!bitmap && asset_quality_upres())
+	{
+		struct icon_hud_element_definition const *buttons = hud_globals->messaging.button_icons.address;
+		short button;
+		for (button = 0; buttons && button < 4 && button < hud_globals->messaging.button_icons.count; button++)
+			if (icon == &buttons[button])
+			{
+				bitmap = hud_hires_prompt_face(button);
+				break;
+			}
+	}
+#endif
 	if (bitmap && _texture_cache_bitmap_get_hardware_format(
 		(struct bitmap_data *)bitmap, FALSE, TRUE))
 	{

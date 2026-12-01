@@ -127,6 +127,21 @@ static boolean hud_hires_register_bitmap(
 
 /* ---------- public code */
 
+struct bitmap_data *hud_hires_prompt_face(short button)
+{
+	static char const *const tags[] = {
+		"ui\\shell\\bitmaps\\a_butn", "ui\\shell\\bitmaps\\b_butn",
+		"ui\\shell\\bitmaps\\x_butn", "ui\\shell\\bitmaps\\y_butn"
+	};
+	long record;
+	if (button < 0 || button >= 4)
+		return NULL;
+	for (record = 0; record < hires_bitmap_count; record++)
+		if (!csstrcasecmp(hud_hires_asset_tag(hires_bitmaps[record].asset), tags[button]))
+			return hires_bitmaps[record].bitmap;
+	return NULL;
+}
+
 void hud_hires_tags_loaded(
 	void)
 {
