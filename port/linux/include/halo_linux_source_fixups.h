@@ -12,6 +12,10 @@ the platform layer reads the display.interpolation setting */
 struct observer_result;
 struct render_camera;
 struct real_matrix4x3;
+union real_point3d;
+union real_vector3d;
+void render_interpolation_object_point(long object_index, union real_point3d *point);
+int render_interpolation_scope_forward(short player, union real_vector3d *forward);
 int halo_interpolation_enabled(void);
 /* how many times farther than on the Xbox models keep their detail and
 particles are drawn (display.detail_distance; port/linux/game/detail_distance.c) */

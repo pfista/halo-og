@@ -932,6 +932,7 @@ void hud_render_nav_points(
 						nav_point->reference_index,
 						&position,
 						&radius);
+					render_interpolation_object_point(nav_point->reference_index, &position);
 				}
 				break;
 

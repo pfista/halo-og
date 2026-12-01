@@ -656,7 +656,7 @@ short first_person_weapon_get_marker_by_name_render(
 	return 0;
 }
 
-void first_person_weapon_center_flashlight(
+boolean first_person_weapon_center_flashlight(
 	long unit_index,
 	real_point3d *position,
 	real_vector3d *forward,
@@ -683,11 +683,12 @@ void first_person_weapon_center_flashlight(
 				position->z= marker.matrix.position.z - marker.matrix.forward.k*0.5f;
 				*forward= marker.matrix.forward;
 				*up= marker.matrix.up;
+				return TRUE;
 			}
 		}
 	}
 
-	return;
+	return FALSE;
 }
 
 boolean first_person_weapon_adjust_light(

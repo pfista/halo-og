@@ -730,6 +730,24 @@ real_matrix4x3 *render_interpolation_object_node_matrices(long object_index)
 	return record->nodes + 2 * record->node_capacity;
 }
 
+void render_interpolation_object_point(long object_index, real_point3d *point)
+{
+	struct object_datum *object;
+	real_matrix4x3 const *drawn;
+	real_matrix4x3 const *simulated;
+
+	if (!interpolation_rendering || object_index == NONE)
+		return;
+	drawn = render_interpolation_object_node_matrices(object_index);
+	object = object_try_and_get(object_index);
+	if (!drawn || !object || object->object.node_matrices.size < (short)sizeof(real_matrix4x3))
+		return;
+	simulated = object_header_block_get(object_index, &object->object.node_matrices);
+	point->x += drawn[0].position.x - simulated[0].position.x;
+	point->y += drawn[0].position.y - simulated[0].position.y;
+	point->z += drawn[0].position.z - simulated[0].position.z;
+}
+
 /* ---------- corrections */
 
 /* the object (and what it carries) moved by the netcode from where it was,
@@ -850,14 +868,31 @@ static struct observer_result const *render_interpolation_direct_camera(
 #endif
 }
 
+/* The HUD draws after the window camera has been shaken. Keep the observer
+   direction selected for each split-screen window before that transform. */
+static real_vector3d scope_forward[MAXIMUM_LOCAL_PLAYERS];
+static boolean scope_forward_valid[MAXIMUM_LOCAL_PLAYERS];
+
+int render_interpolation_scope_forward(short player, real_vector3d *forward)
+{
+	if (!interpolation_rendering || player < 0 || player >= MAXIMUM_LOCAL_PLAYERS || !scope_forward_valid[player])
+		return 0;
+	*forward = scope_forward[player];
+	return 1;
+}
+
 struct observer_result const *render_interpolation_camera(
 	short local_player_index,
 	struct observer_result const *observer)
 {
 	if (local_player_index < 0 || local_player_index >= MAXIMUM_LOCAL_PLAYERS)
 		return observer;
-	return render_interpolation_direct_camera(local_player_index,
+	observer = render_interpolation_direct_camera(local_player_index,
 		render_interpolation_blended_camera(local_player_index, observer));
+	scope_forward_valid[local_player_index] = observer != NULL;
+	if (observer)
+		scope_forward[local_player_index] = observer->forward;
+	return observer;
 }
 
 static struct observer_result const *render_interpolation_blended_camera(

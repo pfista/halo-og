@@ -735,7 +735,8 @@ static void hud_draw_multitexture_overlay(
 				real_vector3d direction;
 				real_euler_angles2d angles;
 
-				unit_get_aiming_vector(unit_index, &direction);
+				if (!render_interpolation_scope_forward(local_player_index, &direction))
+					unit_get_aiming_vector(unit_index, &direction);
 				euler_angles2d_from_vector3d(&angles, &direction);
 				source_value = angles.pitch;
 			}

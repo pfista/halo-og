@@ -999,11 +999,34 @@ void lights_preprocess_scene(
 							definition->flags,
 							_light_definition_is_first_person_flashlight_bit))
 						{
-							first_person_weapon_center_flashlight(
+							boolean centered = first_person_weapon_center_flashlight(
 								light->object_index,
 								&light_parameters.position,
 								&light_parameters.forward,
 								&light_parameters.up);
+
+							/* port: a beam not on a first-person weapon
+							(another player's, or your own with no weapon in
+							hand), from the marker on the pose the frame draws
+							(render_interpolation.c): the light's own place is
+							the tick's, so it stepped at 30 a second while the
+							view moved every frame */
+							if (!centered && halo_interpolation_enabled())
+							{
+								struct object_marker markers[1];
+
+								if (object_get_marker_by_name(
+									light->object_index,
+									object_get_attachment_marker_name(light->object_index,
+										light->attachment_marker_index),
+									markers,
+									1) > 0)
+								{
+									light_parameters.position = markers[0].matrix.position;
+									light_parameters.forward = markers[0].matrix.forward;
+									light_parameters.up = markers[0].matrix.up;
+								}
+							}
 							adjusted = TRUE;
 						}
 						else if (object->object.type == _object_type_weapon
