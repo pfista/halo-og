@@ -20,12 +20,12 @@ To build:
   compiler.
 - The 32-bit glibc development files: `lib32-glibc` on Arch Linux,
   `gcc-multilib` and `libc6-dev-i386` on Debian and Ubuntu.
-- For raw mouse input on X11, install the 32-bit XInput library (Arch: `lib32-libxi`, Debian: `libxi6:i386`).
 - The 32-bit SDL3: `lib32-sdl3` on Arch Linux, `libsdl3-dev:i386` on Debian
   and Ubuntu.
 
 To start the game:
 
+- For raw mouse input on X11, install `lib32-libxi` on Arch or `libxi6:i386` on Debian. Without XInput2, Halo OG holds the pointer inside the focused game window and recenters it during mouse look. Menus still use the pointer normally.
 - The 32-bit OpenGL libraries (`lib32-mesa`).
 - The 32-bit PipeWire or PulseAudio client libraries (`lib32-pipewire` or
   `lib32-libpulse`).
