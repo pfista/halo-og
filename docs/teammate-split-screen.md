@@ -16,10 +16,11 @@ that target while it remains valid. Machines with multiple local controllers
 retain their existing player ownership and local split-screen layout.
 
 The remote prototype's scoreboard and menu now compose over the complete canvas
-after both views and their divider. In actual-controller split screen, a single
-owned menu is centered over the complete display with a shared dim. If multiple
-controllers open menus together, each menu keeps its owner's pane position;
-shared dialogs render once above them. Controller ownership stays with each
+after both views and their divider. In actual-controller split screen, a half-
+or quarter-screen pause page is centered in its owner's pane, with the dim
+covering that pane. A single full-size menu is centered over the display.
+If multiple controllers open menus together, each menu uses its owner's pane.
+Shared dialogs render once above them. Controller ownership stays with each
 existing widget tree. Actual-controller scoreboards stay in their player panes.
 
 These layout and overlay edits were included in the successful dual-renderer

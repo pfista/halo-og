@@ -1438,6 +1438,9 @@ static void widget_instance_render_column_list(
 	rectangle2d *clip_rect,
 	point2d offset,
 	boolean focus);
+/* Horizontal margins of the current controller's 320- or 640-column menu. */
+static short split_menu_left_margin, split_menu_right_margin, split_menu_design_width;
+
 static void widget_instance_render_recursive(
 	struct widget_instance *widget,
 	rectangle2d *clip_rect,
@@ -6162,6 +6165,10 @@ static void widget_instance_render_recursive(
 			bounds.x1 >= 640 && bounds.y1 >= 480 &&
 			bitmap->width <= 16 &&
 			halo_screen_width() > 640;
+		boolean pane_dim = split_menu_design_width && bounds.x0 == 0 && bounds.y0 == 0 &&
+			bounds.x1 == split_menu_design_width && bounds.y1 == 240 && bitmap->width <= 16;
+		if (split_menu_design_width)
+			widen_to_screen = FALSE;
 
 		if (use_nifty_plasma_fx)
 		{
@@ -6170,7 +6177,12 @@ static void widget_instance_render_recursive(
 			ui_plasma_effect_color.green = 0.05f;
 			ui_plasma_effect_color.blue = 0.05f;
 		}
-		if (widen_to_screen)
+		if (pane_dim)
+		{
+			bounds.x0 -= split_menu_left_margin;
+			bounds.x1 += split_menu_right_margin;
+		}
+		else if (widen_to_screen)
 		{
 			long extra = (halo_screen_width() - 640) / 2;
 			bounds.x0 -= (short)extra;
@@ -6573,7 +6585,9 @@ void render_ui_widgets_fullscreen(
 			bounds.x0 = bounds.y0 = 0;
 			bounds.x1 = canvas_width;
 			bounds.y1 = canvas_height;
-			if (!shared && owner_count > 1)
+			if (!shared && (owner_count > 1 ||
+				(local_player_count() > 1 && definition->bounds.y0 == 0 && definition->bounds.y1 == 240 &&
+				 definition->bounds.x0 == 0 && (definition->bounds.x1 == 320 || definition->bounds.x1 == 640))))
 			{
 				rectangle2d viewport, safe_bounds;
 				short local_index, pane = 0;
@@ -6588,6 +6602,15 @@ void render_ui_widgets_fullscreen(
 				offset.y = viewport.y0 - window_bounds->y0;
 				bounds.x1 = viewport.x1 - viewport.x0;
 				bounds.y1 = viewport.y1 - viewport.y0;
+				/* The compositor already adds the fullscreen centering offset.
+				   Replace it with this pane's own margins, keeping its dim
+				   and clipping edges at the pane boundaries. */
+				split_menu_design_width = bounds.x1 < canvas_width ? 320 : 640;
+				split_menu_left_margin = MAX(0, bounds.x1 - split_menu_design_width) / 2;
+				split_menu_right_margin = MAX(0, bounds.x1 - split_menu_design_width) - split_menu_left_margin;
+				offset.x += split_menu_left_margin - (halo_screen_width() - 640) / 2;
+				bounds.x0 -= split_menu_left_margin;
+				bounds.x1 -= split_menu_left_margin;
 			}
 			else if (!shared)
 			{
@@ -6616,6 +6639,7 @@ void render_ui_widgets_fullscreen(
 			ui_mouse_noting_targets = widget->local_player_index == NONE ||
 				widget->local_player_index == 0;
 			widget_instance_render_recursive(widget, &bounds, offset, TRUE, FALSE);
+			split_menu_design_width = 0;
 			ui_mouse_noting_targets = FALSE;
 		}
 	}
