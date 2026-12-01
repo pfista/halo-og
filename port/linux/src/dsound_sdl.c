@@ -1402,8 +1402,17 @@ static void audio_start(void)
 		the menus' music broke up, which 1024 does not (about 21 ms at 48 kHz,
 		11 ms more than 512) */
 		SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "1024");
-#else
+#elif defined(HALO_IOS)
 		SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+#else
+		{
+			long frames = config_integer("audio.buffer_frames");
+			char value[16];
+			if (frames < 64) frames = 64;
+			if (frames > 8192) frames = 8192;
+			snprintf(value, sizeof(value), "%ld", frames);
+			SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, value);
+		}
 #endif
 		audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_callback, NULL);
 		if (audio_stream)

@@ -175,6 +175,8 @@ static const struct config_setting config_settings[] =
 	{ "audio.muffling", _config_boolean, "false", "HALO_MUFFLING", _environment_value, _platform_all,
 		"Dull a sound that is behind a wall as well as making it quieter.\n"
 		"false, the default, only makes it quieter, as before." },
+	{ "audio.buffer_frames", _config_integer, "512", NULL, _environment_value, _platform_desktop,
+		"Desktop playback buffer in sample frames (64 to 8192)." },
 	{ "audio.resampler", _config_string, "\"sinc\"", "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
 		"How sounds are converted to the output's sample rate: \"sinc\" (the\n"
 		"default) for band-limited interpolation, or \"linear\" for the\n"

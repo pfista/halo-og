@@ -191,6 +191,7 @@ are read when the game starts and again whenever an audio page is accepted.
 
 | Config key | Default | Meaning |
 | --- | --- | --- |
+| `audio.buffer_frames` | `512` | Desktop playback buffer in frames, applied at startup. Increase it if audio cuts out. Range 64–8192. |
 | `audio.resampler` | `"sinc"` | How sounds are converted to the output's rate. `"sinc"` is band-limited. `"linear"` is the conversion up to 0.7.0: brighter, and gritty on 22 kHz voices. |
 | `audio.reverb` | `false` | Reverberate sounds in the world as the map's sound environment says. The Xbox ran such a reverb; this one is a model, not a measurement of it. |
 | `audio.muffling` | `false` | Dull a sound that is behind a wall as well as making it quieter. Off, it is only quieter, as up to 0.7.0. |
