@@ -603,6 +603,7 @@ static long distributed_game_state_time;
 /* the latest tick of each kind of unreliable message had from each sender
 (a machine, or the host), NONE for none */
 static long distributed_received_times[MAXIMUM_SENDERS][NUMBER_OF_DISTRIBUTED_MESSAGES];
+static long distributed_sender_times[MAXIMUM_SENDERS];
 /* the host: each client machine's clock, measured (CLIENT_CLOCK_WINDOW_MILLISECONDS):
 its latest tick, and its tick and the host's time as the window began
 (NONE: none begun); how many windows in a row it went fast, and whether
@@ -1367,6 +1368,7 @@ static boolean distributed_machine_loaded(
 		sizeof(distributed_machine_players[machine_index]));
 	for (type = 0; type < NUMBER_OF_DISTRIBUTED_MESSAGES; type++)
 		distributed_received_times[machine_index][type] = NONE;
+	distributed_sender_times[machine_index] = NONE;
 	csmemset(&distributed_round_trips[machine_index], 0, sizeof(distributed_round_trips[machine_index]));
 	csmemset(distributed_viewers[machine_index], 0, sizeof(distributed_viewers[machine_index]));
 	csmemset(&distributed_client_clocks[machine_index], 0, sizeof(distributed_client_clocks[machine_index]));
@@ -3416,6 +3418,7 @@ void network_distributed_new_game(
 		distributed_batches[sender].size = 0;
 		for (type = 0; type < NUMBER_OF_DISTRIBUTED_MESSAGES; type++)
 			distributed_received_times[sender][type] = NONE;
+		distributed_sender_times[sender] = NONE;
 	}
 	for (player_index = 0; player_index < MAXIMUM_TRACKED_PLAYERS; player_index++)
 	{
@@ -3505,6 +3508,32 @@ void network_distributed_tick(
 	distributed_batches_flush();
 	distributed_machines.in_tick = FALSE;
 	distributed_machines.valid = FALSE;
+}
+
+/* Datagrams can arrive out of order. Only the peer's own stream can reset
+   a clock by more than the connection's fifteen-second silence window. */
+static boolean distributed_accept_sender_time(short sender, long tick, boolean reliable)
+{
+	long latest = distributed_sender_times[sender];
+	if (latest != NONE)
+	{
+		unsigned long distance = tick >= latest ? (unsigned long)tick - (unsigned long)latest :
+			(unsigned long)latest - (unsigned long)tick;
+		if (distance > 15 * TICKS_PER_SECOND)
+		{
+			short type;
+			if (!reliable)
+				return FALSE;
+			for (type = 0; type < NUMBER_OF_DISTRIBUTED_MESSAGES; type++)
+				distributed_received_times[sender][type] = NONE;
+			if (sender == HOST_SENDER)
+				distributed_host_time = tick;
+		}
+		else if (tick <= latest)
+			return TRUE;
+	}
+	distributed_sender_times[sender] = tick;
+	return TRUE;
 }
 
 /* whether an unreliable message of the kind is older than one had already
@@ -3919,7 +3948,8 @@ host, NONE on a client */
 void network_distributed_handle_message(
 	long machine_index,
 	word const *message,
-	word size)
+	word size,
+	boolean reliable)
 {
 	struct distributed_message_header header;
 	void const *entries = (byte const *)message + sizeof(header);
@@ -3927,7 +3957,8 @@ void network_distributed_handle_message(
 	word entry_size;
 
 	/* (none between games: loading, or in the menus) */
-	if (size < sizeof(header) || !game_in_progress())
+	if ((machine_index != NONE && (machine_index < 0 || machine_index >= HALO_PORT_MAXIMUM_NETWORK_MACHINES)) ||
+		size < sizeof(header) || !game_in_progress())
 		return;
 	csmemcpy(&header, message, sizeof(header));
 	/* a tick's messages in one: each as if it came alone */
@@ -3952,7 +3983,7 @@ void network_distributed_handle_message(
 			offset += length;
 			/* (no batch in a batch) */
 			if (((struct distributed_message_header const *)buffer)->type != _distributed_message_batch)
-				network_distributed_handle_message(machine_index, buffer, (word)(sizeof(message_header) + length));
+				network_distributed_handle_message(machine_index, buffer, (word)(sizeof(message_header) + length), reliable);
 		}
 		return;
 	}
@@ -3986,24 +4017,28 @@ void network_distributed_handle_message(
 	/* (each kind from the host, or from a client) */
 	switch (header.type)
 	{
-	case _distributed_message_player_prediction:
 	case _distributed_message_client_ready:
 	case _distributed_message_client_identity:
 	case _distributed_message_hit_reports:
+		if (!reliable)
+			return;
+		/* fall through */
+	case _distributed_message_player_prediction:
 	case _distributed_message_vehicle_prediction:
 	case _distributed_message_player_inputs:
 		if (machine_index == NONE || game_connection() != _game_connection_network_server)
 			return;
 		break;
 	default:
-		if (game_connection() != _game_connection_network_client)
+		if (machine_index != NONE || game_connection() != _game_connection_network_client)
 			return;
-		/* (the host's latest tick, which this client's input messages tell
-		it back) */
-		if (distributed_host_time == NONE || header.game_time > distributed_host_time)
-			distributed_host_time = header.game_time;
 		break;
 	}
+	if (!distributed_accept_sender_time(machine_index == NONE ? HOST_SENDER : (short)machine_index,
+		header.game_time, reliable))
+		return;
+	if (machine_index == NONE && (distributed_host_time == NONE || header.game_time > distributed_host_time))
+		distributed_host_time = header.game_time;
 	if (distributed_message_stale(machine_index, &header))
 		return;
 	/* (the host: a client's clock, by its messages' ticks; and its players'

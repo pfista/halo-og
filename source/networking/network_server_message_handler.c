@@ -276,7 +276,7 @@ symbols in this file:
 #include "cseries/cseries_windows.h"
 
 /* port/linux/game/network_distributed.c's */
-void network_distributed_handle_message(long machine_index, word const *message, word size);
+void network_distributed_handle_message(long machine_index, word const *message, word size, boolean reliable);
 
 /* ---------- constants */
 
@@ -1416,7 +1416,7 @@ boolean network_game_server_handle_client_message(
 					long machine_index;
 
 					network_game_server_get_client_machine(server, machine, &machine_index);
-					network_distributed_handle_message(machine_index, message, message_buffer_size);
+					network_distributed_handle_message(machine_index, message, message_buffer_size, TRUE);
 				}
 				break;
 			}
@@ -1624,7 +1624,7 @@ boolean network_game_server_handle_datagram(
 								network_game_server_get_client_connection(client_machine);
 							network_distributed_return_addresses[machine_index].address = *source_address;
 						}
-						network_distributed_handle_message(machine_index, message, datagram_size);
+						network_distributed_handle_message(machine_index, message, datagram_size, FALSE);
 					}
 				}
 				break;

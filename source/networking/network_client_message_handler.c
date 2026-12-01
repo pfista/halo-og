@@ -202,7 +202,7 @@ symbols in this file:
 #include "networking/network_messages.h"
 
 /* port/linux/game/network_distributed.c's */
-void network_distributed_handle_message(long machine_index, word const *message, word size);
+void network_distributed_handle_message(long machine_index, word const *message, word size, boolean reliable);
 
 /* ---------- constants */
 
@@ -456,7 +456,8 @@ boolean network_game_client_handle_message(
 	struct network_game_client *client,
 	word *message,
 	short message_size,
-	struct transport_address *source_address)
+	struct transport_address *source_address,
+	boolean reliable)
 {
 	boolean result = TRUE;
 	word message_type;
@@ -695,7 +696,7 @@ boolean network_game_client_handle_message(
 				address */
 				if (network_game_client_address_matches_server(client, source_address))
 				{
-					network_distributed_handle_message(NONE, message, message_size);
+					network_distributed_handle_message(NONE, message, message_size, reliable);
 				}
 				else
 				{

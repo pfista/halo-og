@@ -2848,7 +2848,7 @@ static boolean network_game_client_process_incoming_messages(
 			client,
 			message_packet,
 			message_packet_size,
-			&source_address)))
+			&source_address, reliable)))
 		{
 			network_event("network_game_client_handle_message() failed in network_game_client_process_incoming_messages()");
 		}

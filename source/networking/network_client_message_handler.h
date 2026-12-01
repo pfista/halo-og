@@ -23,7 +23,8 @@ boolean network_game_client_handle_message(
 	struct network_game_client *client,
 	word *message,
 	short message_size,
-	struct transport_address *source_address);
+	struct transport_address *source_address,
+	boolean reliable);
 
 /* ---------- globals */
 
