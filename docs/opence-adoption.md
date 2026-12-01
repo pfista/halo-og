@@ -141,6 +141,8 @@ an Android emulator (`db44dba83`, `7809af086`, `20861c06d`, `d2256722c`,
 these helps them. The first four were built and are kept on the branch
 `t3/opence-platform-fixes`.
 
+Selected after 0.7.1: remote vehicle light state (CC0, `767a4edb0`).
+
 Not in, all CC0:
 
 - A health bar fix that reads segment thresholds from a texture channel of
@@ -148,9 +150,6 @@ Not in, all CC0:
   Upres health bar lights the right segments; what the fix would remove is a
   faint speck beside the bar at some values, at the price of new shader text
   on both renderers.
-- Vehicles' lights sent between machines (`767a4edb0`). A 0.7.0 game ignores
-  the two added bits, so it could ship in a patch, but it reaches only
-  vehicles' lights and the game turns those off in larger games.
 - Twelve changes to simulation or to what machines send, which wait for 0.8
   (`08d91f82f`, `1860a9481`, `a2166da35`, `fd7f2d30b`, `102e09343`,
   `8b5671b16`, `70a28f42e`, `f90a8f3bf`, `cdfb64e83`, `3f6c0c37a`,

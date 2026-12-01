@@ -6,6 +6,11 @@ features extend that baseline without replacing its rules.
 
 ## Upstream integration
 
+After 0.7.1, the CC0 vehicle light fix (`767a4edb0`) uses two spare state
+flags to recover the host’s lights after a missed toggle. Local drivers keep
+control. The receiver fixture covers older hosts and local input. A live
+mixed-version match remains to be checked.
+
 The full cybersecurity baseline is `c55e4e2b` (build 64), integrated as
 `aabe44417431c36e46aaa385a69a89a3c9d685c0`. Selective protocol additions are
 v10 (`d1c7243cb20eab4488efa1266e259b1f4d5240f6`, local

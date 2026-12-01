@@ -66,7 +66,9 @@ enum { _object_mask_item=FLAG(_object_type_equipment)|FLAG(_object_type_weapon),
        _object_mask_unit=FLAG(_object_type_vehicle)|FLAG(_object_type_biped), _object_mask_all=15 };
 enum { _object_at_rest_bit, _object_connected_to_map_bit, _object_dead_bit, _object_on_ground_bit };
 enum { _distributed_object_carried_bit, _distributed_object_at_rest_bit,
-       _distributed_object_dead_bit, _distributed_object_predicted_bit };
+       _distributed_object_dead_bit, _distributed_object_predicted_bit,
+       _distributed_object_light_sent_bit, _distributed_object_light_on_bit };
+enum { _unit_integrated_light_on_bit };
 enum { _item_attached_to_unit_bit, _item_on_structure_bit, _item_on_object_bit };
 enum { _equipment_powerup_none, _equipment_powerup_double_speed, _equipment_powerup_overshield,
        _equipment_powerup_active_camouflage, _equipment_powerup_full_spectrum_vision,
@@ -78,7 +80,7 @@ struct object_datum { long definition_index; struct object_fields object; };
 struct item_datum { long definition_index; struct object_fields object;
     struct { unsigned flags; short rested_surface_index,bsp_index; long item_on_rest_object_index;
              real_point3d item_rest_object_offset; } item; };
-struct unit_datum { struct { long driver_object_index,player_index; byte grenade_counts[2]; } unit; };
+struct unit_datum { struct { long driver_object_index,player_index; byte grenade_counts[2]; unsigned flags; } unit; };
 struct object_definition { struct { struct { long index; } model; short type; } object; };
 struct equipment_definition { struct { short powerup_type; } equipment; };
 struct model_region { struct { int count; } permutations; };
@@ -96,7 +98,7 @@ static struct datum_header headers[MAXIMUM_TRACKED_OBJECTS];
 static struct { long maximum_count,size; void *data; } header_data={64,sizeof(struct datum_header),headers}, *object_header_data=&header_data;
 static struct item_datum storage;
 static struct object_datum *const object=(struct object_datum *)&storage;
-static struct unit_datum unit={{NONE,NONE,{0,0}}};
+static struct unit_datum unit={{NONE,NONE,{0,0},0}};
 static struct object_definition definition={.object.model.index=NONE,.object.type=_object_type_equipment};
 static struct equipment_definition equipment={{_equipment_powerup_active_camouflage}};
 static struct model model;
@@ -129,7 +131,7 @@ static void distributed_body_set_at_rest(long i,boolean at_rest) { (void)i;(void
 static void *object_try_and_get_and_verify_type(long i,int mask) { (void)mask;return object_try_and_get(i); }
 static void distributed_object_state_unpack(struct distributed_object_state const *state,real_vector3d *f,
     real_vector3d *u,real_vector3d *v,real_vector3d *a) { *f=state->forward;*u=state->up;*v=state->translational_velocity;*a=state->angular_velocity; }
-static boolean distributed_player_is_local(long i) { (void)i;return FALSE; }
+static boolean distributed_player_is_local(long i) { return i==3; }
 static boolean distributed_client_correct_own_vehicle(long i,long p,struct distributed_object_state const *s) { (void)i;(void)p;(void)s;return FALSE; }
 static boolean distributed_client_own_object(long i) { (void)i;return FALSE; }
 static void distributed_count_correction(void) { corrections++; }
@@ -206,6 +208,7 @@ class ExperimentalPowerupSyncTests(unittest.TestCase):
             "static void distributed_client_powerup_sync_rest(\n",
             "static void distributed_client_powerup_sync_correct_support(\n",
             "static void distributed_client_apply_change(\n", "static void distributed_client_create(\n",
+            "static boolean distributed_unit_driven_here(\n",
             "void network_objects_handle_states(\n"))
         tests = r'''
 static void contacts(void) {
@@ -315,6 +318,23 @@ int main(void) {
         struct item_datum before=storage;network_objects_handle_states(&s,1);
         assert(!memcmp(&storage,&before,sizeof(storage)) && moves==0 && corrections==0 && reconnects==0);
     }
+    reset(0,_equipment_powerup_none,1);
+    object->object.type=_object_type_vehicle;
+    struct distributed_object_state light=state(0);
+    light.flags=FLAG(_distributed_object_light_sent_bit)|FLAG(_distributed_object_light_on_bit);
+    network_objects_handle_states(&light,1);
+    assert(TEST_FLAG(unit.unit.flags,_unit_integrated_light_on_bit));
+    light.flags=0; /* An older host supplies no light state. */
+    network_objects_handle_states(&light,1);
+    assert(TEST_FLAG(unit.unit.flags,_unit_integrated_light_on_bit));
+    light.flags=FLAG(_distributed_object_light_sent_bit);
+    unit.unit.driver_object_index=OBJECT_INDEX;
+    unit.unit.player_index=3;
+    network_objects_handle_states(&light,1);
+    assert(TEST_FLAG(unit.unit.flags,_unit_integrated_light_on_bit));
+    unit.unit.player_index=NONE;
+    network_objects_handle_states(&light,1);
+    assert(!TEST_FLAG(unit.unit.flags,_unit_integrated_light_on_bit));
     /* Some dead biped tags destroy the new/reused object during the existing
        damage callback. Optional equipment detection must tolerate that deletion. */
     for(int experimental=0;experimental<=1;experimental++) for(int reused=0;reused<=1;reused++) {
