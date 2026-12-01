@@ -205,6 +205,10 @@ static const struct config_setting config_settings[] =
 		"slowed and dragged along by a target. The last of the mouse and the\n"
 		"controller look axes to move decides. The bullets' autoaim (bent toward the\n"
 		"target) stays either way." },
+#if defined(__linux__) && !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+	{ "input.playstation_kernel_driver", _config_boolean, "false", NULL, _environment_value, _platform_desktop,
+		"Use available Linux kernel PlayStation controller drivers at startup." },
+#endif
 	{ "input.left_stick_deadzone", _config_integer, "9000", NULL, _environment_value, _platform_all,
 		"Left-stick axial dead zone, 0 to 16000 in the signed stick range.\n"
 		"9000 preserves the original Xbox filter; in-game Controller settings\n"
