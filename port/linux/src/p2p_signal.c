@@ -426,8 +426,12 @@ static void broker_sync_topics(struct broker *broker)
 			continue;
 		if (had[index][0])
 			broker_topic(broker, had[index], 0);
+		if (broker->state != _broker_ready)
+			return;
 		if (wanted[index][0])
 			broker_topic(broker, wanted[index], 1);
+		if (broker->state != _broker_ready)
+			return;
 		strcpy(had[index], wanted[index]);
 	}
 }
