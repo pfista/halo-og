@@ -40,6 +40,11 @@ Conventions carried over from the Xbox:
 #include <string.h>
 #include <time.h>
 
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+#define HALO_GL_PROGRAM_CACHE 1
+#include "gl_program_cache.inc"
+#endif
+
 /* Development-only shader corpus capture. The stable renderer has no capture
 code or file I/O unless this is explicitly enabled in its guest compile flags.
 The existing debug.gpu_trace_frame setting selects the frame to capture. */
@@ -1049,6 +1054,10 @@ static GLuint compile_shader(GLenum type, const char *source, const char *what)
 		glDeleteShader(shader);
 		return 0;
 	}
+#ifdef HALO_GL_PROGRAM_CACHE
+	if (program_cache.enabled)
+		shader_hash_set(shader, source);
+#endif
 	return shader;
 }
 
@@ -1436,6 +1445,9 @@ static void gl_initialize(void)
 	debug_settings.dump_shaders = *config_string("debug.gpu_dump_shaders") ?
 		config_string("debug.gpu_dump_shaders") : NULL;
 	debug_settings.statistics = config_boolean("debug.gpu_stats");
+#ifdef HALO_GL_PROGRAM_CACHE
+	program_cache_initialize();
+#endif
 #if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
 	{
 		long queued = config_integer("display.frames_in_flight");
@@ -2622,19 +2634,36 @@ static struct program_entry *program_get(GLuint vertex_shader, GLuint fragment_s
 	if (!vertex_shader || !fragment_shader)
 		return NULL;
 
-	entry->program = glCreateProgram();
-	glAttachShader(entry->program, vertex_shader);
-	glAttachShader(entry->program, fragment_shader);
-	glLinkProgram(entry->program);
-	glGetProgramiv(entry->program, GL_LINK_STATUS, &status);
-	if (!status)
+#ifdef HALO_GL_PROGRAM_CACHE
+	entry->program = program_cache_load(shader_hash(vertex_shader), shader_hash(fragment_shader));
+#endif
+	if (!entry->program)
 	{
-		char log[4096];
+		entry->program = glCreateProgram();
+		glAttachShader(entry->program, vertex_shader);
+		glAttachShader(entry->program, fragment_shader);
+#ifdef HALO_GL_PROGRAM_CACHE
+		if (program_cache.enabled)
+			glProgramParameteri(entry->program, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+#endif
+		glLinkProgram(entry->program);
+		glGetProgramiv(entry->program, GL_LINK_STATUS, &status);
+		if (!status)
+		{
+			char log[4096];
 
-		glGetProgramInfoLog(entry->program, sizeof(log), NULL, log);
-		platform_log("cannot link a shader program: %s", log);
-		entry->program = 0;
-		return NULL;
+			glGetProgramInfoLog(entry->program, sizeof(log), NULL, log);
+			platform_log("cannot link a shader program: %s", log);
+#ifdef HALO_GL_PROGRAM_CACHE
+			glDeleteProgram(entry->program);
+#endif
+			entry->program = 0;
+			return NULL;
+		}
+#ifdef HALO_GL_PROGRAM_CACHE
+		program_cache.linked++;
+		program_cache_store(entry->program, shader_hash(vertex_shader), shader_hash(fragment_shader));
+#endif
 	}
 	state_program(entry->program);
 	entry->constants = glGetUniformLocation(entry->program, "c");
@@ -5176,6 +5205,11 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 			stats.mirrored_bytes / stats.presents / 1024, stats.streamed_bytes / stats.presents / 1024,
 			stats.texture_uploads, stats.texture_source_bytes / 1024, stats.most_draws,
 			stats.longest_frame_ns / 1000000.0);
+#ifdef HALO_GL_PROGRAM_CACHE
+		if (program_cache.enabled)
+			platform_log("GL programs this run: %lu cached, %lu linked, %lu written, %lu cache entries refused",
+				program_cache.loaded, program_cache.linked, program_cache.written, program_cache.refused);
+#endif
 		memset(&stats, 0, sizeof(stats));
 	}
 	platform_pump_events();

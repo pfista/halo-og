@@ -292,6 +292,13 @@ Window size remains independent: drag the window edge or change
 `display.window_scale` for its initial size. Native follows drawable size changes;
 fixed presets keep a stable render size while the window scales the picture.
 An unsupported value falls back to 480p on Mac and Auto on Windows and Linux.
+
+On Windows and Linux, `display.frames_in_flight` limits queued OpenGL frames.
+The default is three. Values from one through eight set the limit, and zero
+leaves pacing to the driver. `display.shader_cache` defaults to true and saves
+up to 64 MiB of linked programs per graphics driver under `shader_cache/` in
+the save directory. The renderer links from source if a cached program cannot
+be loaded. With `debug.gpu_stats` enabled, the log reports cache hits and links.
 The OpenGL renderer
 limits physical target sizes to the GPU's supported texture dimensions and
 releases obsolete screen targets and framebuffers when resolution changes.

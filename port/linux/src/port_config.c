@@ -105,6 +105,8 @@ static const struct config_setting config_settings[] =
 #if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
 	{ "display.frames_in_flight", _config_integer, "3", NULL, _environment_value, _platform_desktop,
 		"Limit queued desktop OpenGL frames (1 to 8). Set 0 to leave pacing to the driver." },
+	{ "display.shader_cache", _config_boolean, "true", NULL, _environment_value, _platform_desktop,
+		"Reuse linked OpenGL programs from a driver-specific cache in the save directory." },
 #endif
 	/* Since 0.7 a new installation draws at the display's resolution and
 	refresh rate with the Upres assets. The original Xbox picture stays one
