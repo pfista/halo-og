@@ -22,6 +22,7 @@ menu checks (port/linux/src/xinput_sdl.c) */
 int test_input_press(const char *name);
 int test_input_presses_pending(void);
 float game_time_get_tick_fraction(void);
+void render_interpolation_cut(void);
 void render_interpolation_tick(void);
 void render_interpolation_reset(void);
 void render_interpolation_frame_begin(void);

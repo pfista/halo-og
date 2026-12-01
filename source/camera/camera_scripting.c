@@ -182,6 +182,9 @@ static struct scripted_camera_globals camera_script_globals =
 void scripted_camera_enable(
 	boolean enabled)
 {
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	render_interpolation_cut();
+#endif
 	camera_script_globals.enabled = enabled;
 	camera_script_globals.first_update = TRUE;
 	return;
@@ -211,6 +214,9 @@ void scripted_camera_set_animation(
 				{
 					camera_script_globals.camera_point_index = NONE;
 					camera_script_globals.relative_object_index = NONE;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+					render_interpolation_cut();
+#endif
 					camera_script_globals.mode = _camera_script_mode_animation;
 					camera_script_globals.first_update = TRUE;
 					camera_script_globals.animation_index = animation_index;
@@ -240,6 +246,9 @@ void scripted_camera_set_first_person(
 {
 	if (unit_index != NONE)
 	{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		render_interpolation_cut();
+#endif
 		camera_script_globals.mode = _camera_script_mode_first_person;
 		camera_script_globals.first_update = TRUE;
 		camera_script_globals.relative_object_index = unit_index;
@@ -259,6 +268,9 @@ void scripted_camera_set_dead(
 {
 	if (unit_index != NONE)
 	{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		render_interpolation_cut();
+#endif
 		camera_script_globals.mode = _camera_script_mode_dead;
 		camera_script_globals.first_update = TRUE;
 		camera_script_globals.relative_object_index = unit_index;
@@ -294,6 +306,13 @@ void scripted_camera_set(
 		camera_point_index,
 		struct scenario_cutscene_camera_point);
 	camera_time = (short)transition_time / TICKS_PER_SECOND;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (camera_time <= 0 &&
+		(camera_script_globals.timer > 0.f || camera_script_globals.mode != _camera_script_mode_point ||
+		camera_script_globals.camera_point_index != camera_point_index ||
+		camera_script_globals.relative_object_index != relative_object_index))
+		render_interpolation_cut();
+#endif
 	camera_script_globals.mode = _camera_script_mode_point;
 	camera_script_globals.first_update = TRUE;
 	camera_script_globals.camera_point_index = camera_point_index;

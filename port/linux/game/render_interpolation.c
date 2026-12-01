@@ -474,10 +474,22 @@ static void render_interpolation_snapshot_objects(boolean advance, unsigned long
 	}
 }
 
+static boolean interpolation_cut_pending;
+
+void render_interpolation_cut(void)
+{
+	interpolation_cut_pending = TRUE;
+}
+
 void render_interpolation_tick(void)
 {
 	unsigned long previous_tick = interpolation_tick++;
 	short local_player_index;
+
+	/* The script can move the camera, actors and their attachments in the
+	   same tick. Start their histories together once the script has run. */
+	if (interpolation_cut_pending)
+		render_interpolation_reset();
 
 	if (!halo_interpolation_enabled())
 	{
@@ -503,6 +515,7 @@ void render_interpolation_reset(void)
 {
 	long index;
 
+	interpolation_cut_pending = FALSE;
 	interpolation_rendered_tick_valid = FALSE;
 	interpolation_current_tick = FALSE;
 	interpolation_fraction = 1.0f;
