@@ -2221,6 +2221,10 @@ static void progress_bar_make_stuff_ready(
 		IDirect3DDevice8_SetRenderTarget(global_d3d_device, back_buffer, depth_buffer);
 		IDirect3DDevice8_Clear(global_d3d_device, 0, NULL, 0xf0, 0, 0.f, 0);
 		IDirect3DDevice8_SetRenderTarget(global_d3d_device, front_buffer, depth_buffer);
+		IDirect3DSurface8_Release(back_buffer);
+		IDirect3DSurface8_Release(front_buffer);
+		if (depth_buffer)
+			IDirect3DSurface8_Release(depth_buffer);
 	}
 
 	return;
