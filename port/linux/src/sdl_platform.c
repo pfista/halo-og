@@ -463,6 +463,7 @@ struct data_image_choice
 {
 	SDL_AtomicInt done;
 	char path[1024];
+	char error[512];
 };
 
 static void SDLCALL data_image_chosen(void *userdata, const char * const *files, int filter)
@@ -470,13 +471,15 @@ static void SDLCALL data_image_chosen(void *userdata, const char * const *files,
 	struct data_image_choice *choice = userdata;
 
 	(void)filter;
-	if (files && files[0])
+	if (!files)
+		snprintf(choice->error, sizeof(choice->error), "File picker unavailable (%s)", SDL_GetError());
+	else if (files[0])
 		snprintf(choice->path, sizeof(choice->path), "%s", files[0]);
 	SDL_SetAtomicInt(&choice->done, 1);
 }
 
 /* the disc image the player picks; FALSE if they pick none */
-static BOOL data_choose_image(char *path, int size)
+static BOOL data_choose_image(char *path, int size, char *error, size_t error_size)
 {
 	static const SDL_DialogFileFilter filters[] =
 	{
@@ -494,6 +497,7 @@ static BOOL data_choose_image(char *path, int size)
 		SDL_PumpEvents();
 		SDL_Delay(50);
 	}
+	snprintf(error, error_size, "%s", choice.error);
 	if (!choice.path[0])
 		return FALSE;
 	snprintf(path, (size_t)size, "%s", choice.path);
@@ -604,8 +608,21 @@ BOOL platform_offer_game_data(const char *destination)
 			platform_exit_success();
 		}
 		/* no image picked: ask again */
-		if (!data_choose_image(image, sizeof(image)))
-			continue;
+		if (!data_choose_image(image, sizeof(image), error, sizeof(error)))
+		{
+			if (!error[0])
+				continue;
+			platform_log("%s", error);
+			snprintf(message, sizeof(message),
+				"%s. Place one supported Xbox disc image in %s and restart Halo OG."
+#if defined(__linux__) && !defined(HALO_ANDROID)
+				" You can also install zenity to enable the file picker."
+#endif
+				, error, destination);
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo OG", message, NULL);
+			platform_exit_success();
+			return FALSE;
+		}
 		platform_log("extracting the maps folder from %s to %s", image, destination);
 		if (data_extract(image, destination, error, sizeof(error)))
 		{
