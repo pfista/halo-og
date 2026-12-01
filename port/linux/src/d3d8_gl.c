@@ -5053,6 +5053,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 		flare_query_buffer_seal();
 #endif
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		platform_video_swap();
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 		flare_query_buffer_collect();
