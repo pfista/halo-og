@@ -997,7 +997,8 @@ boolean scenario_switch_structure_bsp(
 	short structure_bsp_index)
 {
 	boolean result = FALSE;
-	boolean had_old_structure_bsp;
+	short previous_index = global_structure_bsp_index;
+	boolean loaded;
 	struct scenario_structure_bsp_reference *reference;
 
 	if (structure_bsp_index != global_structure_bsp_index &&
@@ -1008,7 +1009,6 @@ boolean scenario_switch_structure_bsp(
 			&global_scenario->structure_bsp_references,
 			structure_bsp_index,
 			struct scenario_structure_bsp_reference);
-		had_old_structure_bsp = FALSE;
 
 		match_assert("c:\\halo\\SOURCE\\scenario\\scenario.c", 0x2B7, global_scenario);
 		main_stop_time();
@@ -1018,7 +1018,6 @@ boolean scenario_switch_structure_bsp(
 		{
 			scenario_call_disconnect_from_structure_bsp_procs();
 
-			had_old_structure_bsp = TRUE;
 			scenario_structure_bsp_unload(TAG_BLOCK_GET_ELEMENT(
 				&global_scenario->structure_bsp_references,
 				global_structure_bsp_index,
@@ -1027,7 +1026,26 @@ boolean scenario_switch_structure_bsp(
 			global_structure_bsp_index = NONE;
 		}
 
-		if (scenario_structure_bsp_load(reference))
+		loaded = scenario_structure_bsp_load(reference);
+		if (!loaded)
+		{
+			error(_error_silent, "failed to load structure bsp #%d", structure_bsp_index);
+			global_structure_bsp = NULL;
+			global_collision_bsp = NULL;
+			global_bsp3d = NULL;
+			if (previous_index != NONE)
+			{
+				structure_bsp_index = previous_index;
+				reference = TAG_BLOCK_GET_ELEMENT(
+					&global_scenario->structure_bsp_references, previous_index,
+					struct scenario_structure_bsp_reference);
+				loaded = scenario_structure_bsp_load(reference);
+				if (!loaded)
+					main_goto_main_menu();
+			}
+		}
+
+		if (loaded)
 		{
 			global_structure_bsp = structure_bsp_definition_get(reference->structure_bsp.index);
 			global_collision_bsp = TAG_BLOCK_GET_ELEMENT(
@@ -1042,17 +1060,15 @@ boolean scenario_switch_structure_bsp(
 			global_structure_bsp_index = structure_bsp_index;
 			rasterizer_lights_reset_for_new_structure_bsp();
 
-			if (had_old_structure_bsp)
+			result = structure_bsp_index != previous_index;
+			if (previous_index != NONE)
 			{
 				/* A scripted camera cluster belongs to the BSP it came from. */
-				objects_clear_activating_cluster();
+				if (result)
+					objects_clear_activating_cluster();
 				scenario_call_reconnect_to_structure_bsp_procs();
 			}
-			result = TRUE;
-		}
-		else
-		{
-			error(_error_immediate, "failed to load structure bsp '%s'", reference->structure_bsp.name);
+
 		}
 
 		collision_log_enable(TRUE);
