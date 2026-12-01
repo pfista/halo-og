@@ -436,7 +436,11 @@ void halo_release_discovery_start(void)
     SDL_Thread *thread;
     /* Every start removes what the update before it left behind. */
     release_folder_ready = update_install_prepare();
-    if (!config_boolean("update.auto") || config_boolean("debug.hidden_window") ||
+    if (!config_boolean("update.auto")) {
+        platform_log("Halo OG updates: automatic release checks disabled by update.auto");
+        return;
+    }
+    if (config_boolean("debug.hidden_window") ||
         config_boolean("debug.null_renderer") || config_real("debug.exit_after") > 0.0 ||
         config_string("debug.network_test")[0]) return;
     if (!SDL_CompareAndSwapAtomicInt(&release_state, release_off, release_checking)) return;

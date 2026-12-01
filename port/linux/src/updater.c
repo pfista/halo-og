@@ -174,6 +174,10 @@ void updater_start(void)
 {
 	char *slash;
 
+#if !defined(HALO_MACOS) && !defined(HALO_IOS)
+	if (HALO_BUILD_NUMBER <= 0)
+		platform_log("Halo OG updates: this build has no release discovery or numbered update channel");
+#endif
 	if (!update_executable_path(updater_directory, sizeof(updater_directory)))
 		return;
 	slash = strrchr(updater_directory, PATH_SEPARATOR[0]);
