@@ -35,7 +35,7 @@ def generated(source=None, fault=None, scalar=False):
     tap by tap if scalar"""
     text = source if source is not None else read(SOURCE)
     code = text[text.index("#define OUTPUT_RATE"):text.index("/* ---------- output")]
-    for filename in ("dsound_xbox_reverb.inl", "dsound_xbox_lfe.inl"):
+    for filename in ("dsound_hrtf_types.h", "dsound_xbox_hrtf.inl", "dsound_xbox_reverb.inl", "dsound_xbox_lfe.inl"):
         code = code.replace(f'#include "{filename}"', read(f"port/linux/src/{filename}"))
     if fault:
         code = mutated(code, *fault)

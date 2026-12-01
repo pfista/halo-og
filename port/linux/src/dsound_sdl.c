@@ -82,6 +82,8 @@ struct voice_packet
 	BOOL finished;            /* played out by the mixer, not yet completed */
 };
 
+#include "dsound_hrtf_types.h"
+
 struct sdl_stream
 {
 	/* must be first: in C an IDirectSoundStream is just { lpVtbl } */
@@ -110,6 +112,10 @@ struct sdl_stream
 	float stereo_approach;
 	float velocity[3];
 	float doppler;
+	BOOL hrtf_active;
+	struct hrtf_parameters hrtf_current;
+	float hrtf_frames[2][HRTF_FRAMES];
+	float hrtf_bands[HRTF_BANDS - 1][2];
 	float stereo_distance;
 	float stereo_distance_fade;
 	float headroom;
@@ -369,9 +375,29 @@ static float distance_attenuation(const struct sdl_stream *stream, float distanc
 	return minimum / (minimum + rolloff_factor * (distance - minimum));
 }
 
+#include "dsound_xbox_hrtf.inl"
+
+static void surround_split(float right, float up, float ahead, float *pair)
+{
+	float azimuth = 0.0f, elevation = 0.0f, share;
+
+	if (output_channels != 6)
+	{
+		pair[0] = 1.0f;
+		pair[1] = 0.0f;
+		return;
+	}
+	if (right * right + up * up + ahead * ahead > 1.0e-8f)
+		hrtf_angles(right, up, ahead, &azimuth, &elevation);
+	share = 0.5f + (1.0f - fabsf(elevation) / 90.0f) * (fabsf(azimuth) / 90.0f - 1.0f);
+	share = share < 0.0f ? 0.0f : share > 1.0f ? 1.0f : share;
+	pair[0] = sqrtf(1.0f - share);
+	pair[1] = sqrtf(share);
+}
+
 /* the gains of a 3D voice to the left and right, and the room rolloff's
 attenuation of its room send */
-static void spatialize(const struct sdl_stream *stream, float *left, float *right, float *room)
+static void spatialize(const struct sdl_stream *stream, float *left, float *right, float *room, struct hrtf_parameters *ears)
 {
 	float offset[3], right_axis[3], distance, attenuation, pan, side, ahead;
 	int axis;
@@ -400,6 +426,15 @@ static void spatialize(const struct sdl_stream *stream, float *left, float *righ
 	distance = sqrtf(dot3(offset, offset));
 	attenuation = distance_attenuation(stream, distance, listener.rolloff_factor);
 	*room = distance_attenuation(stream, distance, environment.flRoomRolloffFactor + stream->room_rolloff_factor);
+	if (ears)
+	{
+		float up = stream->mode == DS3DMODE_HEADRELATIVE ? offset[1] : dot3(offset, listener.top);
+		hrtf_place(side, up, output_channels == 6 ? fabsf(ahead) : ahead, distance,
+			output_channels == 6 && ahead < 0.0f, ears);
+		surround_split(side, up, ahead, ears->pair);
+		ears->gain = 0.70710678f * attenuation * gain_from_millibels(stream->direct) *
+			stream->volume * master_volume;
+	}
 
 	/* equal power pan; close sources and sources straight ahead or behind
 	stay centred, and neither ear drops below a quarter */
@@ -424,7 +459,7 @@ send to it, as their I3DL2 mix bin did on the Xbox), with the coefficients of
 the low passes of its direct path (3D voices: obstruction and occlusion
 muffle it) and of the send */
 static void voice_gains(const struct sdl_stream *stream, float *left, float *right, float *room,
-	float *direct_lowpass, float *room_lowpass)
+	float *direct_lowpass, float *room_lowpass, struct hrtf_parameters *ears)
 {
 	*room = 0.0f;
 	*direct_lowpass = 0.0f;
@@ -433,7 +468,7 @@ static void voice_gains(const struct sdl_stream *stream, float *left, float *rig
 	{
 		float rolloff, cosine = frequency_cosine(environment.flHFReference);
 
-		spatialize(stream, left, right, &rolloff);
+		spatialize(stream, left, right, &rolloff, ears);
 		if (muffling_enabled && stream->direct_hf < stream->direct)
 			*direct_lowpass = lowpass_coefficient(gain_from_millibels(stream->direct_hf - stream->direct), cosine);
 		if (reverb_enabled)
@@ -908,6 +943,9 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	unsigned long frame;
 	/* (a stereo voice panned towards its sound: voice_gains) */
 	BOOL positioned = stream->channels == 2 && stream->stereo_positioned;
+	BOOL use_ears = spatial_audio_enabled && stream->has_3d && stream->channels == 1 && stream->mode != DS3DMODE_DISABLE;
+	struct hrtf_parameters ears;
+	float direct_samples[MIX_CHUNK_FRAMES];
 	BOOL surround = output_channels == 6;
 	float target_surround[2][MAXIMUM_OUTPUT_CHANNELS], surround_gains[2][MAXIMUM_OUTPUT_CHANNELS];
 	float ramp_surround[2][MAXIMUM_OUTPUT_CHANNELS];
@@ -944,7 +982,14 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		ramp_step = 0.0;
 		stream->gains_valid = FALSE;
 	}
-	voice_gains(stream, &target_left, &target_right, &target_room, &target_direct_lowpass, &target_room_lowpass);
+	voice_gains(stream, &target_left, &target_right, &target_room, &target_direct_lowpass, &target_room_lowpass, use_ears ? &ears : NULL);
+	if (use_ears && (!stream->hrtf_active || !stream->gains_valid))
+	{
+		stream->hrtf_current = ears;
+		memset(stream->hrtf_frames, 0, sizeof(stream->hrtf_frames));
+		memset(stream->hrtf_bands, 0, sizeof(stream->hrtf_bands));
+	}
+	stream->hrtf_active = use_ears;
 	if (surround)
 		voice_surround_gains(stream, target_surround);
 	if (!stream->gains_valid)
@@ -1082,7 +1127,9 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		}
 		direct_state[0] = sample_left;
 		direct_state[1] = sample_right;
-		if (surround)
+		if (use_ears)
+			direct_samples[frame] = sample_left;
+		else if (surround)
 		{
 			/* the first row's gains take the left (a mono voice's only)
 			channel, or a positioned voice's middle; the second the right, or
@@ -1133,6 +1180,8 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 			stream->center++;
 		}
 	}
+	if (use_ears && frame)
+		hrtf_process(stream, direct_samples, output, frame, frames < 64 ? frames : 64, &ears, 1.0f, 0.0f, 1.0f);
 	stream->doppler = (float)(target_step * OUTPUT_RATE / (stream->frequency ? stream->frequency : stream->sample_rate));
 	stream->direct_lowpass[0] = direct_state[0];
 	stream->direct_lowpass[1] = direct_state[1];
@@ -1725,6 +1774,8 @@ static void audio_start(void)
 		return;
 	audio_started = TRUE;
 	spatial_audio_enabled = config_boolean("audio.xbox_spatial");
+	if (spatial_audio_enabled)
+		hrtf_initialize();
 	stereo_doppler_enabled = config_boolean("audio.stereo_doppler");
 	/* (the volumes, audio.reverb, audio.muffling and audio.resampler) */
 	halo_audio_apply_settings();

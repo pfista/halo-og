@@ -77,6 +77,7 @@ typedef struct _DSCAPS DSCAPS;
     text += structure(read("source/sound/sound_environment_definitions.h"), "sound_environment_definition") + "\n"
     for name in ["sound_virtual_channel", "sound_channel", "dsound_globals"]:
         text += structure(game, name) + "\n"
+    text += read("port/linux/src/dsound_hrtf_types.h")
     for name in ["voice_packet", "sdl_stream"]:
         text += structure(backend, name) + "\n"
     return text

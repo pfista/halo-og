@@ -91,7 +91,8 @@ static int IDirectSound_CreateSoundStream(void *sound,const DSSTREAMDESC *descri
 static int stream_process(IDirectSoundStream *stream,const XMEDIAPACKET *packet,void *output) {
  (void)stream; (void)output; assert(packet->pvBuffer && packet->dwMaxSize); ++played; played_bytes=packet->dwMaxSize; return 0;
 }
-static void spatialize(const struct sdl_stream *stream,float *left,float *right,float *room) { (void)stream; *left=*right=*room=1.0f; }
+struct hrtf_parameters;
+static void spatialize(const struct sdl_stream *stream,float *left,float *right,float *room,struct hrtf_parameters *ears) { (void)ears; (void)stream; *left=*right=*room=1.0f; }
 /* PRODUCTION VOICE GAIN AND AUDIO PACK IMPLEMENTATION */
 '''
 
@@ -225,7 +226,7 @@ class PerformanceAudioTest(unittest.TestCase):
         gains = block(source, "static void voice_gains(").replace("static void voice_gains(", "static void voice_gains_full(") + r'''
 static void voice_gains(const struct sdl_stream *stream,float *left,float *right) {
  float room=1,direct_lowpass=1,room_lowpass=1;
- voice_gains_full(stream,left,right,&room,&direct_lowpass,&room_lowpass);
+ voice_gains_full(stream,left,right,&room,&direct_lowpass,&room_lowpass,NULL);
  assert(room==0 && direct_lowpass==0 && room_lowpass==0);
 }
 '''
