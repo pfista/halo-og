@@ -135,6 +135,7 @@ def _load_config() -> Dict[str, Any]:
 def windows_configure_inputs() -> List[Path]:
     """Files whose change must re-run configure.py."""
     return [Path(__file__), Path("tools/release_discovery.py"), Path(".gitignore"), PORT_CONFIG,
+            PORT_DIR / "halo.rc", LINUX_DIR / "include/halo_og_version.h",
             PORT_DIR / "src", LINUX_DIR / "src", LINUX_DIR / "game", *hud_configure_inputs()]
 
 
@@ -237,6 +238,21 @@ def inline_export_wrapper(source: Path) -> Path:
     return wrapper
 
 
+def windows_version_resource() -> Path:
+    header = (LINUX_DIR / "include/halo_og_version.h").read_text(encoding="utf-8")
+    match = re.search(r'^#define HALO_OG_VERSION "(\d+\.\d+\.\d+)"$', header, re.M)
+    if not match:
+        raise ValueError("Expected a three-part HALO_OG_VERSION")
+    version = match.group(1)
+    template = (PORT_DIR / "halo.rc").read_text(encoding="utf-8")
+    text = template.replace("@VERSION_WORDS@", version.replace(".", ",") + ",0").replace("@VERSION@", version)
+    output = BUILD / "halo.rc"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if not output.exists() or output.read_text(encoding="utf-8") != text:
+        output.write_text(text, encoding="utf-8")
+    return output
+
+
 def generate_windows_build(n: Writer, sln: Any) -> None:
     if sys.platform != "win32" or not PORT_CONFIG.is_file():
         return
@@ -284,6 +300,11 @@ def generate_windows_build(n: Writer, sln: Any) -> None:
         rspfile="$out.rsp",
         rspfile_content="$in_newline",
     )
+    resource_compiler = Path(cc).with_name("llvm-rc")
+    n.rule(name="windows_resources", command=f"{_quote(resource_compiler)} /no-preprocess /FO $out $in",
+           description="WINDOWS RESOURCES $out")
+    resources = BUILD / "halo.res"
+    n.build(outputs=resources, rule="windows_resources", inputs=windows_version_resource())
     n.rule(
         name="windows_copy",
         command="$python -c \"import shutil,sys; shutil.copyfile(sys.argv[1], sys.argv[2])\" $in $out",
@@ -412,7 +433,7 @@ def generate_windows_build(n: Writer, sln: Any) -> None:
         n.build(
             outputs=output,
             rule="windows_link",
-            inputs=objects + extra_objects,
+            inputs=objects + extra_objects + [resources],
             variables={"ldflags": " ".join(base_ldflags + extra_ldflags), "libs": libs},
         )
 
