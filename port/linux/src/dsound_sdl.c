@@ -397,7 +397,7 @@ static void surround_split(float right, float up, float ahead, float *pair)
 
 /* the gains of a 3D voice to the left and right, and the room rolloff's
 attenuation of its room send */
-static void spatialize(const struct sdl_stream *stream, float *left, float *right, float *room, struct hrtf_parameters *ears)
+static float spatialize(const struct sdl_stream *stream, float *left, float *right, float *room, struct hrtf_parameters *ears)
 {
 	float offset[3], right_axis[3], distance, attenuation, pan, side, ahead;
 	int axis;
@@ -452,6 +452,20 @@ static void spatialize(const struct sdl_stream *stream, float *left, float *righ
 	}
 	*left *= attenuation * gain_from_millibels(stream->direct);
 	*right *= attenuation * gain_from_millibels(stream->direct);
+	return attenuation;
+}
+
+static float voice_level(float gain)
+{
+	float size = fabsf(gain);
+	if (size >= 0.0064242f || size == 0.0f)
+		return gain;
+	return copysignf(fmaxf(0.0f, 57.0f + 20.0f * log10f(size)) / 2048.0f, gain);
+}
+
+static float voice_level_ratio(float level)
+{
+	return level > 0.0f ? voice_level(level) / level : 0.0f;
 }
 
 /* the voice's gains to the left and right, and to the reverb (only 3D voices
@@ -468,7 +482,7 @@ static void voice_gains(const struct sdl_stream *stream, float *left, float *rig
 	{
 		float rolloff, cosine = frequency_cosine(environment.flHFReference);
 
-		spatialize(stream, left, right, &rolloff, ears);
+		float distance_gain = spatialize(stream, left, right, &rolloff, ears);
 		if (muffling_enabled && stream->direct_hf < stream->direct)
 			*direct_lowpass = lowpass_coefficient(gain_from_millibels(stream->direct_hf - stream->direct), cosine);
 		if (reverb_enabled)
@@ -476,9 +490,19 @@ static void voice_gains(const struct sdl_stream *stream, float *left, float *rig
 			LONG level = environment.lRoom + stream->room;
 			LONG high_level = environment.lRoom + environment.lRoomHF + stream->room_hf;
 
-			*room = gain_from_millibels(level) * rolloff;
+			*room = gain_from_millibels(level) * (spatial_audio_enabled ? 2.0f * distance_gain : rolloff);
 			if (*room > 0.0f && high_level < level)
 				*room_lowpass = lowpass_coefficient(gain_from_millibels(high_level - level), cosine);
+		}
+		if (spatial_audio_enabled)
+		{
+			float level = 2.0f * distance_gain * stream->volume;
+			float direct = voice_level_ratio(level * gain_from_millibels(stream->direct));
+			*left *= direct;
+			*right *= direct;
+			if (ears)
+				ears->gain *= direct;
+			*room *= voice_level_ratio(level);
 		}
 	}
 	else if (stream->channels == 2 && stream->stereo_positioned)
@@ -515,6 +539,13 @@ static void voice_gains(const struct sdl_stream *stream, float *left, float *rig
 	{
 		*left = stream->mix_left;
 		*right = stream->mix_right;
+	}
+	if (spatial_audio_enabled && !(stream->has_3d && stream->mode != DS3DMODE_DISABLE))
+	{
+		*left = voice_level(*left * stream->volume) * master_volume;
+		*right = voice_level(*right * stream->volume) * master_volume;
+		*room = voice_level(*room * stream->volume) * master_volume;
+		return;
 	}
 	*left *= stream->volume * master_volume;
 	*right *= stream->volume * master_volume;
@@ -617,6 +648,8 @@ static void voice_surround_gains(const struct sdl_stream *stream, float gains[2]
 		surround_pan(side, ahead, spread, gains[0]);
 		attenuation = distance_attenuation(stream, distance, listener.rolloff_factor) *
 			gain_from_millibels(stream->direct);
+		if (spatial_audio_enabled)
+			scale *= voice_level_ratio(2.0f * attenuation * stream->volume);
 		for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
 		{
 			gains[0][speaker] *= attenuation;
@@ -648,6 +681,12 @@ static void voice_surround_gains(const struct sdl_stream *stream, float gains[2]
 	}
 	for (speaker = 0; speaker < MAXIMUM_OUTPUT_CHANNELS; speaker++)
 	{
+		if (spatial_audio_enabled && !(stream->has_3d && stream->mode != DS3DMODE_DISABLE))
+		{
+			gains[0][speaker] = voice_level(gains[0][speaker] * stream->volume) * master_volume;
+			gains[1][speaker] = voice_level(gains[1][speaker] * stream->volume) * master_volume;
+			continue;
+		}
 		gains[0][speaker] *= scale;
 		gains[1][speaker] *= scale;
 	}
@@ -1683,6 +1722,8 @@ static void mix(float *output, unsigned long frames)
 			if ((!enabled && xbox_reverb.level <= 0.0f) || xbox_reverb.quiet > XBOX_REVERB_QUIET_FRAMES)
 				xbox_reverb_clear();
 		}
+		for (unsigned long sample = 0; sample < frames * output_channels; sample++)
+			output[sample] *= 0.5f;
 		lfe_lowpass(output, frames);
 	}
 	else

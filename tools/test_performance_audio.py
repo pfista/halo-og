@@ -91,8 +91,9 @@ static int IDirectSound_CreateSoundStream(void *sound,const DSSTREAMDESC *descri
 static int stream_process(IDirectSoundStream *stream,const XMEDIAPACKET *packet,void *output) {
  (void)stream; (void)output; assert(packet->pvBuffer && packet->dwMaxSize); ++played; played_bytes=packet->dwMaxSize; return 0;
 }
-struct hrtf_parameters;
-static void spatialize(const struct sdl_stream *stream,float *left,float *right,float *room,struct hrtf_parameters *ears) { (void)ears; (void)stream; *left=*right=*room=1.0f; }
+static int spatial_audio_enabled;
+struct hrtf_parameters { float gain; };
+static float spatialize(const struct sdl_stream *stream,float *left,float *right,float *room,struct hrtf_parameters *ears) { (void)ears; (void)stream; *left=*right=*room=1.0f; return 1.0f; }
 /* PRODUCTION VOICE GAIN AND AUDIO PACK IMPLEMENTATION */
 '''
 
@@ -223,7 +224,8 @@ class PerformanceAudioTest(unittest.TestCase):
     def test_strict_loader_and_existing_mixer_controls(self):
         source = (ROOT / "port/linux/src/dsound_sdl.c").read_text()
         # The cues are 2D voices: whatever the options, nothing of them goes to the reverb or is muffled.
-        gains = block(source, "static void voice_gains(").replace("static void voice_gains(", "static void voice_gains_full(") + r'''
+        gains = block(source, "static float voice_level(") + "\n" + block(source, "static float voice_level_ratio(") + "\n"
+        gains += block(source, "static void voice_gains(").replace("static void voice_gains(", "static void voice_gains_full(") + r'''
 static void voice_gains(const struct sdl_stream *stream,float *left,float *right) {
  float room=1,direct_lowpass=1,room_lowpass=1;
  voice_gains_full(stream,left,right,&room,&direct_lowpass,&room_lowpass,NULL);
