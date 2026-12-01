@@ -89,7 +89,7 @@ The app does not register the inherited `halo://` scheme. The iPhone never
 reads or writes the clipboard: iOS asks permission for every paste, and a
 hosting phone's own invite would be joined again at its next launch. A phone
 finds games in the [System Link directory](../../docs/system-link-directory.md)
-or opens a `halo-og://` link; its own invite is in `halo.log`.
+or opens a `halo-og://` link.
 iOS does not use the desktop Discord RPC integration.
 
 The default development bundle identifier is now `local.halo.og.ios`. Continue

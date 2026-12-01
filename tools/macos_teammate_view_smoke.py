@@ -14,9 +14,9 @@ import subprocess
 import time
 
 try:
-    from .macos_multiplayer_smoke import BUILD, ROOT, prepare, read_log
+    from .macos_multiplayer_smoke import BUILD, ROOT, prepare, read_log, read_host_invite
 except ImportError:
-    from macos_multiplayer_smoke import BUILD, ROOT, prepare, read_log
+    from macos_multiplayer_smoke import BUILD, ROOT, prepare, read_log, read_host_invite
 
 TEAM_VIEW_MARKER = 0x53535000
 PLAYER = re.compile(r"player (\d+):.*? t(-?\d+) m(-?\d+) lp(-?\d+) c(-?\d+)")
@@ -139,7 +139,7 @@ def run_case(args, addresses, enabled, out):
                 if not invite:
                     deadline = time.monotonic() + 40
                     while time.monotonic() < deadline and processes["red_host"].poll() is None:
-                        invite = parse_invite(read_log(folders["red_host"]))
+                        invite = read_host_invite(folders["red_host"])
                         if invite:
                             break
                         time.sleep(0.2)

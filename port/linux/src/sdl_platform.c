@@ -1154,7 +1154,7 @@ static void platform_invite_clipboard(BOOL look)
 	looking for an invite prompted at each launch and return to the game; and
 	a hosting phone's own invite, copied here, was joined again at its next
 	launch, long after that game ended. A phone finds games in the System Link
-	directory and opens halo-og:// links; its invite stays in halo.log. */
+	directory and opens halo-og:// links. */
 	(void)look;
 	(void)p2p_take_clipboard_text();
 #else
@@ -1162,16 +1162,36 @@ static void platform_invite_clipboard(BOOL look)
 	static char seen[256];
 	const char *invite = p2p_take_clipboard_text();
 
+#ifdef HALO_MACOS
+	/* The local multiplayer harness creates this owner-only file in its isolated
+	save directory before launch. A regular game never creates it. */
+	if (invite && *config_string("debug.network_test"))
+	{
+		char path[1200];
+		int length = snprintf(path, sizeof(path), "%s/test-host.invite", platform_save_root());
+		if (length > 0 && (size_t)length < sizeof(path))
+		{
+			FILE *output = fopen(path, "r+b");
+			if (output)
+			{
+				fputs(invite, output);
+				fclose(output);
+			}
+		}
+	}
+#endif
 	/* Automated sessions use isolated saves and logs; leave the player's
 	clipboard alone rather than handing a test room to their running game. */
 	if (invite && !*config_string("debug.network_test"))
 	{
-		SDL_SetClipboardText(invite);
-		snprintf(seen, sizeof(seen), "%s", invite);
-		platform_log("Internet play: the invite link is on the clipboard");
+		if (SDL_SetClipboardText(invite))
+		{
+			snprintf(seen, sizeof(seen), "%s", invite);
+			platform_log("Internet play: the invite link is on the clipboard");
 #ifdef HALO_ANDROID
-		SDL_ShowAndroidToast("Hosting: the invite link is on the clipboard", 1, -1, 0, 0);
+			SDL_ShowAndroidToast("Hosting: the invite link is on the clipboard", 1, -1, 0, 0);
 #endif
+		}
 	}
 	if (look && config_boolean("network.join_from_clipboard"))
 	{

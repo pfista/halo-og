@@ -21,13 +21,13 @@ import sys
 import time
 
 try:
-    from .macos_multiplayer_smoke import ROOT, read_log
+    from .macos_multiplayer_smoke import ROOT, read_log, read_host_invite, prepare_invite_handoff
     from .macos_teammate_view_smoke import (
         ROLES, configured_addresses, default_addresses, parse_invite, parse_tick,
         teammate_target_valid,
     )
 except ImportError:
-    from macos_multiplayer_smoke import ROOT, read_log
+    from macos_multiplayer_smoke import ROOT, read_log, read_host_invite, prepare_invite_handoff
     from macos_teammate_view_smoke import (
         ROLES, configured_addresses, default_addresses, parse_invite, parse_tick,
         teammate_target_valid,
@@ -140,6 +140,8 @@ def prepare_instance(folder, role, team, address, map_name, hide_clients=False,
     folder.mkdir(parents=True, exist_ok=False)
     saves, data = folder / "saves", folder / "data"
     saves.mkdir()
+    if role == "red_host":
+        prepare_invite_handoff(saves)
     (data / "maps").mkdir(parents=True)
     (data / "init.txt").write_text("")
     for source in maps.iterdir():
@@ -273,7 +275,7 @@ def run_session(plan, seconds=0):
                 if not invite:
                     deadline = time.monotonic() + 45
                     while time.monotonic() < deadline and processes["red_host"].poll() is None:
-                        invite = parse_invite(read_log(Path(plan["instances"][0]["folder"])))
+                        invite = read_host_invite(Path(plan["instances"][0]["folder"]))
                         if invite:
                             break
                         time.sleep(0.2)

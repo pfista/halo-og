@@ -28,6 +28,8 @@ def prepare(folder, role, mode, seconds, host_address, client_address, variants,
             map_name="bloodgulch", map_source=None, reference_profile=False, screenshot_every=0):
     saves = folder / "saves"
     saves.mkdir(parents=True, exist_ok=True)
+    if role == "host" and mode == "invite":
+        prepare_invite_handoff(saves)
     data = folder / "data"
     data.mkdir()
     (data / "init.txt").write_text("display_framerate true\n")
@@ -79,6 +81,21 @@ exit_after = {seconds}.0
                        HALO_SAVE_ROOT=str(saves), HALO_WINDOWED="1", HALO_SCREEN_WIDTH="640",
                        HALO_WINDOW_SCALE="1", HALO_VOLUME="0", HALO_NO_AUDIO="1")
     return environment
+
+
+def prepare_invite_handoff(saves):
+    path = saves / "test-host.invite"
+    path.touch(mode=0o600, exist_ok=False)
+
+
+def read_host_invite(folder):
+    path = folder / "saves/test-host.invite"
+    if path.is_file():
+        text = path.read_text(encoding="ascii")
+        if re.fullmatch(r"halo-og://join/[0-9a-fA-F]{64}", text):
+            path.unlink()
+            return text
+    return None
 
 
 def read_log(folder):
@@ -180,9 +197,8 @@ def main():
                 deadline = time.monotonic() + 40
                 invite = None
                 while time.monotonic() < deadline:
-                    match = re.search(r"halo-og://join/[0-9a-fA-F]{64}(?![0-9a-fA-F])", read_log(folders["host"]))
-                    if match:
-                        invite = match[0]
+                    invite = read_host_invite(folders["host"])
+                    if invite:
                         break
                     if processes["host"].poll() is not None:
                         break

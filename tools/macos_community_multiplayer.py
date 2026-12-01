@@ -25,7 +25,7 @@ import time
 
 from community_maps import cache_header
 from macos_benchmark import Console, FAULT
-from macos_multiplayer_smoke import ROOT, prepare, read_log
+from macos_multiplayer_smoke import ROOT, prepare, read_log, read_host_invite
 from macos_performance_smoke import free_port
 
 MODES = ('slayer', 'team_slayer', 'ctf', 'oddball', 'team_oddball',
@@ -498,9 +498,9 @@ class Pair:
         if role == 'client' and self.record['transport'] == 'local-invite':
             # Keep the ephemeral invite in private logs/argv only. Never print
             # it or place it on the real clipboard or in the validation report.
-            invite = self.wait(lambda: re.search(r'halo-og://join/[0-9a-fA-F]{64}(?![0-9a-fA-F])', self.log('host')),
+            invite = self.wait(lambda: read_host_invite(self.folder / 'host'),
                                'Host did not produce its private local invite', 30)
-            command.append(invite[0])
+            command.append(invite)
         self.processes[role] = subprocess.Popen(command, cwd=ROOT, env=self.environments[role],
                                                 stdout=log, stderr=subprocess.STDOUT)
         port = self.record['console_ports'][role]

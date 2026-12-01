@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from macos_benchmark import Console, FAULT
-from macos_multiplayer_smoke import ROOT, BUILD, prepare, read_log
+from macos_multiplayer_smoke import ROOT, BUILD, prepare, read_log, read_host_invite
 from macos_performance_smoke import STATUS, free_port, wait_for
 
 INVITE = re.compile(r'halo(?:-og)?://join/[0-9a-fA-F]{64}(?![0-9a-fA-F])')
@@ -101,7 +101,14 @@ class PeerPair:
 
     def invite(self):
         wait_for(lambda: 'network test: game 1, slayer' in self.log('host'), 'Host lobby setup failed')
-        return wait_for(lambda: INVITE.search(self.log('host')), 'Host did not create an invite')[0]
+        def host_invite():
+            invite = read_host_invite(self.folders['host'])
+            if invite:
+                return invite
+            # Historical host binaries predate the private handoff.
+            match = INVITE.search(self.log('host'))
+            return match[0] if match else None
+        return wait_for(host_invite, 'Host did not create an invite')
 
     def native_command(self, role, flags=None):
         # Joining clients deliberately reject HS scripts, including an ACK

@@ -96,10 +96,11 @@ static const char *config_string(const char *name)
 { assert(!strcmp(name, "debug.network_test")); return automated ? "fixture" : ""; }
 static int config_boolean(const char *name)
 { assert(!strcmp(name, "network.join_from_clipboard")); return clipboard_enabled; }
-static void SDL_SetClipboardText(const char *text)
+static int SDL_SetClipboardText(const char *text)
 {
     assert(strlen(text) + 1 <= sizeof(os_clipboard));
     strcpy(os_clipboard, text); clipboard_writes++;
+    return 1;
 }
 static char *SDL_GetClipboardText(void) { return os_clipboard; }
 static void SDL_free(void *text) { assert(text == os_clipboard); }

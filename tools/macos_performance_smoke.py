@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from macos_benchmark import Console, FAULT
-from macos_multiplayer_smoke import ROOT, BUILD, prepare, read_log
+from macos_multiplayer_smoke import ROOT, BUILD, prepare, read_log, read_host_invite
 
 STATUS = re.compile(r'^performance options: flags=(\d+) ticks=(-?\d+) markers=(\d+)/(\d+)\s*$', re.M)
 FOLLOW_AIM = 16384
@@ -222,8 +222,8 @@ def main():
         response = native_command('host', args.flags)
         if 'change refused' in response or status('host')['flags'] != args.flags:
             raise AssertionError('Host could not enable requested pregame options: ' + response.strip())
-        invite = wait_for(lambda: re.search(r'halo-og://join/[0-9a-fA-F]{64}(?![0-9a-fA-F])', read_log(folders['host'])),
-                          'Host did not create invite')[0]
+        invite = wait_for(lambda: read_host_invite(folders['host']),
+                          'Host did not create invite')
         if args.late_join:
             # Network play requires two machines/players to start. Start with a
             # temporary second peer, then replace it once the game is running;
