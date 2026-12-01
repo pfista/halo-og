@@ -951,6 +951,25 @@ static void config_report_unknown_keys(toml_datum_t table)
 	}
 }
 
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+static void config_report_unread(const char *path)
+{
+	char other[1100];
+#ifndef _WIN32
+	struct stat active, candidate;
+	char folder[1024];
+	if (getcwd(folder, sizeof(folder)) && stat("config.toml", &candidate) == 0 &&
+		S_ISREG(candidate.st_mode) && (stat(path, &active) != 0 ||
+		active.st_dev != candidate.st_dev || active.st_ino != candidate.st_ino))
+		platform_log("settings: %s/config.toml is ignored. Edit %s", folder, path);
+#endif
+	snprintf(other, sizeof(other), "%s.txt", path);
+	SDL_PathInfo info;
+	if (SDL_GetPathInfo(other, &info) && info.type == SDL_PATHTYPE_FILE)
+		platform_log("settings: %s has an extra .txt extension. The game reads %s", other, path);
+}
+#endif
+
 static void config_load(int complete_file)
 {
 	char path[1024];
@@ -976,6 +995,9 @@ static void config_load(int complete_file)
 	}
 
 	config_path(path, sizeof(path));
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+	config_report_unread(path);
+#endif
 	text = config_read_file(path, &size);
 	if (text)
 	{
