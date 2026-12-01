@@ -71,6 +71,16 @@ files are never replaced. A folder containing only community maps and no
 original `ui.map` produces an explanation to move that folder aside or
 select complete game data with `paths.data`.
 
+### NVIDIA on Wayland
+
+On an NVIDIA Wayland desktop, Halo OG checks whether its 32-bit process can
+load the NVIDIA EGL Wayland library. If it cannot, the game asks SDL to try
+X11 first so it can use the GPU through XWayland. The startup log names the
+OpenGL renderer. If it says `llvmpipe`, the CPU is drawing the game.
+
+To choose the backend yourself, launch the game with `SDL_VIDEO_DRIVER=x11`
+or `SDL_VIDEO_DRIVER=wayland`.
+
 ## Files and folders
 
 | Xbox drive | Folder |
