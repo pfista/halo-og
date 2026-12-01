@@ -202,7 +202,7 @@ static real tracking_draw(real alpha,boolean check_fraction,real expected_fracti
     previous_draw_time=time; draw_count++;
     struct render_camera render_camera={.position=camera->position,.forward=camera->forward,.up=camera->up};
     real_matrix4x3 weapon=identity_at(camera->position.x+2+(real)world_tick*.125f);
-    render_interpolation_first_person(0,&weapon,1,&render_camera);
+    render_interpolation_first_person(0,1,1,&weapon,1,&render_camera);
     real pose_tick=enabled && interpolated_first_person[0].has_previous
         ? (real)world_tick-1+interpolation_fraction : (real)world_tick;
     REQUIRE(close(weapon.position.x-camera->position.x,2+pose_tick*.125f),"first-person pose clock differs");
