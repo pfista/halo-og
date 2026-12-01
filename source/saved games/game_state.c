@@ -94,10 +94,10 @@ symbols in this file:
 
 /* ---------- headers */
 
-#include "cutscene/cinematics.h"
 #include "cseries.h"
 #include "cseries_windows.h"
 #include "real_math.h"
+#include "cutscene/cinematics.h"
 #include "console.h"
 #include "game_state.h"
 #include "game.h"
