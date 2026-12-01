@@ -440,6 +440,81 @@ static void bench(unsigned long voices, unsigned long silent, BOOL indoor, doubl
 		indoor ? " indoors" : "", 100.0 * elapsed / seconds, elapsed * 1e9 / ((double)chunks * CHUNK));
 }
 
+/* Xbox ADPCM fixtures from OpenH1 6750db5a via OpenCE 176b10c58, AGPL-3.0-or-later. */
+/* ---------- Xbox ADPCM */
+
+/* two blocks (bytes (73 i + 41) mod 256 under their headers) and their frames
+as a decoder written apart from the port's (tools: an IMA ADPCM decoder in
+Python from the format, which ffmpeg's adpcm_ima_wav matches in the framing,
+nibble order and interleave) decodes them: a stereo block (headers 1000 at
+step 30, -20000 at step 60), and a mono one (32000 at step 80) that clips */
+static const unsigned char adpcm_stereo_block[72] = {
+	0xe8, 0x03, 0x1e, 0x00, 0xe0, 0xb1, 0x3c, 0x00, 0x71, 0xba, 0x03, 0x4c, 0x95, 0xde, 0x27, 0x70, 0xb9, 0x02, 0x4b,
+	0x94, 0xdd, 0x26, 0x6f, 0xb8, 0x01, 0x4a, 0x93, 0xdc, 0x25, 0x6e, 0xb7, 0x00, 0x49, 0x92, 0xdb, 0x24, 0x6d, 0xb6,
+	0xff, 0x48, 0x91, 0xda, 0x23, 0x6c, 0xb5, 0xfe, 0x47, 0x90, 0xd9, 0x22, 0x6b, 0xb4, 0xfd, 0x46, 0x8f, 0xd8, 0x21,
+	0x6a, 0xb3, 0xfc, 0x45, 0x8e, 0xd7, 0x20, 0x69, 0xb2, 0xfb, 0x44, 0x8d, 0xd6, 0x1f, 0x68,
+};
+static const short adpcm_stereo_frames[2][64] = {
+	{ 1000, 1048, 1268, 1111, 911, 1093, 1116, 922, 1157, 1063, 863, 993, 1016, 866, 1042, 1255, 1170, 1248, 1271,
+	  1164, 1340, 1505, 1441, 1265, 1005, 902, 1186, 1377, 1274, 1054, 739, 1118, 1373, 1511, 1385, 1194, 812, 1169,
+	  1400, 1021, 1684, 1413, 509, 1110, 1657, 961, 2137, 3579, 2221, 2749, 3550, 2822, 4544, 6186, 4694, 2948, -572,
+	  -2081, 3866, 7918, 2762, -1925, -11056, 691 },
+	{ -20000, -16876, -18122, -23036, -30402, -15694, -5183, -3272, 22787, -18179, -32768, 20477, 32767, -23096,
+	  30149, 26054, -15, 32767, 32767, -15648, 32767, 32767, 4098, 7822, 11207, -22648, 30597, 32767, 4098, -32768,
+	  -32768, -32768, 750, 32767, 4098, -32768, -32768, 28668, 32767, 32767, 21595, -15647, -32768, 20477, 32767,
+	  -28669, -32764, -32768, -32768, 12285, 32767, -20478, -24573, 31290, -13763, -9668, 8953, -28289, -32384, 16031,
+	  -29022, -32768, -20482, -24206 },
+};
+static const short adpcm_mono_frames[64] = {
+	32000, 10978, 32767, 32767, 20481, -32768, -32768, -32768, -14147, -3991, 32767, 12289, -13780, 9919, 12996,
+	-12187, 18284, 32767, 20481, -27934, -32768, 28668, 32767, 32767, 32767, 20481, -5588, 11340, 14417, -5169, 17724,
+	32767, 21595, -15647, -32768, 20477, 32767, -23096, 30149, 26054, -15, 10141, 13218, -772, 22121, 32767, 24373,
+	1480, -32375, 12678, 32767, -15648, 32767, 32767, 4098, 7822, 11207, 1975, 27158, 32767, 23535, 3949, -24031, 9487,
+};
+
+/* a block decoded a frame at a time from the format, apart from the port's
+loops: frame 0 of a channel is its header's sample (the header's third byte
+its step index, held to 88); frame n its nibble n - 1, the nibbles in 4-byte
+words that take turns between the channels, eight a word, low nibble first
+(the 64th pads the block); IMA ADPCM's step and its index's moves */
+static void adpcm_expected(const unsigned char *block, unsigned long channels, short *frames)
+{
+	static const int steps[89] = {
+		7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
+		107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796,
+		876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428,
+		4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385,
+		24623, 27086, 29794, 32767,
+	};
+	unsigned long channel, n;
+
+	for (channel = 0; channel < channels; channel++)
+	{
+		long predictor = (short)(block[channel * 4] | (block[channel * 4 + 1] << 8));
+		int index = block[channel * 4 + 2] > 88 ? 88 : block[channel * 4 + 2];
+
+		frames[channel] = (short)predictor;
+		for (n = 1; n < 64; n++)
+		{
+			unsigned long nibble_index = n - 1, word = nibble_index / 8, within = nibble_index % 8;
+			unsigned char byte = block[4 * channels + (word * channels + channel) * 4 + within / 2];
+			int nibble = within & 1 ? byte >> 4 : byte & 15, magnitude = nibble & 7, bit;
+			long difference = steps[index] >> 3;
+
+			for (bit = 2; bit >= 0; bit--)
+			{
+				if (magnitude & (1 << bit))
+					difference += steps[index] >> (2 - bit);
+			}
+			predictor += nibble & 8 ? -difference : difference;
+			predictor = predictor > 32767 ? 32767 : predictor < -32768 ? -32768 : predictor;
+			index += magnitude < 4 ? -1 : 2 * (magnitude - 3);
+			index = index < 0 ? 0 : index > 88 ? 88 : index;
+			frames[n * channels + channel] = (short)predictor;
+		}
+	}
+}
+
 int main(int argc, char **argv)
 {
 	char const *case_name = argc > 1 ? argv[1] : "";
@@ -454,6 +529,53 @@ int main(int argc, char **argv)
 
 	/* the resampler is the low pass worked out exactly: noise at every rate,
 	the error well under 16-bit's */
+	CASE("adpcm")
+	{
+		static unsigned char blocks[400 * 72];
+		short expected[64 * 2];
+		unsigned long frames, channels, block, n;
+		short *decoded = decode_adpcm(adpcm_stereo_block, 72, 2, &frames);
+		unsigned char mono[36];
+
+		CHECK(decoded && frames == 64, "a stereo block is %lu frames, not 64", frames);
+		for (n = 0; n < 64 * 2; n++)
+			CHECK(decoded[n] == adpcm_stereo_frames[n % 2][n / 2], "stereo frame %lu, channel %lu: %d, not %d", n / 2,
+				n % 2, decoded[n], adpcm_stereo_frames[n % 2][n / 2]);
+		free(decoded);
+		mono[0] = 0x00;
+		mono[1] = 0x7d;
+		mono[2] = 80;
+		mono[3] = 0;
+		for (n = 4; n < 36; n++)
+			mono[n] = (unsigned char)((n * 73 + 41) & 0xff);
+		decoded = decode_adpcm(mono, 36, 1, &frames);
+		CHECK(decoded && frames == 64, "a mono block is %lu frames, not 64", frames);
+		for (n = 0; n < 64; n++)
+			CHECK(decoded[n] == adpcm_mono_frames[n], "mono frame %lu: %d, not %d", n, decoded[n], adpcm_mono_frames[n]);
+		free(decoded);
+		random_state = 3;
+		for (n = 0; n < sizeof(blocks); n++)
+			blocks[n] = (unsigned char)((random_uniform() + 1.0) * 128.0);
+		for (channels = 1; channels <= 2; channels++)
+		{
+			unsigned long count = sizeof(blocks) / (36 * channels);
+
+			/* (and a part block at the end, which is not played) */
+			decoded = decode_adpcm(blocks, sizeof(blocks) - 7, channels, &frames);
+			CHECK(frames == (count - 1) * 64, "%lu channels: %lu frames of %lu blocks and a part", channels, frames,
+				count);
+			for (block = 0; block + 1 < count; block++)
+			{
+				adpcm_expected(blocks + block * 36 * channels, channels, expected);
+				for (n = 0; n < 64 * channels; n++)
+					CHECK(decoded[block * 64 * channels + n] == expected[n], "%lu channels, block %lu (step index %d), "
+						"frame %lu: %d, not %d", channels, block, blocks[block * 36 * channels + 4 * (n % channels) + 2],
+						n / channels, decoded[block * 64 * channels + n], expected[n]);
+			}
+			free(decoded);
+		}
+		return 0;
+	}
 	CASE("doppler")
 	{
 		struct sdl_stream voice = { 0 };
