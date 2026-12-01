@@ -17,7 +17,7 @@ cd halo-og
 | --- | --- |
 | Apple Silicon Mac | [Apple dependencies](apple-build.md), then [Mac build](../port/macos/README.md#build): `python3 tools/macos_build.py` |
 | iPhone development | [Apple dependencies](apple-build.md) and [Xcode/device signing](../port/ios/README.md#build); use your own Apple team and app identifier |
-| Windows | [Windows tools/build](../port/windows/README.md#requirements); build on Windows |
+| Windows | Build on Windows or cross-compile on Linux with Clang, the x86 MSVC libraries, and the Windows SDK. [Windows build instructions](../port/windows/README.md#build-the-game) |
 | Linux | [Linux tools/build](../port/linux/README.md#requirements) |
 | Android | [Android tools/APK](../port/android/README.md#requirements) |
 
@@ -26,7 +26,7 @@ dependencies, then configure and select the target:
 
 ```sh
 python configure.py --release --portable
-ninja windows   # on Windows
+ninja windows   # on Windows, or on Linux after configuring with --windows-cross
 # or: ninja linux
 ```
 

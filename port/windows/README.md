@@ -16,7 +16,7 @@ You do not need the Xbox SDK.
 - Visual Studio or the Visual Studio Build Tools, with the C++ workload.
   The build uses the 32-bit (x86) MSVC libraries and a Windows 10 or 11
   SDK. It does not use the MSVC compiler.
-- LLVM (clang and lld), Python 3 and ninja in the `PATH`. For example,
+- LLVM (clang, lld, and llvm-rc), Python 3 and ninja in the `PATH`. For example,
   enter `scoop install llvm python ninja`.
 - A network connection for the first build. `configure.py` downloads the
   Visual C++ development package of SDL 3.4.16 to
