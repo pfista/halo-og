@@ -556,6 +556,30 @@ static struct
 	BOOL statistics;
 } debug_settings;
 
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+static struct
+{
+	GLsync fences[8];
+	unsigned limit, next;
+} frame_pacing;
+
+static void frame_pacing_wait(void)
+{
+	GLsync oldest;
+	if (!frame_pacing.limit)
+		return;
+	frame_pacing.fences[frame_pacing.next] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+	frame_pacing.next = (frame_pacing.next + 1) % frame_pacing.limit;
+	oldest = frame_pacing.fences[frame_pacing.next];
+	if (oldest)
+	{
+		glClientWaitSync(oldest, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000ull);
+		glDeleteSync(oldest);
+		frame_pacing.fences[frame_pacing.next] = NULL;
+	}
+}
+#endif
+
 /* ---------- GL state cache
 
 Consecutive draws share most of their state, but each sets all of it: the
@@ -1401,6 +1425,12 @@ static void gl_initialize(void)
 	debug_settings.dump_shaders = *config_string("debug.gpu_dump_shaders") ?
 		config_string("debug.gpu_dump_shaders") : NULL;
 	debug_settings.statistics = config_boolean("debug.gpu_stats");
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+	{
+		long queued = config_integer("display.frames_in_flight");
+		frame_pacing.limit = queued < 0 ? 0 : queued > 8 ? 8 : (unsigned)queued;
+	}
+#endif
 	xgpu_gl_state_invalidate();
 	device.gl_ready = TRUE;
 	stats_log_set_renderer((const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER));
@@ -5084,6 +5114,9 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 #endif
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		platform_video_swap();
+#if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+		frame_pacing_wait();
+#endif
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 		flare_query_buffer_collect();
 #endif
