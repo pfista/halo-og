@@ -1046,6 +1046,7 @@ static void config_normalize_word(const char *name, char *value)
 		const char *choices;
 	} settings[] = {
 		{ "display.anti_aliasing", { "off", "fxaa" }, "off or fxaa" },
+		{ "audio.channels", { "stereo", "5.1", "auto" }, "stereo, 5.1 or auto" },
 		{ "audio.resampler", { "sinc", "linear", "xbox" }, "sinc, linear or xbox" },
 		{ "game.console_log", { "important", "all", "none" }, "important, all or none" },
 		{ "game.language", { "", "ja", "de", "fr", "es", "it" }, "empty for English, ja, de, fr, es or it" },
