@@ -193,7 +193,7 @@ static void render_contrail(
 				point = datum_get(contrail_point_data, point_index);
 				state = TAG_BLOCK_GET_ELEMENT(
 					&definition->states,
-					point->state_index,
+					point->state_index == NONE ? 0 : point->state_index,
 					struct contrail_point_state);
 				color_scale = 1.f;
 				if (state->scale_flags & (1 << _contrail_state_color_bit))
