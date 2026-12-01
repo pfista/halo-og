@@ -48,6 +48,7 @@ alone peers reach.
 #include "platform.h"
 #include "posix.h"
 #include "port_config.h"
+#include "log_address.h"
 #include "p2p.h"
 
 #include <stdlib.h>
@@ -392,8 +393,11 @@ static void remote_searcher_heard(int socket, const struct sockaddr *address, co
 	if (slot >= 0)
 	{
 		if (remote_searchers[slot].address != ip)
-			platform_log("system link: heard from %lu.%lu.%lu.%lu (outside this network); broadcasts go to it too",
-				host >> 24, (host >> 16) & 255, (host >> 8) & 255, host & 255);
+		{
+			char text[LOG_ADDRESS_SIZE];
+			platform_log("system link: heard from %s (outside this network); broadcasts go to it too",
+				log_address_ipv4(ip, 0, text, sizeof(text)));
+		}
 		remote_searchers[slot].address = ip;
 		remote_searchers[slot].heard = now;
 	}

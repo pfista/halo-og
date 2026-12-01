@@ -56,6 +56,7 @@ only look up and create stand-ins.
 #include "platform.h"
 #include "posix.h"
 #include "port_config.h"
+#include "log_address.h"
 #include "p2p_internal.h"
 #include "game_directory.h"
 #include "ikcp.h"
@@ -465,15 +466,6 @@ static void make_address(struct sockaddr_in *address, unsigned long ip, unsigned
 	address->sin_addr.s_addr = ip;
 }
 
-static const char *address_text(unsigned long ip, unsigned short port, char *text)
-{
-	unsigned long value = network_long(ip);
-
-	sprintf(text, "%lu.%lu.%lu.%lu:%u", value >> 24, (value >> 16) & 255, (value >> 8) & 255, value & 255,
-		network_short(port));
-	return text;
-}
-
 /* a UDP or TCP socket bound to ip:port (0 for any), not blocking; its port
 through bound_port; -1 on failure */
 static int open_socket(int type, unsigned long ip, unsigned short port, unsigned short *bound_port)
@@ -822,15 +814,13 @@ static const char *candidates_text(const struct p2p_candidate *candidates, int c
 		char one[32];
 
 		length += sprintf(text + length, "%s%s", index ? ", " : "",
-			address_text(candidates[index].address, candidates[index].port, one));
+			log_address_ipv4(candidates[index].address, candidates[index].port, one, sizeof(one)));
 		if (routes)
 		{
 			unsigned long from = posix_route_ipv4_address((posix_ulong)candidates[index].address);
-			unsigned long value = network_long(from);
 
 			if (from)
-				length += sprintf(text + length, " from %lu.%lu.%lu.%lu", value >> 24, (value >> 16) & 255,
-					(value >> 8) & 255, value & 255);
+				length += sprintf(text + length, " from %s", log_address_ipv4(from, 0, one, sizeof(one)));
 			else
 				length += sprintf(text + length, " (no route)");
 		}
@@ -1062,13 +1052,15 @@ int p2p_peer_offered(const unsigned char *peer_identifier, const unsigned char *
 		struct p2p_candidate own[P2P_MAXIMUM_CANDIDATES];
 		char theirs[CANDIDATE_TEXT_SIZE * P2P_MAXIMUM_CANDIDATES + 1];
 		char ours[CANDIDATE_TEXT_SIZE * P2P_MAXIMUM_CANDIDATES + 1];
-		char interfaces[256];
+		char interfaces[256] = "";
 
-		posix_ipv4_interfaces_text(interfaces, sizeof(interfaces));
-		platform_log("Internet play: %s %s is at %s; this machine at %s (its networks: %s)",
+		if (config_boolean("debug.log_addresses"))
+			posix_ipv4_interfaces_text(interfaces, sizeof(interfaces));
+		platform_log("Internet play: %s %s is at %s; this machine at %s%s%s",
 			is_host ? "host" : "player", peer->name,
 			candidates_text(peer->candidates, peer->candidate_count, 1, theirs),
-			candidates_text(own, p2p_local_candidates(own, P2P_MAXIMUM_CANDIDATES), 0, ours), interfaces);
+			candidates_text(own, p2p_local_candidates(own, P2P_MAXIMUM_CANDIDATES), 0, ours),
+			interfaces[0] ? "; interfaces: " : "", interfaces);
 	}
 	return 1;
 }
@@ -1125,7 +1117,7 @@ static void peer_heard(struct peer *peer, unsigned long address, unsigned short 
 		peer->endpoint.port = port;
 		peer->endpoint_heard_time = now;
 		platform_log("Internet play: connected to %s %s at %s", peer->is_host ? "host" : "player", peer->name,
-			address_text(address, port, text));
+			log_address_ipv4(address, port, text, sizeof(text)));
 		if (peer->is_host)
 		{
 			if (p2p.joining && !memcmp(p2p.join_host, peer->identifier, P2P_IDENTIFIER_SIZE))
@@ -1197,7 +1189,7 @@ static void update_peers(void)
 					peer->candidate_errors[candidate] = error;
 					platform_log("Internet play: cannot send to %s %s at %s: %s (error %d)",
 						peer->is_host ? "host" : "player", peer->name,
-						address_text(peer->candidates[candidate].address, peer->candidates[candidate].port, text),
+						log_address_ipv4(peer->candidates[candidate].address, peer->candidates[candidate].port, text, sizeof(text)),
 						send_error_text(error), error);
 				}
 			}
@@ -1359,7 +1351,7 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 				memcpy(&server->mapped.port, port, 2);
 				server->has_mapped = 1;
 				platform_log("Internet play: this machine's public address is %s (from %s)",
-					address_text(server->mapped.address, server->mapped.port, text), server->host);
+					log_address_ipv4(server->mapped.address, server->mapped.port, text, sizeof(text)), server->host);
 				for (other = 0; other < p2p.stun_count; other++)
 				{
 					if (other != index && p2p.stun[other].has_mapped &&
@@ -2676,7 +2668,7 @@ static void *upnp_thread(void *unused)
 			p2p.upnp_candidate.port != external_port)
 		{
 			platform_log("Internet play: the router forwards %s to this machine (UPnP)",
-				address_text(address, external_port, text));
+				log_address_ipv4(address, external_port, text, sizeof(text)));
 		}
 		p2p.upnp_forwarded = 1;
 		p2p.upnp_candidate.address = address;
