@@ -395,6 +395,35 @@ class ReleaseDiscoveryTests(unittest.TestCase):
                 result = self.run_fixture("parse", [candidate], asset=asset)
                 self.assertEqual(result[:2], ["v0.3.1", OTHER])
 
+    def test_long_release_notes_are_shortened_to_what_existing_clients_can_read(self):
+        from tools.testing_release import NOTES_LIMIT, complete_release_notes, release_notes
+        subjects = ("fix(render): a fix", "docs: a note", "feat(hud): a feature", "Merge pull request")
+        commits = [{"sha": f"{index:040x}", "subject": subjects[index % 4] + f" {index} " + "x" * 150}
+                   for index in range(1, 100)] + [{"sha": OTHER, "subject": "build: the release"}]
+        record = {"repository": "pfista/halo-og", "tag": "v0.3.1", "sha": OTHER, "network_protocol": 11,
+                  "overview": {"summary": "This release has a long history.", "highlights": ["Many fixes"]},
+                  "changelog": {"previous_tag": "v0.3.0", "previous_sha": "c" * 40, "commits": commits}}
+        complete, published = complete_release_notes(record), release_notes(record)
+        self.assertGreaterEqual(len(complete.encode()), NOTES_LIMIT)
+        self.assertLess(len(published.encode()), NOTES_LIMIT)
+        for asset in (ASSET, "Halo-OG-macos-arm64.dmg"):
+            with self.subTest(asset=asset):
+                candidate = release(tag=record["tag"], asset=asset)
+                candidate["body"] = published
+                self.assertEqual(self.run_fixture("parse", [candidate], asset=asset)[:2], ["v0.3.1", OTHER])
+                # The complete notes are why: a game that meets them finds no release at all,
+                # not this one and not a readable one listed beside it.
+                candidate["body"] = complete
+                self.assertEqual(self.run_fixture("parse", [candidate], asset=asset), [])
+                self.assertEqual(self.run_fixture("parse", [release(asset=asset), candidate], asset=asset), [])
+        # The limit the tool keeps to is the game's own: one byte under it is read, and at it nothing is.
+        candidate = release()
+        padding = NOTES_LIMIT - 1 - len(candidate["body"])
+        candidate["body"] += "x" * padding
+        self.assertTrue(self.run_fixture("parse", [candidate]))
+        candidate["body"] += "x"
+        self.assertEqual(self.run_fixture("parse", [candidate]), [])
+
     def test_rejects_foreign_redirect_urls_traversal_duplicate_and_ambiguous_identity(self):
         for url in ("http://github.com/pfista/halo-og/asset", "https://github.com.evil.test/asset",
                     "https://github.com/cybersecurity/halo-ce-universal/asset",

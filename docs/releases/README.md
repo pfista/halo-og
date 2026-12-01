@@ -116,8 +116,19 @@ Preparation loads the versioned file from the selected source SHA, stores it in
 the candidate's provenance and renders it in both the annotated tag and GitHub
 notes. Missing or invalid content stops preparation. Verification compares it
 with the same source file before publication. The full commit history is still
-generated independently and must fit, together with the overview and other
-notes, within the existing 16 KiB client limit.
+generated independently.
+
+The Windows and Linux games already installed read a release's notes into 16
+KiB. A release whose notes are longer is not offered to them, and neither is
+any other while it is one of the five newest. So when the overview, the
+complete commit list and the other notes do not fit together, the published
+notes list only the commits players can notice (the `feat`, `fix` and `perf`
+commits), say how many are left out, and link to
+`complete-release-notes.md`, the complete notes, which publication attaches
+to the same GitHub release. If that list does not fit either, the published
+notes have the overview and the link and no commit list. The annotated tag
+has every commit in all cases. Keep the overview short enough to leave the
+list its room: preparation stops only if the overview alone does not fit.
 
 Authoring this file does not publish a release. Follow the explicit release
 authorization and version rules in [AGENTS.md](../../AGENTS.md) and the

@@ -171,5 +171,12 @@ builds from one source commit. Preparing announcement copy does not authorize po
   commit subjects with short SHAs since the previous reachable Halo OG release
   tag, plus a compare link. Keep the overview and full commit list in the release
   notes after the description and platform download links.
+- The Windows and Linux games already installed read a release's notes into
+  16 KiB and find no update while one of the five newest releases has longer
+  notes. When the complete notes would not fit, the release tool publishes
+  notes that list only features, fixes and speed-ups (`feat`, `fix`, `perf`)
+  and attaches the complete notes to the same release as
+  `complete-release-notes.md`. The annotated tag always has every commit. Do
+  not raise the limit or edit a published release's notes past it.
 - Preserve the established platform asset filenames and direct download links.
   Older `test-...` tags remain historical releases; do not rename them.

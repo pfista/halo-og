@@ -19,6 +19,8 @@ MAX_PAGES = 1000
 SEMANTIC_TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 LEGACY_TAG = re.compile(r"test-v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?")
 SHA = re.compile(r"[0-9a-f]{40}")
+# The Conventional Commit types a player can notice: features, fixes and speed-ups.
+PLAYER_FACING = re.compile(r"(?:feat|fix|perf)(?:\([^)]*\))?!?: ")
 
 
 def version_tuple(tag):
@@ -222,8 +224,19 @@ def validate_overview(overview):
     return overview
 
 
-def format_changelog(record, markdown=False):
-    """Render the same authored overview and complete commit list for notes and tags."""
+def player_facing(commits):
+    """The commits whose type says a player can notice them, in their order."""
+    return [commit for commit in commits if PLAYER_FACING.match(commit["subject"])]
+
+
+def format_changelog(record, markdown=False, listed=None, complete=None):
+    """Render the authored overview and the commit list for notes and tags.
+
+    Every commit is listed unless `listed` names fewer of them. That is for
+    release notes too long for the games already installed to read; the text
+    then says how many are left out and points to `complete`, a link to the
+    notes that list them all.
+    """
     changelog = record["changelog"]
     commits = changelog["commits"]
     overview = validate_overview(record.get("overview"))
@@ -233,8 +246,21 @@ def format_changelog(record, markdown=False):
     baseline = changelog["previous_tag"]
     if baseline is None:
         baseline = "baseline commit " + changelog["previous_sha"][:12]
-    lines += ["", prefix + "All commits since " + baseline, ""]
-    lines.extend(f"- {commit['sha'][:12]} {_display_subject(commit['subject'], markdown)}" for commit in commits)
+    shortened = listed is not None
+    if shortened and (not markdown or not complete or any(commit not in commits for commit in listed)):
+        raise RuntimeError("A shortened commit list is for release notes, and needs a link to the complete notes")
+    if not shortened:
+        listed = commits
+    if listed:
+        heading = "Features, fixes and speed-ups since " if shortened else "All commits since "
+        lines += ["", prefix + heading + baseline, ""]
+        lines.extend(f"- {commit['sha'][:12]} {_display_subject(commit['subject'], markdown)}" for commit in listed)
+    if shortened:
+        left_out = (f"The other {len(commits) - len(listed)} of this release's {len(commits)} commits are "
+                    "documentation, tests, build changes, merges and the like. They are" if listed
+                    else f"This release's {len(commits)} commits are")
+        lines += ["", f"{left_out} left out here so that games already installed can read these notes. "
+                      f"Every commit is in [the complete release notes]({complete}), attached to this release."]
     compare = (f"https://github.com/{record['repository']}/compare/"
                f"{changelog['previous_sha']}...{record['sha']}")
     lines += ["", f"[Full comparison]({compare})" if markdown else "Full comparison: " + compare, ""]
