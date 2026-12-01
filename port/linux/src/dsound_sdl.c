@@ -1502,6 +1502,9 @@ static BOOL reverb_sent(const float *send, unsigned long frames)
 	return FALSE;
 }
 
+#include "dsound_xbox_reverb.inl"
+#include "dsound_xbox_lfe.inl"
+
 /* ---------- limiter
 
 The game sets its mix bins' headroom to 0 (sound_dsound_xbox.c), so the voices
@@ -1596,34 +1599,51 @@ static void mix(float *output, unsigned long frames)
 {
 	struct sdl_stream *stream;
 	DSI3DL2LISTENER properties;
-	BOOL enabled = reverb_enabled, changed = FALSE;
+	BOOL enabled, changed = FALSE;
 	unsigned long serial = 0;
 
 	memset(output, 0, frames * output_channels * sizeof(float));
 	memset(reverb.send, 0, frames * sizeof(float));
 	pthread_mutex_lock(&mixer_lock);
+	enabled = reverb_enabled;
 	for (stream = streams; stream; stream = stream->next)
 	{
 		mix_voice(stream, output, reverb.send, frames);
 		mix_cut(stream, output, reverb.send, frames);
 	}
 	/* a new environment, once the fade to the last is over */
-	if (reverb.serial != environment_serial && !reverb.fade)
+	if (spatial_audio_enabled ? xbox_reverb.serial != environment_serial && !xbox_reverb.fade :
+		reverb.serial != environment_serial && !reverb.fade)
 	{
 		properties = environment;
 		serial = environment_serial;
 		changed = TRUE;
 	}
 	pthread_mutex_unlock(&mixer_lock);
-	if (changed)
-		reverb_update(&properties, serial);
-	/* the reverb runs while something reverberates, and stops once it is
-	turned off and faded out, or quiet */
-	if (!reverb.silent || (enabled && reverb_sent(reverb.send, frames)))
+	if (spatial_audio_enabled)
 	{
-		reverb_process(reverb.send, output, frames, enabled ? 1.0f : 0.0f);
-		if ((!enabled && reverb.level <= 0.0f) || reverb.quiet > REVERB_QUIET_FRAMES)
-			reverb_clear();
+		if (changed)
+			xbox_reverb_update(&properties, serial);
+		if (!xbox_reverb.silent || (enabled && xbox_reverb_sent(reverb.send, frames)))
+		{
+			xbox_reverb_process(reverb.send, output, frames, enabled ? 1.0f : 0.0f);
+			if ((!enabled && xbox_reverb.level <= 0.0f) || xbox_reverb.quiet > XBOX_REVERB_QUIET_FRAMES)
+				xbox_reverb_clear();
+		}
+		lfe_lowpass(output, frames);
+	}
+	else
+	{
+		if (changed)
+			reverb_update(&properties, serial);
+		/* the reverb runs while something reverberates, and stops once it is
+		turned off and faded out, or quiet */
+		if (!reverb.silent || (enabled && reverb_sent(reverb.send, frames)))
+		{
+			reverb_process(reverb.send, output, frames, enabled ? 1.0f : 0.0f);
+			if ((!enabled && reverb.level <= 0.0f) || reverb.quiet > REVERB_QUIET_FRAMES)
+				reverb_clear();
+		}
 	}
 	limit(output, frames);
 }
@@ -1710,7 +1730,10 @@ static void audio_start(void)
 	halo_audio_apply_settings();
 	resampler_initialize();
 	resampler_phases_initialize();
-	reverb_initialize();
+	if (spatial_audio_enabled)
+		xbox_reverb_initialize();
+	else
+		reverb_initialize();
 
 	if (config_boolean("audio.enabled") && platform_sdl_initialize())
 	{

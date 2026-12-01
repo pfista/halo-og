@@ -25,7 +25,7 @@ NEGATIVE_CONTROLS = {
                          "(stream->center + 2 - RESAMPLER_ZERO_CROSSINGS) % RESAMPLER_HISTORY"), "reference"),
     "phase-not-blended": (("for (phase = 0; phase <= RESAMPLER_TABLE_STEPS; phase++)",
                            "for (phase = 0; phase <= RESAMPLER_TABLE_STEPS; phase += 2)"), "impulse"),
-    "no-stretch": (("#define RESAMPLER_MAXIMUM_STRETCH 2", "#define RESAMPLER_MAXIMUM_STRETCH 1"), "aliases"),
+    "no-stretch": (("spatial_audio_enabled ? RESAMPLER_MAXIMUM_STRETCH : 2", "1"), "aliases"),
     "linear-nearest": (("left_frames[0] + (left_frames[1] - left_frames[0]) * fraction", "left_frames[0]"), "linear"),
 }
 
@@ -35,6 +35,8 @@ def generated(source=None, fault=None, scalar=False):
     tap by tap if scalar"""
     text = source if source is not None else read(SOURCE)
     code = text[text.index("#define OUTPUT_RATE"):text.index("/* ---------- output")]
+    for filename in ("dsound_xbox_reverb.inl", "dsound_xbox_lfe.inl"):
+        code = code.replace(f'#include "{filename}"', read(f"port/linux/src/{filename}"))
     if fault:
         code = mutated(code, *fault)
     return (("under_test.inc", ("#define RESAMPLER_SCALAR\n" if scalar else "") + code),)
