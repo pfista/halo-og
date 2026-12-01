@@ -105,6 +105,7 @@ symbols in this file:
 #include "text/draw_string.h"
 #include "units/unit_definitions.h"
 #include "units/units.h"
+#include "../../port/linux/game/stats_log.h"
 
 /* ---------- constants */
 
@@ -387,6 +388,7 @@ void interface_draw_fullscreen_overlays(
 	cinematic_render();
 	interface_splitscreen_render();
 	hud_render_timer();
+	stats_log_tick();
 	terminal_draw();
 	main_framerate_render();
 	render_debug_profile();

@@ -110,6 +110,8 @@ static const struct config_setting config_settings[] =
 		"Smooth Motion: draw a frame for every display refresh, blending between\n"
 		"the game's 30 ticks a second; false keeps the original 30 frames a second." },
 #if defined(HALO_MACOS)
+	{ "display.stats_log", _config_boolean, "false", NULL, _environment_value, _platform_all,
+		"Write frame rate, game mode, map, renderer and view dimensions to the local log once per second." },
 	{ "display.frame_limit", _config_integer, "0", NULL, _environment_value, _platform_all,
 		"Native Metal render cap: 0 is uncapped, or choose 30, 60 or 120.\n"
 		"Higher rates require interpolation; VSync can limit the achieved rate.\n"

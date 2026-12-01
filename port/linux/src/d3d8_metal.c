@@ -7,6 +7,7 @@
 #include "xgpu.h"
 #include "xgpu_msl.h"
 #include "sdl_platform.h"
+#include "../game/stats_log.h"
 #include "halo_ui_pointer.h"
 #include "port_config.h"
 #include "metal_guest_transport.h"
@@ -770,6 +771,7 @@ static void native_initialize(void) {
     /* platform_video_initialize has already synchronized the Retina window.
        Never resolve native pixels before that point or from display points. */
     native_storage_initialize();
+    stats_log_set_renderer(NULL, "Metal");
     draw_diagnostics=config_boolean("debug.gpu_stats");
     for (unsigned i=0;i<16;i++) device.attributes[i][3]=1.0f;
     memory_watch_initialize();

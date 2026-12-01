@@ -309,6 +309,7 @@ assembly of the port is necessary:
 - If the guest code stops, the log shows the registers and the frame chain.
   To find the functions, enter
   `llvm-symbolizer --obj=build/android/halo_guest.elf <address>`.
+- Set `stats_log = true` in `[display]` to include FPS, game mode, loaded map, renderer and view dimensions in logcat once per second.
 - Set `sample_seconds = <seconds>` in `[debug]` of `config.toml`. The log
   then shows the program counter and the frame chain of each guest thread
   at this interval. This finds hangs on devices without root access.

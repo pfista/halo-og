@@ -24,6 +24,7 @@ Conventions carried over from the Xbox:
 #include "xgpu.h"
 #include "../include/halo_flare_visibility.h"
 #include "sdl_platform.h"
+#include "../game/stats_log.h"
 #include "halo_ui_pointer.h"
 #include "port_config.h"
 #ifndef HALO_ANDROID
@@ -1402,6 +1403,7 @@ static void gl_initialize(void)
 	debug_settings.statistics = config_boolean("debug.gpu_stats");
 	xgpu_gl_state_invalidate();
 	device.gl_ready = TRUE;
+	stats_log_set_renderer((const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER));
 #ifndef HALO_ANDROID
 	/* Native window pixels are available now; startup selection preceded SDL. */
 	halo_screen_commit();
