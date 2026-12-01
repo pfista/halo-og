@@ -2774,7 +2774,7 @@ static GLuint sampler_get(int stage, const DWORD *inputs)
 /* hires: a high-res HUD texture (hud_hires.h), drawn smaller than it is, so
 filtered and from its mip levels whatever the game asks: the HUD's meters are
 point sampled for one player, to keep the Xbox bitmaps' texels sharp */
-static void configure_sampler(int stage, BOOL mipmapped, BOOL hires)
+static void configure_sampler(int stage, BOOL mipmapped, BOOL hires, BOOL world_texture)
 {
 	/* the texture stage state each stage's sampler was last chosen by */
 	static DWORD configured[D3DTSS_MAXSTAGES][SAMPLER_STATE_WORDS];
@@ -2793,6 +2793,26 @@ static void configure_sampler(int stage, BOOL mipmapped, BOOL hires)
 	inputs[8] = state[D3DTSS_MAXANISOTROPY];
 	inputs[9] = state[D3DTSS_BORDERCOLOR];
 	inputs[10] = hires;
+	unsigned int requested = config_world_texture_anisotropy();
+	if (requested > 1 && world_texture && mipmapped && !hires && inputs[0] == D3DTEXF_LINEAR &&
+		inputs[1] != D3DTEXF_NONE && inputs[3] != D3DTADDRESS_BORDER &&
+		inputs[4] != D3DTADDRESS_BORDER && inputs[5] != D3DTADDRESS_BORDER)
+	{
+		static GLint maximum;
+		if (!maximum)
+		{
+			maximum = 1;
+#ifdef HALO_ANDROID
+			if (xgpu_capabilities.anisotropy)
+#endif
+				glGetIntegerv(0x84ff /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, &maximum);
+		}
+		if (maximum > 1)
+		{
+			inputs[0] = D3DTEXF_ANISOTROPIC;
+			inputs[8] = requested < (unsigned int)maximum ? requested : (unsigned int)maximum;
+		}
+	}
 	if (!configured_sampler[stage] || memcmp(configured[stage], inputs, sizeof(inputs)))
 	{
 		memcpy(configured[stage], inputs, sizeof(inputs));
@@ -3058,7 +3078,9 @@ static void bind_textures(struct nv2a_pixel_shader_key *key, float texture_scale
 			gl_textures[stage] = gl_texture;
 			texture_lod_bias[stage] = effective_texture_lod_bias(description.hires,
 				D3D__TextureState[stage][D3DTSS_MIPMAPLODBIAS]);
-			configure_sampler(stage, description.levels > 1, description.hires);
+			configure_sampler(stage, description.levels > 1, description.hires,
+				!target && gl_target == GL_TEXTURE_2D && !description.linear && description.format != D3DFMT_P8 &&
+				!xgpu_texture_supplies_bump(stage, key->texture_modes, D3D__RenderState[D3DRS_PSINPUTTEXTURE]));
 			texture_border_key(key, stage, gl_target, &description);
 			if (stage == 0)
 				key->coverage_alpha = description.hires_coverage != FALSE;

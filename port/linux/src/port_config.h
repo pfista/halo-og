@@ -17,6 +17,7 @@ int config_boolean(const char *name);
 /* One optional replacement set: HUD, font glyphs and faithful menu titles.
  * Retains the legacy HUD preference so existing choices survive the UI rename.
  * The choice the game draws with: the same all through a frame. */
+unsigned int config_world_texture_anisotropy(void);
 int asset_quality_upres(void);
 /* Called by the renderer between frames: takes up a newly accepted choice
  * and returns how many times the choice has changed, so that a cache can tell

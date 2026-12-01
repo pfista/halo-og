@@ -2385,6 +2385,20 @@ static void draw_original(D3DPRIMITIVETYPE type,UINT first,UINT count,const WORD
         }
         native_fail("pack original draw state",status);
     }
+    unsigned int requested_anisotropy=config_world_texture_anisotropy();
+    for (unsigned stage=0;requested_anisotropy>1 && stage<4;stage++) {
+        const struct native_resource *resource=bound[stage];
+        const struct metal_draw_texture *texture=&input.textures[stage];
+        const DWORD *state=D3D__TextureState[stage];
+        if (!resource || resource->mip_composite || (resource->usage&HALO_METAL_RENDER_TARGET) ||
+            texture->sampler_type!=_xgpu_sampler_2d || texture->linear || texture->hires || texture->levels<=1 ||
+            resource->description.format==D3DFMT_P8 || state[D3DTSS_MINFILTER]!=D3DTEXF_LINEAR ||
+            state[D3DTSS_MIPFILTER]==D3DTEXF_NONE || state[D3DTSS_ADDRESSU]==D3DTADDRESS_BORDER ||
+            state[D3DTSS_ADDRESSV]==D3DTADDRESS_BORDER || state[D3DTSS_ADDRESSW]==D3DTADDRESS_BORDER ||
+            xgpu_texture_supplies_bump(stage,D3D__RenderState[D3DRS_PSTEXTUREMODES],D3D__RenderState[D3DRS_PSINPUTTEXTURE]))
+            continue;
+        output.samplers[stage].max_anisotropy=requested_anisotropy;
+    }
     /* A linear Xbox bitmap uses pixel coordinates in its original dimensions.
      * The replacement's real dimensions validate its native mip chain, while
      * this normalization preserves the game's original atlas/layout UVs. */

@@ -114,6 +114,8 @@ static const struct config_setting config_settings[] =
 		"Native Metal render cap: 0 is uncapped, or choose 30, 60 or 120.\n"
 		"Higher rates require interpolation; VSync can limit the achieved rate.\n"
 		"Simulation remains 30 ticks a second." },
+	{ "display.anisotropic_filtering", _config_integer, "0", NULL, _environment_value, _platform_all,
+		"Texture filtering at grazing angles: 0 for Xbox filtering, or 2, 4, 8 or 16." },
 	{ "display.anti_aliasing", _config_string, "\"off\"", NULL, _environment_value, _platform_all,
 		"Native Metal world smoothing: off preserves the original picture; fxaa\n"
 		"smooths world edges before drawing the original HUD. Original assets\n"
@@ -482,6 +484,18 @@ static struct config_value config_values[NUMBER_OF_CONFIG_SETTINGS];
 static int config_loaded = 0;
 /* Published after loading or saving settings. Renderers adopt it at frame boundaries. */
 static int pending_asset_quality = -1;
+static unsigned int world_texture_anisotropy;
+
+static void config_publish_anisotropy(long level)
+{
+	unsigned int samples = level == 2 || level == 4 || level == 8 || level == 16 ? (unsigned int)level : 1;
+	__atomic_store_n(&world_texture_anisotropy, samples, __ATOMIC_RELAXED);
+}
+
+unsigned int config_world_texture_anisotropy(void)
+{
+	return __atomic_load_n(&world_texture_anisotropy, __ATOMIC_RELAXED);
+}
 static pthread_mutex_t config_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------- the file */
@@ -1129,6 +1143,7 @@ static void config_load(int complete_file)
 	for (index = 0; index < NUMBER_OF_CONFIG_SETTINGS; index++)
 		if (config_settings[index].type == _config_string)
 			config_normalize_word(config_settings[index].name, config_values[index].string);
+	config_publish_anisotropy(config_values[config_setting_index("display.anisotropic_filtering")].integer);
 	__atomic_store_n(&pending_asset_quality,
 		config_values[config_setting_index("display.high_res_hud")].boolean != 0, __ATOMIC_RELAXED);
 }
@@ -1606,6 +1621,8 @@ int config_write_values(const struct config_update *updates, unsigned count)
 				break;
 			default: break;
 			}
+			if (!strcmp(updates[item].name, "display.anisotropic_filtering"))
+				config_publish_anisotropy(saved->integer);
 			if (!strcmp(updates[item].name, "display.high_res_hud"))
 				__atomic_store_n(&pending_asset_quality, saved->boolean != 0, __ATOMIC_RELAXED);
 		}

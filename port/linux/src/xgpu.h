@@ -124,6 +124,20 @@ struct nv2a_pixel_shader_key
 	unsigned char coverage_alpha;
 };
 
+/* A dependent bump or dot stage consumes the earlier texture as vector data,
+   including on converted maps where it is no longer stored as P8. */
+static inline int xgpu_texture_supplies_bump(unsigned stage, unsigned modes, unsigned inputs)
+{
+	for (unsigned next = stage + 1; next < 4; next++)
+	{
+		unsigned mode = (modes >> (5 * next)) & 31;
+		unsigned source = next == 1 ? 0 : next == 2 ? (inputs >> 16) & 1 : (inputs >> 20) & 3;
+		if (source == stage && ((mode >= 6 && mode <= 14) || mode == 17 || mode == 18))
+			return 1;
+	}
+	return 0;
+}
+
 char *nv2a_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key);
 /* Direct register-combiner/texture-stage -> native Metal. Unsupported states
 are rejected rather than silently replaced with approximate shading. */
