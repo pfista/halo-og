@@ -47,6 +47,7 @@ static SDL_GLContext platform_gl_context;
 #endif
 static SDL_ThreadID platform_event_thread;
 static BOOL platform_sdl_started = FALSE;
+static BOOL platform_video_tried;
 
 /* Discovery is useful only while the game window can be seen and used.
    Public-host lease renewal is independent of this foreground gate. */
@@ -716,6 +717,7 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 
 	if (platform_window)
 		return TRUE;
+	platform_video_tried = TRUE;
 	if (!platform_sdl_initialize())
 		return FALSE;
 	if (scale < 1)
@@ -1206,24 +1208,12 @@ static void platform_show_pending_message(void)
 
 /* ---------- events */
 
-void platform_pump_events(void)
+static void platform_check_exit_timer(void)
 {
-	/* debug.exit_after (seconds) ends the game that long after the window
-	opens, as closing it does (tools/pgo_train.py) */
 	static Uint64 exit_ticks = (Uint64)-1;
-	SDL_Event event;
-	static BOOL looked_at_clipboard;
-	BOOL look_at_clipboard = !looked_at_clipboard;
-#if defined(__linux__) && !defined(HALO_ANDROID)
-	BOOL recenter_mouse = FALSE;
-#endif
-
-	if (!platform_window || SDL_GetCurrentThreadID() != platform_event_thread)
-		return;
 	if (exit_ticks == (Uint64)-1)
 	{
 		double seconds = config_real("debug.exit_after");
-
 		exit_ticks = seconds > 0.0 ? SDL_GetTicks() + (Uint64)(seconds * 1000.0) : 0;
 	}
 	if (exit_ticks && SDL_GetTicks() >= exit_ticks)
@@ -1231,6 +1221,40 @@ void platform_pump_events(void)
 		platform_log("exiting after debug.exit_after");
 		platform_exit_success();
 	}
+}
+
+void platform_pump_events(void)
+{
+	SDL_Event event;
+	static BOOL looked_at_clipboard;
+	BOOL look_at_clipboard = !looked_at_clipboard;
+#if defined(__linux__) && !defined(HALO_ANDROID)
+	BOOL recenter_mouse = FALSE;
+#endif
+
+	if (!platform_window)
+	{
+		static SDL_ThreadID headless_thread;
+		SDL_ThreadID current = SDL_GetCurrentThreadID(), owner;
+		if (!platform_sdl_started || (!platform_video_tried && !config_boolean("debug.null_renderer")))
+			return;
+		owner = __sync_val_compare_and_swap(&headless_thread, 0, current);
+		if (owner && owner != current)
+			return;
+		platform_check_exit_timer();
+		while (SDL_PollEvent(&event))
+		{
+			if (event.type == SDL_EVENT_QUIT)
+			{
+				platform_log("quit requested while running without a window");
+				platform_exit_success();
+			}
+		}
+		return;
+	}
+	if (SDL_GetCurrentThreadID() != platform_event_thread)
+		return;
+	platform_check_exit_timer();
 	platform_show_pending_message();
 #ifndef HALO_ANDROID
 	updater_poll(platform_window);
