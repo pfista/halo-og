@@ -17,7 +17,7 @@ content imports; competitive features are optional and default off.
   when it passes [the four adoption tests](docs/opence-adoption.md#rules-for-taking-a-change):
   stock behavior unchanged or optional, no OpenCE protocol, co-op, services or
   PC menus, working on Metal, and a stated licence era. OpenCE is AGPL from
-  commit `4b09168e`; Halo OG is CC0 until its own licence change.
+  commit `4b09168e`; Halo OG now uses AGPL-3.0-or-later.
 - Prioritize matching accuracy, correctness, stability, performance and platform
   fixes that preserve Xbox behavior. Review netcode timing, authority, fairness,
   compatibility and service dependencies before adoption.

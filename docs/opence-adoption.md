@@ -58,7 +58,7 @@ python3 configure.py --macos --android-guest-llvm-bin build/macos/toolchain/bin 
 
 ## Licence
 
-Halo OG is CC0. Everything adopted for 0.7 so far comes from OpenCE's CC0-era
+Halo OG now uses AGPL-3.0-or-later. The following transition notes describe the CC0 releases. Everything adopted for 0.7 so far comes from OpenCE's CC0-era
 commits or is new work. OpenCE's MCC map support, dedicated servers, measured
 Xbox audio and most of its later fixes are AGPL.
 

@@ -233,3 +233,7 @@ installation package in this testing release. Halo OG builds on
 [punpckhdq/halo](https://github.com/punpckhdq/halo), and the platform work in
 [cybersecurity/halo-ce-universal](https://github.com/cybersecurity/halo-ce-universal).
 We review upstream changes individually and keep optional modifications explicit.
+
+## Licence
+
+Halo OG and new contributions use the GNU Affero General Public License, version 3 or later, from this change forward. See [the full licence](LICENSE.md). Earlier CC0 source retains its [original dedication](LICENSES/CC0-1.0.txt). Halo OG incorporates work by OpenCE and the Halo decompilation contributors. Third-party notices and licences remain with their respective components. Microsoft retains its rights to Halo game content.
