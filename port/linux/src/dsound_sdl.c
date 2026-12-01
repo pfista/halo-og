@@ -929,7 +929,11 @@ static double doppler_ratio(const struct sdl_stream *stream)
 		return 1.0;
 	if (!isfinite(towards) || !isfinite(away))
 		return 1.0;
-	return towards >= 343.3 ? 1.e6 : fmax(0.0, (343.3 - away) / (343.3 - towards));
+	/* Xbox pitch changes linearly with radial speed, up to one octave. */
+	const double speed_of_sound = 343.0;
+	towards = fmin(speed_of_sound, fmax(-speed_of_sound, towards));
+	away = fmin(speed_of_sound, fmax(-speed_of_sound, away));
+	return fmin(2.0, fmax(0.5, 1.0 + (towards - away) / speed_of_sound));
 }
 
 static void mix_voice(struct sdl_stream *stream, float *output, float *send, unsigned long frames)
@@ -2026,6 +2030,7 @@ static HRESULT STDMETHODCALLTYPE stream_flush(IDirectSoundStream *object)
 	resampler_reset(stream);
 	/* (the next sound on the channel says where it is) */
 	stream->stereo_positioned = FALSE;
+	stream->stereo_approach = 0.0f;
 	pthread_mutex_unlock(&mixer_lock);
 	return S_OK;
 }

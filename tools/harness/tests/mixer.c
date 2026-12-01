@@ -454,6 +454,28 @@ int main(int argc, char **argv)
 
 	/* the resampler is the low pass worked out exactly: noise at every rate,
 	the error well under 16-bit's */
+	CASE("doppler")
+	{
+		struct sdl_stream voice = { 0 };
+		voice.has_3d = TRUE;
+		voice.position[0] = 1.0f;
+		voice.velocity[0] = -85.75f;
+		CHECK(fabs(doppler_ratio(&voice) - 1.25) < 1e-6, "approach pitch");
+		listener.velocity[0] = voice.velocity[0];
+		CHECK(doppler_ratio(&voice) == 1.0, "co-moving listener");
+		voice.mode = DS3DMODE_HEADRELATIVE;
+		voice.velocity[0] = -686.0f;
+		CHECK(doppler_ratio(&voice) == 2.0, "upper octave limit");
+		voice.velocity[0] = 686.0f;
+		CHECK(doppler_ratio(&voice) == 0.5, "lower octave limit");
+		voice.has_3d = FALSE;
+		voice.channels = 2;
+		voice.stereo_approach = 85.75f;
+		CHECK(doppler_ratio(&voice) == 1.0, "default stereo pitch");
+		stereo_doppler_enabled = TRUE;
+		CHECK(fabs(doppler_ratio(&voice) - 1.25) < 1e-6, "positioned stereo pitch");
+		return 0;
+	}
 	CASE("reference")
 	{
 		double *signal = noise(30000);
