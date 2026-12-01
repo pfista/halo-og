@@ -762,7 +762,12 @@ unsigned int platform_video_native_window(void)
 void platform_video_swap(void)
 {
 #if !defined(HALO_MACOS_NATIVE_METAL)
+	Uint64 started = SDL_GetTicks();
+	Uint64 elapsed;
 	SDL_GL_SwapWindow(platform_window);
+	elapsed = SDL_GetTicks() - started;
+	if (elapsed >= 2000)
+		platform_log("display: OpenGL buffer swap took %.1f s", (double)elapsed / 1000.0);
 #endif
 	/* Native Metal presents from the Direct3D device after command submission. */
 }
