@@ -1820,6 +1820,7 @@ static struct
 
 static void limit(float *output, unsigned long frames)
 {
+	float ceiling = spatial_audio_enabled ? 1.0f : LIMITER_CEILING;
 	float release = 1.0f - expf(-1.0f / (LIMITER_RELEASE_SECONDS * OUTPUT_RATE));
 	unsigned long frame, index, channel;
 
@@ -1849,7 +1850,7 @@ static void limit(float *output, unsigned long frames)
 			limiter.delay[position][channel] = sample[channel];
 		}
 		limiter.limiting -= limiter.needed[position] < 1.0f;
-		limiter.needed[position] = peak > LIMITER_CEILING ? LIMITER_CEILING / peak : 1.0f;
+		limiter.needed[position] = peak > ceiling ? ceiling / peak : 1.0f;
 		limiter.limiting += limiter.needed[position] < 1.0f;
 		lowest = 1.0f;
 		if (limiter.limiting)
@@ -2622,10 +2623,15 @@ HRESULT WINAPI IDirectSoundStream_SetI3DL2Source(LPDIRECTSOUNDSTREAM stream, LPC
 	if (direct > 0)
 		direct = 0;
 	direct_hf = source->lDirect + source->lDirectHF + source->Obstruction.lHFLevel + source->Occlusion.lHFLevel;
-	/* the room send: occlusion muffles it as it does the direct path, and
-	obstruction does not reach it */
+	/* Occlusion reduces the room level. On the Xbox the high-frequency
+	   part of obstruction also reaches the send, while source Room HF has
+	   no separate effect. The listener's Room HF is applied in voice_gains. */
 	room = source->lRoom + (LONG)(source->Occlusion.lHFLevel * source->Occlusion.flLFRatio);
-	room_hf = source->lRoom + source->lRoomHF + source->Occlusion.lHFLevel;
+	room_hf = source->lRoom + source->Occlusion.lHFLevel;
+	if (spatial_audio_enabled)
+		room_hf += source->Obstruction.lHFLevel - (LONG)(source->Obstruction.lHFLevel * source->Obstruction.flLFRatio);
+	else
+		room_hf += source->lRoomHF;
 	{
 		STREAM_SETTER(
 			record->direct = direct;
