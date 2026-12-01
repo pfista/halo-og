@@ -204,6 +204,7 @@ the setting for one start of the game. It has priority over the file.
 | `audio.volume` | `1.0` | `HALO_VOLUME` | The master volume. |
 | `audio.menu_music` | `true` | — | `false` disables only the main menu title music; menu effects and gameplay audio keep playing. Restart after editing. |
 | `input.mouse_sensitivity` | `1.0` | `HALO_MOUSE_SENSITIVITY` | The multiplier for the mouse aim. |
+| `input.playstation_kernel_driver` | `false` | — | On Linux, set to `true` and restart if SDL cannot access your DualSense or DualShock 4. When the kernel driver is available, the game uses it for buttons, sticks, triggers and rumble. SDL's lightbar and motion sensor features require the default driver. |
 | `input.invert_mouse` | `false` | `HALO_MOUSE_INVERT=1` sets `true` | `true`: the vertical mouse aim is inverted. |
 | `input.mouse_aim_assist` | `false` | `HALO_MOUSE_AIM_ASSIST` | `true`: the magnetism of the controller also operates for the mouse. `false`: when the mouse moved after the right stick, the view is not slowed or dragged by a target. The autoaim of the bullets operates in both cases. |
 | `game.console_log` | `"important"` | — | What the console shows on the screen. `"important"`: bans, players that the host drops for cheating, the reasons that the game refuses a command, and the asserts that stop the game. `"all"`: all the lines. `"none"`: only the asserts that stop the game. The output of a command always shows. `debug.txt` gets all the lines. |
