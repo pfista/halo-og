@@ -217,9 +217,9 @@ static void _data_packet_verify(
 
 	field = fields;
 	total_size = 0;
-	/* BUG (original): a first version-ineligible field reads an indeterminate
-	 * field_size; later ineligible fields reuse the preceding size. A corrected
-	 * build should initialize field_size to zero before the loop. */
+	/* port: the original's bug fixed: a first version-ineligible field read
+	an indeterminate field_size, and later ineligible fields reused the size
+	before them (no field of the game's has a version limit) */
 	while (field->type != _data_packet_field_end)
 	{
 		if (field->type < 0 || field->type >= _data_packet_field_type_count)
@@ -247,6 +247,7 @@ static void _data_packet_verify(
 			system_exit(-1);
 		}
 
+		field_size = 0;
 		if (packet_definition->version >= field->minimum_version &&
 			(packet_definition->version <= field->maximum_version || field->maximum_version == 0))
 		{
