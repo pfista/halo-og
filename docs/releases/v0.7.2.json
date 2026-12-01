@@ -1,0 +1,10 @@
+{
+  "summary": "Halo OG 0.7.2 brings improvements to System Link, Smooth Motion and game audio. Mac builds use native Metal.",
+  "highlights": [
+    "In System Link, guests can remove a flag or Oddball when the host deletes it. Peers that support shield updates also share damage and recharge on Rat Race.",
+    "Smooth Motion follows fast first-person weapon animations and respects abrupt camera cuts. Split-screen pause menus center in the player's own view.",
+    "Desktop players can select 5.1 output or use optional Xbox spatial audio. Stereo remains the default.",
+    "Windows and Linux can reuse cached OpenGL shader programs between launches. Android waits for the GPU before reusing frame buffers.",
+    "The selected OpenCE engine changes are included under the project's new AGPL license."
+  ]
+}
