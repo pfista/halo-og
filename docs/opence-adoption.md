@@ -170,6 +170,24 @@ Not in, all CC0:
 CC0 code stays CC0 whenever it is taken. What the order decides is how
 complete Halo OG's last CC0 version is, not what can be had later.
 
+#### What 0.7.1 took, by licence era
+
+Halo OG 0.7.1 is CC0. `LICENSE.md` has not changed, and no licence commit has
+been made. Checked on November 30: every OpenCE commit that a Halo OG commit
+since 0.7.0 names, tested with the command in rule 4.
+
+- 102 are from before OpenCE's licence change. Their code is what was taken.
+- Seventeen fixes follow what a later OpenCE commit does. Each was written
+  for Halo OG from a description of the behaviour, without OpenCE's code, and
+  its commit message says "Written for Halo OG after the behaviour of".
+- One extends an adaptation Halo OG already had. Android's lens flare slots
+  (`09709c811`) carry to OpenGL ES the fix Windows and Linux have had since
+  0.6.0 (`42256112`), one of the earlier adaptations named under
+  [Licence](#licence). OpenCE's two commits for it (`6f1a31d6`, `cdd43c65`)
+  are from November, after its licence change. The message of `09709c811`
+  calls them CC0-era, which is wrong; a merged commit's message is not
+  rewritten, so it is corrected here.
+
 ## Batches
 
 ### 1. Small fixes
