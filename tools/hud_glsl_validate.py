@@ -239,6 +239,8 @@ static void (*fixture_bind)(GLuint,GLuint);
 static void state_sampler(int unit,GLuint sampler) {fixture_bind((GLuint)unit,sampler);}
 static struct { int anisotropy,border_clamp; } xgpu_capabilities;
 static struct { GLuint samplers[4]; } device;
+static unsigned config_world_texture_anisotropy(void) {return 1;}
+static void glGetIntegerv(GLenum name,GLint *value) {(void)name;*value=1;}
 static DWORD D3D__TextureState[4][32];
 struct xgpu_texture_description { unsigned long levels; int hires; };
 struct nv2a_pixel_shader_key { unsigned char border_axes[4],border_filter[4]; };
@@ -256,7 +258,7 @@ void fixture_functions(void *i,void *f,void *fv,void *generate,void *bind) {
 fixture_i=i;fixture_f=f;fixture_fv=fv;fixture_generate=generate;fixture_bind=bind;}
 unsigned fixture_configure(unsigned sampler,const DWORD *state,unsigned levels,int hires,int native_border,unsigned *axes,unsigned *filter) {
 device.samplers[0]=sampler;memcpy(D3D__TextureState[0],state,128);xgpu_capabilities.border_clamp=native_border;
-configure_sampler(0,levels>1,hires);struct xgpu_texture_description description={levels,hires};
+configure_sampler(0,levels>1,hires,FALSE);struct xgpu_texture_description description={levels,hires};
 struct nv2a_pixel_shader_key key={0};texture_border_key(&key,0,GL_TEXTURE_2D,&description);
 *axes=key.border_axes[0];*filter=key.border_filter[0];return effective_texture_lod_bias(hires,state[D3DTSS_MIPMAPLODBIAS]);}
 '''

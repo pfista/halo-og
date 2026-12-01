@@ -203,6 +203,7 @@ the setting for one start of the game. It has priority over the file.
 | `audio.channels` | `"stereo"` | — | On desktop, select `"5.1"` for surround. Linux and Windows also accept `"auto"` to follow the output device. Restart to apply. |
 | `audio.volume` | `1.0` | `HALO_VOLUME` | The master volume. |
 | `audio.menu_music` | `true` | — | `false` disables only the main menu title music; menu effects and gameplay audio keep playing. Restart after editing. |
+| `display.anisotropic_filtering` | `0` | — | Use `0` for Xbox filtering. Select `2`, `4`, `8` or `16` for sharper world textures at shallow angles. The override skips bump maps and HUD replacements. |
 | `input.mouse_sensitivity` | `1.0` | `HALO_MOUSE_SENSITIVITY` | The multiplier for the mouse aim. |
 | `input.playstation_kernel_driver` | `false` | — | On Linux, set to `true` and restart if SDL cannot access your DualSense or DualShock 4. When the kernel driver is available, the game uses it for buttons, sticks, triggers and rumble. SDL's lightbar and motion sensor features require the default driver. |
 | `input.invert_mouse` | `false` | `HALO_MOUSE_INVERT=1` sets `true` | `true`: the vertical mouse aim is inverted. |
