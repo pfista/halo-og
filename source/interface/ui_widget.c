@@ -3296,6 +3296,8 @@ static void event_handler_dispatch(
 	boolean close_widget_after = FALSE;
 	boolean close_current = FALSE;
 	boolean close_all = FALSE;
+	long event_widget_tag;
+	short event_function;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	struct ui_widget_event_handler_reference settings_handler;
 	struct ui_widget_event_handler_reference create_handler;
@@ -3326,6 +3328,8 @@ static void event_handler_dispatch(
 #endif
 #endif
 
+	event_widget_tag = widget->definition_tag_index;
+	event_function = handler->function;
 	if (TEST_FLAG(handler->flags, _event_handler_run_scenario_script_bit) &&
 		handler->script[0])
 	{
@@ -3347,7 +3351,7 @@ static void event_handler_dispatch(
 #endif
 			ui_widget_event_handler_function_invoke(widget, event, handler->function, &widget_deleted)))
 	{
-		error(_error_silent, "event handler function failed");
+		error(_error_silent, "event handler function %d of %s failed", event_function, tag_get_name(event_widget_tag));
 		function_failed = TRUE;
 	}
 	else
