@@ -2037,6 +2037,19 @@ static void main_saving_map_private(
 static void main_save_map_private(
 	void)
 {
+	/* Preserve the checkpoint a cinematic skip restores. Timed requests
+	still expire so a script waiting for its save can continue. */
+	if (cinematic_port_holds_checkpoints())
+	{
+		long tick = game_time_get();
+		if (main_globals.save_map_timeout && tick > main_save_last_tick)
+			main_globals.ticks_unable_to_save += tick - main_save_last_tick;
+		main_save_last_tick = tick;
+		if (!main_globals.save_map_safely ||
+			(main_globals.save_map_timeout && main_globals.ticks_unable_to_save > 240))
+			main_globals.saving_map = FALSE;
+		return;
+	}
 	if (!game_time_get_paused())
 	{
 		boolean save_map_safely = main_globals.save_map_safely;

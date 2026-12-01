@@ -94,6 +94,7 @@ symbols in this file:
 
 /* ---------- headers */
 
+#include "cutscene/cinematics.h"
 #include "cseries.h"
 #include "cseries_windows.h"
 #include "real_math.h"
@@ -196,7 +197,8 @@ static game_state_after_load_proc after_load_procs[] =
 	game_state_set_revert_time,
 	player_control_fix_for_loaded_game_state,
 	director_initialize_for_saved_game,
-	scripted_hud_messages_clear
+	scripted_hud_messages_clear,
+	cinematic_port_checkpoint
 };
 
 /* ---------- public code */
@@ -296,6 +298,8 @@ void game_state_save(
 
 	main_stop_time();
 	game_state_globals.saved_game_valid = (game_state_write_to_file()!=FALSE);
+	if (game_state_globals.saved_game_valid)
+		cinematic_port_checkpoint();
 	main_start_time();
 	if (debug_game_save)
 		console_printf(FALSE, "\ncheckpoint save %s\n", game_state_globals.saved_game_valid ? "completed" : "failed");
