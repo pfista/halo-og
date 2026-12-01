@@ -21,7 +21,8 @@ from urllib.parse import quote, urlencode
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools.release_changelog import format_changelog, generate_changelog, validate_overview, version_tuple
+from tools.release_changelog import (format_changelog, generate_changelog, player_facing,
+                                     validate_overview, version_tuple)
 
 
 REPOSITORY = "pfista/halo-og"
@@ -36,6 +37,14 @@ WORKFLOWS = {
 MAC_FILES = {DMG, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
 ASSETS = {DMG, "macos-README.txt", "macos-BuildInfo.txt", "SHA256SUMS",
           "provenance.json", *(f"halo-{p}-release.zip" for p in ("windows", "linux", "android"))}
+# The Windows and Linux games already installed read a release's notes into a
+# buffer of this many bytes, and find no update at all, in this release or a
+# later one, while one of the five newest releases has notes that do not fit.
+NOTES_LIMIT = 16384
+# Attached to a release whose notes had to leave commits out: the notes with
+# every commit. Named apart from release-notes.md, the candidate's own copy of
+# the notes it publishes, on file systems that ignore case.
+COMPLETE_NOTES = "complete-release-notes.md"
 
 
 class GitHub:
@@ -234,7 +243,7 @@ def check_platform_archive(path, name, *, source_sha=None, source_stamp=None):
             raise RuntimeError("Desktop release discovery or source identity missing: " + name)
 
 
-def release_notes(record):
+def _notes(record, listed=None):
     url = "https://github.com/" + record["repository"]
     source = f"{url}/blob/{record['sha']}"
     downloads = f"{url}/releases/download/{quote(record['tag'], safe='')}"
@@ -247,7 +256,9 @@ def release_notes(record):
         for platform, asset in platforms)
     notes = ("Halo OG brings original Xbox Halo: Combat Evolved to native platforms, "
             "with community maps downloaded in the background.\n\n"
-            + table + "\n" + format_changelog(record, markdown=True) + "\n"
+            + table + "\n" + format_changelog(
+                record, markdown=True, listed=listed,
+                complete=f"{downloads}/{quote(COMPLETE_NOTES, safe='')}") + "\n"
             f"Supply your own Xbox NTSC Halo XISO or extracted data (`01.10.12.2276`). "
             f"See the [platform setup guides]({source}/README.md#getting-started) "
             f"and [playtesting guide]({source}/docs/playtesting.md); "
@@ -262,11 +273,34 @@ def release_notes(record):
             f"and network protocol **{record['network_protocol']}**; players should use this same release. "
             "Checksums and CI provenance are attached. Physical cross-platform and "
             "Internet/NAT play still need testing.\n")
-    # Already-shipped desktop clients have a 16 KiB release-body buffer.
-    # Preserve every commit rather than publish a truncated or unreadable feed.
-    if len(notes.encode("utf-8")) >= 16384:
-        raise RuntimeError("Complete release notes exceed the existing clients' 16 KiB limit; use a smaller release range")
     return notes
+
+
+def complete_release_notes(record):
+    """The notes with every commit, however long. The annotated tag has them all too."""
+    return _notes(record)
+
+
+def release_notes(record):
+    """The notes a release is published with, which installed games must be able to read.
+
+    They are the complete notes when those fit. When they do not, the commit
+    list is cut to what players can notice, and failing that left out, and the
+    notes point to the complete ones, which publication attaches to the release.
+    Nothing is cut off in the middle.
+    """
+    commits = record["changelog"]["commits"]
+    noticed = player_facing(commits)
+    choices = [None]  # every commit
+    if noticed and len(noticed) < len(commits):
+        choices.append(noticed)
+    choices.append([])
+    for listed in choices:
+        notes = _notes(record, listed)
+        if len(notes.encode("utf-8")) < NOTES_LIMIT:
+            return notes
+    raise RuntimeError("Release notes exceed the existing clients' 16 KiB limit even without their "
+                       "commit list; shorten the overview")
 
 
 def prepare(api, repository, sha, tag, directory):
@@ -308,6 +342,9 @@ def prepare(api, repository, sha, tag, directory):
     (directory / "SHA256SUMS").write_text("".join(
         f"{digest(path)}  {path.name}\n" for path in sorted(directory.iterdir()) if path.name != "SHA256SUMS"))
     (directory / "release-notes.md").write_text(notes)
+    complete = complete_release_notes(record)
+    if complete != notes:
+        (directory / COMPLETE_NOTES).write_text(complete)
     return record
 
 
@@ -326,7 +363,9 @@ def verify_candidate(api, repository, sha, tag, directory):
         raise RuntimeError("Prepared network protocol does not match selected source")
     if record.get("source_date") != source_date(api, sha):
         raise RuntimeError("Prepared commit date does not match selected source")
-    if {path.name for path in directory.iterdir()} != ASSETS | {"release-notes.md"}:
+    notes, complete = release_notes(record), complete_release_notes(record)
+    attached = {COMPLETE_NOTES} if complete != notes else set()
+    if {path.name for path in directory.iterdir()} != ASSETS | {"release-notes.md"} | attached:
         raise RuntimeError("Prepared asset list changed")
     expected_files = ASSETS - {"provenance.json", "SHA256SUMS"}
     if set(record["files"]) != expected_files:
@@ -341,8 +380,10 @@ def verify_candidate(api, repository, sha, tag, directory):
     expected_sums = "".join(f"{digest(directory / name)}  {name}\n" for name in sorted(ASSETS - {"SHA256SUMS"}))
     if (directory / "SHA256SUMS").read_text() != expected_sums:
         raise RuntimeError("Prepared checksums changed")
-    if (directory / "release-notes.md").read_text() != release_notes(record):
+    if (directory / "release-notes.md").read_text() != notes:
         raise RuntimeError("Prepared release notes changed")
+    if attached and (directory / COMPLETE_NOTES).read_text() != complete:
+        raise RuntimeError("Prepared complete release notes changed")
     expected = {(workflow, name) for workflow, outputs in WORKFLOWS.items() for name in outputs}
     if len(record["artifacts"]) != len(expected) or {
             (item["workflow"], item["name"]) for item in record["artifacts"]} != expected:
@@ -376,7 +417,8 @@ def publish_candidate(api, repository, sha, tag, directory):
     subprocess.run(["gh", "release", "create", tag, "--repo", repository,
         "--verify-tag", "--prerelease", "--latest=false",
         "--title", release_title(record), "--notes-file", str(directory / "release-notes.md"),
-        *(str(directory / name) for name in sorted(ASSETS))], check=True)
+        *(str(directory / name) for name in sorted(ASSETS)),
+        *([str(directory / COMPLETE_NOTES)] if (directory / COMPLETE_NOTES).exists() else [])], check=True)
     print(f"DMG: https://github.com/{repository}/releases/download/{tag}/{DMG}")
 
 

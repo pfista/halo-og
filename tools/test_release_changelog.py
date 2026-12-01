@@ -365,6 +365,57 @@ class ReleaseChangelogTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "overview"):
             changelog.format_changelog(record)
 
+    def test_player_facing_commits_are_features_fixes_and_speed_ups(self):
+        noticed = ["fix: join on the first press", "feat(hud): redraw the reticles", "perf(opengl): bind once",
+                   "fix(system-link)!: refuse an older host", "feat!: add a mode"]
+        unseen = ["docs(hud): record the reticles", "test(input): stub presses", "ci: build faster",
+                  "build: Halo OG 0.7.1", "refactor(menus): one table", "chore: tidy",
+                  "Merge pull request #29 from pfista/t3/opence-netcode-checks", "fixture: not a fix",
+                  "fix a thing without its colon", "docs: fix: a fix named in a document", "fix:no space",
+                  " fix: indented", "FIX: shouted"]
+        commits = [{"sha": sha(number), "subject": subject} for number, subject in enumerate(noticed + unseen, 2)]
+        self.assertEqual([item["subject"] for item in changelog.player_facing(commits)], noticed)
+        # In their order, which is the release's.
+        self.assertEqual(changelog.player_facing(commits[::-1]), changelog.player_facing(commits)[::-1])
+
+    def test_shortened_list_says_what_it_leaves_out_and_where_the_rest_is(self):
+        subjects = ["fix(render): blend the scope's blur", "docs: record it", "feat(hud): redraw reticles",
+                    "Merge branch 'main'", "test: cover it"]
+        result = {"previous_tag": LEGACY, "previous_sha": sha(1),
+                  "commits": [{"sha": sha(number), "subject": subject}
+                              for number, subject in enumerate(subjects, 2)]}
+        record = {"repository": changelog.REPOSITORY, "sha": sha(6), "tag": "v0.3.0",
+                  "changelog": result, "overview": copy.deepcopy(OVERVIEW)}
+        complete = f"https://github.com/{changelog.REPOSITORY}/releases/download/v0.3.0/complete-release-notes.md"
+        listed = changelog.player_facing(result["commits"])
+        output = changelog.format_changelog(record, markdown=True, listed=listed, complete=complete)
+        self.assertIn("### Features, fixes and speed-ups since " + LEGACY, output)
+        self.assertNotIn("All commits since", output)
+        for item, word in zip(result["commits"], ("blend", "record", "redraw", "Merge", "cover")):
+            self.assertEqual(word in output, item in listed)
+        self.assertIn("The other 3 of this release's 5 commits are documentation, tests, build changes, "
+                      "merges and the like.", output)
+        self.assertIn(f"[the complete release notes]({complete}), attached to this release.", output)
+        self.assertIn(f"/compare/{sha(1)}...{sha(6)}", output)
+        self.assertNotIn("/commit/", output)
+        # The overview is the same text, in the same place.
+        self.assertEqual(output.split("### Features", 1)[0],
+                         changelog.format_changelog(record, markdown=True).split("### All commits", 1)[0])
+
+        none = changelog.format_changelog(record, markdown=True, listed=[], complete=complete)
+        self.assertNotIn("since " + LEGACY, none)
+        self.assertNotIn("blend", none)
+        self.assertIn("This release's 5 commits are left out here", none)
+        self.assertIn(complete, none)
+
+        # A tag's message always has every commit, and a short list always says where the rest is.
+        for arguments in ({"markdown": False, "listed": listed, "complete": complete},
+                          {"markdown": True, "listed": listed},
+                          {"markdown": True, "listed": [{"sha": sha(99), "subject": "fix: not in this release"}],
+                           "complete": complete}):
+            with self.subTest(arguments=arguments), self.assertRaisesRegex(RuntimeError, "shortened commit list"):
+                changelog.format_changelog(record, **arguments)
+
 
 if __name__ == "__main__":
     unittest.main()

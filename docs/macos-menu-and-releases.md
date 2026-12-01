@@ -83,10 +83,11 @@ The prerelease includes:
 
 Release notes start with a short description and direct platform download links,
 followed by an **Overview** with a short prose paragraph and player-facing
-highlight bullets, then the full commit list. Both the annotated tag
-message and release notes include concise commit subjects with short SHAs since
-the previous reachable Halo OG release tag, plus a GitHub compare link for that
-range. The platform asset filenames and download-link layout stay unchanged.
+highlight bullets, then the full commit list (a shorter one when the notes
+would be too long for installed games, as described below). Both the annotated
+tag message and release notes include concise commit subjects with short SHAs
+since the previous reachable Halo OG release tag, plus a GitHub compare link
+for that range. The platform asset filenames and download-link layout stay unchanged.
 
 Follow the [release-notes authoring prompt](releases/README.md) to review the
 entire range and explain the main features and fixes in player terms. Before
@@ -111,8 +112,19 @@ after a recognized release is published, normal release history always wins.
 Highlights are authored for the release's significant player-facing changes;
 the complete list includes merges and every commit in the range. Publication
 rechecks that history.
-Notes must fit the 16 KiB limit in existing desktop clients; oversized complete
-changelogs are rejected rather than silently truncated.
+Published notes must fit the 16 KiB that the Windows and Linux games already
+installed read them into. A game that meets longer notes finds no update at
+all, in that release or in any other of the five newest. When the complete
+notes fit, they are what is published, as before. When they do not, the
+published notes keep the description, the downloads and the overview, list
+only the features, fixes and speed-ups (commits of type `feat`, `fix` and
+`perf`), say how many commits are left out, and link to
+`complete-release-notes.md`. That file is the complete notes with every
+commit and merge; publication attaches it to the same GitHub release, and
+verification regenerates it from the candidate's record like the published
+notes. It is not listed in `SHA256SUMS` or `provenance.json`, which describe
+the builds. The annotated tag's message always has every commit. Nothing is
+ever cut off in the middle: a list either fits whole or is left out.
 
 Historical download example for the `test-v0.3.0-net11-maps1` tag:
 

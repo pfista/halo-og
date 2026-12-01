@@ -344,11 +344,111 @@ class TestingReleaseTests(unittest.TestCase):
         self.assertEqual(self.api.posts, [])
         publish.assert_not_called()
 
-    def test_oversized_complete_notes_are_rejected_instead_of_truncated(self):
-        self.changelog.side_effect = lambda *args: {
-            **CHANGELOG, "commits": [{"sha": f"{index:040x}", "subject": "Map fix " + "x" * 200}
-                                      for index in range(100)]}
-        with self.assertRaisesRegex(RuntimeError, "16 KiB"):
+    def long_history(self, *subjects, count=100):
+        """A release of `count` commits, their subjects taken in turn from `subjects`."""
+        commits = [{"sha": f"{index:012x}".ljust(40, "0"),
+                    "subject": subjects[index % len(subjects)] + f" {index} " + "x" * 150}
+                   for index in range(1, count)] + [{"sha": SHA, "subject": "build: Halo OG " + TAG[1:]}]
+        self.changelog.side_effect = lambda *args: copy.deepcopy({**CHANGELOG, "commits": commits})
+        return commits
+
+    def test_notes_too_long_for_installed_games_list_what_players_notice_and_attach_the_rest(self):
+        commits = self.long_history("fix(render): a fix", "docs: a note", "feat(hud): a feature",
+                                    "Merge pull request", "perf(opengl): a speed-up", "test: a check")
+        record = self.prepare()
+        notes = (self.directory / "release-notes.md").read_text()
+        complete = (self.directory / release.COMPLETE_NOTES).read_text()
+        self.assertEqual(notes, release.release_notes(record))
+        self.assertEqual(complete, release.complete_release_notes(record))
+        self.assertLess(len(notes.encode()), release.NOTES_LIMIT)
+        self.assertGreaterEqual(len(complete.encode()), release.NOTES_LIMIT)
+        noticed = [commit for commit in commits if commit["subject"].startswith(("fix", "feat", "perf"))]
+        self.assertEqual(len(noticed), 49)
+        for commit in commits:
+            line = f"- {commit['sha'][:12]} "
+            self.assertEqual(line in notes, commit in noticed)
+            self.assertIn(line, complete)
+            self.assertIn(line, release.tag_message(record))
+        self.assertIn("The other 51 of this release's 100 commits", notes)
+        self.assertIn(f"(https://github.com/{release.REPOSITORY}/releases/download/{TAG}/{release.COMPLETE_NOTES})", notes)
+        # Everything else the notes carry is the same, and so is what the games look for.
+        head, tail = complete.split("### All commits since", 1)
+        self.assertTrue(notes.startswith(head))
+        self.assertTrue(notes.endswith(tail.split("[Full comparison]", 1)[1]))
+        for text in (notes, complete):
+            self.assertEqual(text.count("https://github.com/pfista/halo-og/commit/"), 1)
+            self.assertIn(f"https://github.com/pfista/halo-og/commit/{SHA})", text)
+        # The checksums and the provenance record are of the builds, as before.
+        self.assertNotIn(release.COMPLETE_NOTES, (self.directory / "SHA256SUMS").read_text())
+        self.assertEqual(set(record["files"]), release.ASSETS - {"provenance.json", "SHA256SUMS"})
+        self.assertEqual({path.name for path in self.directory.iterdir()},
+                         release.ASSETS | {"release-notes.md", release.COMPLETE_NOTES})
+        self.assertEqual(release.verify_candidate(self.api, release.REPOSITORY, SHA, TAG, self.directory), record)
+
+        with patch.object(release.subprocess, "run") as publish:
+            release.publish_candidate(self.api, release.REPOSITORY, SHA, TAG, self.directory)
+        command = publish.call_args.args[0]
+        self.assertEqual(command[command.index("--notes-file") + 1], str(self.directory / "release-notes.md"))
+        uploaded = command[command.index("--notes-file") + 2:]
+        self.assertEqual(set(uploaded), {str(self.directory / name) for name in release.ASSETS | {release.COMPLETE_NOTES}})
+        self.assertEqual(len(uploaded), len(release.ASSETS) + 1)
+        self.assertNotIn(str(self.directory / "release-notes.md"), uploaded)
+
+    def test_changed_or_missing_complete_notes_cannot_publish(self):
+        self.long_history("fix(render): a fix", "docs: a note")
+        self.prepare()
+        attached = self.directory / release.COMPLETE_NOTES
+        original = attached.read_text()
+        for change, message in ((lambda: attached.write_text(original.replace("a note 1 ", "another note 1 ")),
+                                 "complete release notes changed"),
+                                (attached.unlink, "asset list changed")):
+            change()
+            with self.subTest(message=message), patch.object(release.subprocess, "run") as publish, \
+                    self.assertRaisesRegex(RuntimeError, message):
+                release.publish_candidate(self.api, release.REPOSITORY, SHA, TAG, self.directory)
+            self.assertEqual(self.api.posts, [])
+            publish.assert_not_called()
+            attached.write_text(original)
+        # Notes that fit have nothing attached, and a candidate that claims otherwise is refused.
+        self.changelog.side_effect = lambda *args: copy.deepcopy(CHANGELOG)
+        other = self.directory.parent / "fits"
+        record = release.prepare(self.api, release.REPOSITORY, SHA, TAG, other)
+        self.assertEqual(release.release_notes(record), release.complete_release_notes(record))
+        self.assertFalse((other / release.COMPLETE_NOTES).exists())
+        (other / release.COMPLETE_NOTES).write_text(release.complete_release_notes(record))
+        with self.assertRaisesRegex(RuntimeError, "asset list changed"):
+            release.verify_candidate(self.api, release.REPOSITORY, SHA, TAG, other)
+
+    def test_notes_drop_the_commit_list_only_when_what_players_notice_does_not_fit(self):
+        # Nothing here is a feature, a fix or a speed-up, so there is no shorter list to give.
+        commits = self.long_history("Map work")
+        record = self.prepare()
+        notes = (self.directory / "release-notes.md").read_text()
+        self.assertLess(len(notes.encode()), release.NOTES_LIMIT)
+        self.assertIn("This release's 100 commits are left out here", notes)
+        self.assertNotIn("commits since", notes)
+        self.assertFalse(any(f"- {commit['sha'][:12]} " in notes for commit in commits))
+        self.assertTrue(all(f"- {commit['sha'][:12]} " in (self.directory / release.COMPLETE_NOTES).read_text()
+                            for commit in commits))
+        self.assertEqual(release.verify_candidate(self.api, release.REPOSITORY, SHA, TAG, self.directory), record)
+        # Every commit is one players notice, and they do not fit either.
+        shutil.rmtree(self.directory)
+        commits = self.long_history("fix(render): a fix")
+        record = self.prepare()
+        notes = (self.directory / "release-notes.md").read_text()
+        self.assertIn("This release's 100 commits are left out here", notes)
+        self.assertFalse(any(f"- {commit['sha'][:12]} " in notes for commit in commits))
+        # A list of what players notice that fits is kept whole, never cut off.
+        shutil.rmtree(self.directory)
+        commits = self.long_history("docs: a note", "docs: another", "docs: a third", "fix(render): a fix")
+        self.prepare()
+        notes = (self.directory / "release-notes.md").read_text()
+        self.assertEqual(sum(f"- {commit['sha'][:12]} " in notes for commit in commits), 25)
+
+    def test_an_overview_too_long_for_installed_games_is_refused(self):
+        self.long_history("fix(render): a fix")
+        self.api.overview["summary"] = " ".join(["A summary no installed game could read."] * 500)
+        with self.assertRaisesRegex(RuntimeError, "16 KiB limit even without their commit list"):
             self.prepare()
         self.assertFalse(self.directory.exists())
 
