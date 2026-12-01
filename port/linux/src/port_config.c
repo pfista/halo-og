@@ -1018,7 +1018,20 @@ static int config_skip_invalid_line(char *text, const char *message)
 	size_t width = strcspn(line, "\n");
 	if (!width || strspn(line, " \t\r") >= width)
 		return 0;
-	platform_log("config.toml: skipping invalid line %s", message);
+	const char *hint = "";
+	const char *equals = memchr(line, '=', width);
+	if (equals)
+	{
+		const char *value = equals + 1;
+		value += strspn(value, " \t");
+		size_t length = strcspn(value, " \t\r\n#");
+		if ((length == 4 && !SDL_strncasecmp(value, "true", 4)) ||
+			(length == 5 && !SDL_strncasecmp(value, "false", 5)))
+			hint = ". TOML booleans use lowercase true or false";
+		else if (isalpha((unsigned char)*value))
+			hint = ". Put text values in quotes";
+	}
+	platform_log("config.toml: skipping invalid line %s%s", message, hint);
 	memset(line, ' ', width);
 	return 1;
 }

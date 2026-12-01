@@ -182,7 +182,13 @@ values again, delete the file.
 
 The game reads the file one time, at start-up. If a key is not correct, or
 a value has the wrong type, the game writes the line to the log and uses the
-default value.
+default value. For a key in the wrong section, the log suggests its section
+when the name is unambiguous. Write booleans as `true` or `false` and quote
+text values, for example `resampler = "sinc"` under `[audio]`.
+
+The loader can skip up to 16 malformed lines and read the remaining settings.
+It leaves the file as written. Correct the errors before saving changes from
+the game menu.
 
 Each setting has an environment variable. The environment variable changes
 the setting for one start of the game. It has priority over the file.
