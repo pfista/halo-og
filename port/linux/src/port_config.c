@@ -992,6 +992,44 @@ static int config_skip_invalid_line(char *text, const char *message)
 	return 1;
 }
 
+/* Canonicalize recognized words in the in-memory copy. Free-form strings
+   such as key bindings and paths retain their spelling. */
+static void config_normalize_word(const char *name, char *value)
+{
+	static const struct {
+		const char *name;
+		const char *words[7];
+		const char *choices;
+	} settings[] = {
+		{ "display.anti_aliasing", { "off", "fxaa" }, "off or fxaa" },
+		{ "audio.resampler", { "sinc", "linear" }, "sinc or linear" },
+		{ "game.console_log", { "important", "all", "none" }, "important, all or none" },
+		{ "game.language", { "", "ja", "de", "fr", "es", "it" }, "empty for English, ja, de, fr, es or it" },
+	};
+	size_t index, word;
+	if (!value)
+		return;
+	for (index = 0; index < sizeof(settings) / sizeof(settings[0]); index++)
+	{
+		if (strcmp(name, settings[index].name))
+			continue;
+		for (word = 0; settings[index].words[word]; word++)
+		{
+			const char *candidate = settings[index].words[word];
+			size_t length = 0;
+			while (candidate[length] && tolower((unsigned char)value[length]) == candidate[length])
+				length++;
+			if (!candidate[length] && !value[length])
+			{
+				memcpy(value, candidate, length);
+				return;
+			}
+		}
+		platform_log("settings: unknown value for %s. Expected %s", name, settings[index].choices);
+		return;
+	}
+}
+
 static void config_load(int complete_file)
 {
 	char path[1024];
@@ -1088,6 +1126,9 @@ static void config_load(int complete_file)
 			break;
 		}
 	}
+	for (index = 0; index < NUMBER_OF_CONFIG_SETTINGS; index++)
+		if (config_settings[index].type == _config_string)
+			config_normalize_word(config_settings[index].name, config_values[index].string);
 	__atomic_store_n(&pending_asset_quality,
 		config_values[config_setting_index("display.high_res_hud")].boolean != 0, __ATOMIC_RELAXED);
 }
@@ -1561,6 +1602,7 @@ int config_write_values(const struct config_update *updates, unsigned count)
 				retired[item]->next = config_retired_strings;
 				config_retired_strings = retired[item];retired[item] = NULL;
 				saved->string = strings[item];strings[item] = NULL;
+				config_normalize_word(config_settings[indices[item]].name, saved->string);
 				break;
 			default: break;
 			}
