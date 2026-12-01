@@ -489,6 +489,24 @@ static real object_get_level_of_detail_pixels(
 #endif
 }
 
+/* Queued transparent groups and child modifiers retain this pointer until
+   the frame ends. The object's tick values also have sufficient lifetime. */
+real const *render_object_function_values(long object_index)
+{
+	struct object_datum *object = object_get(object_index);
+	if (render_interpolation_fraction() < 1.0f &&
+		object_definition_get(object->definition_index)->object.functions.count > 0)
+	{
+		real *values = rasterizer_memory_alloc(NULL, sizeof(object->object.outgoing_function_values));
+		if (values)
+		{
+			object_function_values_for_render(object_index, values);
+			return values;
+		}
+	}
+	return object->object.outgoing_function_values;
+}
+
 static void render_object_list(
 	struct object_render_data *data,
 	struct render_model_effect const *parent_model_effect,
@@ -540,6 +558,7 @@ static void render_object_list(
 
 				if (!data->shadow)
 				{
+					real const *shown_functions = render_object_function_values(object_index);
 					if (definition->object.modifier_shader.index != NONE)
 					{
 						model_effect.modifier_shader = shader_definition_get(
@@ -550,7 +569,7 @@ static void render_object_list(
 							model_effect.modifier_animation.colors =
 								object->object.outgoing_change_colors;
 							model_effect.modifier_animation.values =
-								object->object.outgoing_function_values;
+								shown_functions;
 						}
 						else
 						{
@@ -632,7 +651,7 @@ static void render_object_list(
 						object_get_node_matrices(object_index),
 						object->object.region_permutations,
 						object->object.outgoing_change_colors,
-						object->object.outgoing_function_values,
+						shown_functions,
 						data->lighting,
 						&object->object.bounding_sphere_center,
 						object->object.bounding_sphere_radius,
@@ -674,9 +693,11 @@ static void render_object_list(
 			if (!data->shadow && object->object.first_widget_index != NONE)
 			{
 				struct render_animation animation;
+				real values[NUMBER_OF_OUTGOING_OBJECT_FUNCTIONS];
 
 				animation.colors = object->object.outgoing_change_colors;
-				animation.values = object->object.outgoing_function_values;
+				object_function_values_for_render(object_index, values);
+				animation.values = values;
 				widgets_render(object_index, data->lighting, &animation);
 			}
 

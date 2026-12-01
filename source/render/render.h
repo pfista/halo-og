@@ -135,6 +135,7 @@ void render_contrails_normal(
 
 /* ---------- prototypes/RENDER_OBJECTS.C */
 
+real const *render_object_function_values(long object_index);
 void render_objects_initialize(
 	void);
 void render_objects_initialize_for_new_map(
