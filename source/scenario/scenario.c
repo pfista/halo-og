@@ -1042,6 +1042,8 @@ boolean scenario_switch_structure_bsp(
 
 			if (had_old_structure_bsp)
 			{
+				/* A scripted camera cluster belongs to the BSP it came from. */
+				objects_clear_activating_cluster();
 				scenario_call_reconnect_to_structure_bsp_procs();
 			}
 			result = TRUE;

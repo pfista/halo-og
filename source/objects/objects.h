@@ -388,6 +388,7 @@ void objects_information_get(struct objects_information *information);
 void object_pvs_set_object(long object_index);
 void object_pvs_set_camera_point(short camera_point_index);
 void object_pvs_clear(void);
+void objects_clear_activating_cluster(void);
 short objects_get_activating_cluster_index(void);
 void object_definition_predict(long definition_index);
 void object_predict(long object_index);

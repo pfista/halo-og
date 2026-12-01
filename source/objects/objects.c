@@ -529,6 +529,12 @@ void object_pvs_clear(void)
 	return;
 }
 
+void objects_clear_activating_cluster(void)
+{
+	if (object_globals->pvs_activation_type == _pvs_activation_cluster)
+		object_pvs_clear();
+}
+
 short objects_get_activating_cluster_index(
 	void)
 {
