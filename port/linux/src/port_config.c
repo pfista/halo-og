@@ -1025,8 +1025,11 @@ static int config_skip_invalid_line(char *text, const char *message)
 		const char *value = equals + 1;
 		value += strspn(value, " \t");
 		size_t length = strcspn(value, " \t\r\n#");
-		if ((length == 4 && !SDL_strncasecmp(value, "true", 4)) ||
-			(length == 5 && !SDL_strncasecmp(value, "false", 5)))
+		const char *word = length == 4 ? "true" : length == 5 ? "false" : "";
+		size_t matched = 0;
+		while (word[matched] && tolower((unsigned char)value[matched]) == word[matched])
+			matched++;
+		if (matched && matched == length)
 			hint = ". TOML booleans use lowercase true or false";
 		else if (isalpha((unsigned char)*value))
 			hint = ". Put text values in quotes";
