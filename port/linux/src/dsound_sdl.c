@@ -719,22 +719,67 @@ next, so the blend is a multiply and an add a tap */
 static float resampler_phases[RESAMPLER_TABLE_STEPS + 1][RESAMPLER_TAPS] RESAMPLER_ALIGNED;
 static float resampler_deltas[RESAMPLER_TABLE_STEPS][RESAMPLER_TAPS] RESAMPLER_ALIGNED;
 
+/* Copyright OpenH1 contributors; AGPL-3.0-or-later. */
+#define SEND_ZERO_CROSSINGS 3
+#define SEND_TAPS 8
+#define DIRECT_ZERO_CROSSINGS 4
+#define DIRECT_KERNEL_ORDER 5
+#define DIRECT_TAPS 8
+static float send_phases[RESAMPLER_TABLE_STEPS + 1][SEND_TAPS] RESAMPLER_ALIGNED;
+static float send_deltas[RESAMPLER_TABLE_STEPS][SEND_TAPS] RESAMPLER_ALIGNED;
+
+/* the Xbox's resampler on a voice's direct path, audio.resampler's "xbox"
+(optional): a low pass at the source's Nyquist rate, never narrowed, over
+four source frames each side, as recorded on an Xbox (OpenH1 issue 792, its
+eighth run: two trains of sixteen one-sample clicks at 22.05 kHz, pitched 1
+and 0.9, each click on another phase, the clicks' frames laid on one time
+line by the rate the Xbox played them at). In each source frame from the
+center it is a polynomial of the distance into the frame, as here: these
+play the recordings back to within -70 dB, with corners at the whole frames,
+where the best smooth low pass's is -35 dB. With it the Xbox's 22.05 kHz
+voices are played as the Xbox played them: the passband (-2.2 dB at 0.4 of
+the source's rate, -6.9 at 0.5; the Kaiser windowed sinc fitted before, -1.9
+and -6.0), the images a 4 kHz tone leaves at 0.82, 1.18 and 1.82 of the
+source's rate (-63, -71 and -79 dB: the sinc's -70, -99, -101) and the low
+pass's lobe from 1.3 to 1.6 of it, at -33 dB, which comes down to the
+output's 13 to 19 kHz (issue 714's seventh run: a 22.05 kHz click's images
+above 16 kHz, 9 to 40 dB over any smooth low pass's). It is the
+coefficients, not their phases: tables of 16 to 64 phases, unblended, fit
+the clicks worse than one blended. The Xbox's step a frame is rounded too
+(22050 Hz played at 22042.97, 17640 at 17636.72, 24000 and 12000 exactly),
+by under 0.6 cents, which is not copied. A row a frame from the center, its
+coefficients from the constant up */
+static const double direct_kernel[DIRECT_ZERO_CROSSINGS][DIRECT_KERNEL_ORDER + 1] =
+{
+	{ 1.0007795, -0.2495059, -1.3652166, 0.3404684, 0.4084059, -0.1349805 },
+	{ -0.0001219, -0.6004896, 0.7474932, 0.0843083, -0.3094547, 0.0781494 },
+	{ -0.0001317, 0.1000168, -0.0728184, -0.1081077, 0.1009553, -0.0199766 },
+	{ -0.0001926, -0.0076839, -0.0064829, 0.0419929, -0.0412200, 0.0134312 },
+};
+/* direct_kernel as a table of phases: a row a phase, and its step to the
+next, as resampler_phases */
+static float direct_phases[RESAMPLER_TABLE_STEPS + 1][DIRECT_TAPS] RESAMPLER_ALIGNED;
+static float direct_deltas[RESAMPLER_TABLE_STEPS][DIRECT_TAPS] RESAMPLER_ALIGNED;
+
 /* how a voice's frames are converted to the output's rate: the windowed sinc
 low pass, or between the two frames either side (linear: it lets more of the
 images above the source's rate through, which some hear as brighter) */
 enum resampler_mode
 {
+	RESAMPLER_XBOX,
 	RESAMPLER_SINC,
 	RESAMPLER_LINEAR
 };
 /* audio.resampler */
 static enum resampler_mode resampler_mode = RESAMPLER_SINC;
 
-/* audio.resampler's mode: sinc for any value but "linear" */
+/* Unknown settings retain Halo OG's sinc default. */
 static enum resampler_mode resampler_mode_read(void)
 {
 	const char *setting = config_string("audio.resampler");
 
+	if (setting && !strcmp(setting, "xbox"))
+		return RESAMPLER_XBOX;
 	return setting && !strcmp(setting, "linear") ? RESAMPLER_LINEAR : RESAMPLER_SINC;
 }
 
@@ -800,6 +845,59 @@ static void resampler_phases_initialize(void)
 		for (tap = 0; tap < RESAMPLER_TAPS; tap++)
 			resampler_deltas[phase][tap] = resampler_phases[phase + 1][tap] - resampler_phases[phase][tap];
 	}
+	for (phase = 0; phase < RESAMPLER_TABLE_STEPS + 1; phase++)
+	{
+		for (tap = 0; tap < SEND_TAPS; tap++)
+		{
+			double distance = (double)((long)tap + 1 - SEND_ZERO_CROSSINGS) - (double)phase / RESAMPLER_TABLE_STEPS;
+			double angle = 3.14159265358979 * distance;
+
+			/* (on a frame, exactly it, and 0 at the others) */
+			if (phase % RESAMPLER_TABLE_STEPS == 0)
+				send_phases[phase][tap] = distance == 0.0 ? 1.0f : 0.0f;
+			else if (fabs(distance) >= SEND_ZERO_CROSSINGS)
+				send_phases[phase][tap] = 0.0f;
+			else
+			{
+				send_phases[phase][tap] = (float)(sin(angle) / angle *
+					(0.5 + 0.5 * cos(angle / SEND_ZERO_CROSSINGS)));
+			}
+		}
+	}
+	for (phase = 0; phase < RESAMPLER_TABLE_STEPS; phase++)
+	{
+		for (tap = 0; tap < SEND_TAPS; tap++)
+			send_deltas[phase][tap] = send_phases[phase + 1][tap] - send_phases[phase][tap];
+	}
+	for (phase = 0; phase < RESAMPLER_TABLE_STEPS + 1; phase++)
+	{
+		for (tap = 0; tap < DIRECT_TAPS; tap++)
+		{
+			double distance = fabs((double)((long)tap + 1 - DIRECT_ZERO_CROSSINGS) -
+				(double)phase / RESAMPLER_TABLE_STEPS);
+			unsigned long frame = (unsigned long)distance;
+
+			/* (on a frame, exactly it, and 0 at the others) */
+			if (phase % RESAMPLER_TABLE_STEPS == 0)
+				direct_phases[phase][tap] = distance == 0.0 ? 1.0f : 0.0f;
+			else if (frame >= DIRECT_ZERO_CROSSINGS)
+				direct_phases[phase][tap] = 0.0f;
+			else
+			{
+				double into = distance - (double)frame, weight = 0.0;
+				int power;
+
+				for (power = DIRECT_KERNEL_ORDER; power >= 0; power--)
+					weight = weight * into + direct_kernel[frame][power];
+				direct_phases[phase][tap] = (float)weight;
+			}
+		}
+	}
+	for (phase = 0; phase < RESAMPLER_TABLE_STEPS; phase++)
+	{
+		for (tap = 0; tap < DIRECT_TAPS; tap++)
+			direct_deltas[phase][tap] = direct_phases[phase + 1][tap] - direct_phases[phase][tap];
+	}
 }
 
 /* The low pass over a voice's frames, the sum of each frame times its weight:
@@ -843,6 +941,31 @@ static float resampler_dot(const float *frames, const float *weights, const floa
 #endif
 }
 
+/* frames[0, DIRECT_TAPS) weighted by a row of direct_phases, as resampler_dot */
+static float direct_dot(const float *frames, const float *weights, const float *deltas, float blend)
+{
+#if RESAMPLER_LANES == 4
+	resampler_vector sum = { 0.0f, 0.0f, 0.0f, 0.0f }, blends = { blend, blend, blend, blend };
+	int tap;
+
+	for (tap = 0; tap < DIRECT_TAPS; tap += 4)
+	{
+		resampler_vector weight = *(const resampler_vector *)(weights + tap) +
+			*(const resampler_vector *)(deltas + tap) * blends;
+
+		sum += *(const resampler_unaligned_vector *)(frames + tap) * weight;
+	}
+	return (sum[0] + sum[1]) + (sum[2] + sum[3]);
+#else
+	float sum = 0.0f;
+	int tap;
+
+	for (tap = 0; tap < DIRECT_TAPS; tap++)
+		sum += frames[tap] * (weights[tap] + deltas[tap] * blend);
+	return sum;
+#endif
+}
+
 /* resampler_dot of two channels' frames, with the same weights */
 static void resampler_dot2(const float *left_frames, const float *right_frames, const float *weights,
 	const float *deltas, float blend, float *left, float *right)
@@ -865,6 +988,45 @@ static void resampler_dot2(const float *left_frames, const float *right_frames, 
 #else
 	*left = resampler_dot(left_frames, weights, deltas, blend);
 	*right = resampler_dot(right_frames, weights, deltas, blend);
+#endif
+}
+
+/* the voice's frame at its phase, its channels' middle, through the Xbox's
+resampler (send_phases), for the reverb's send: as resampler_dot, over
+SEND_TAPS */
+static float send_frame(const struct sdl_stream *stream)
+{
+	double position = stream->phase * RESAMPLER_TABLE_STEPS;
+	unsigned long row = (unsigned long)position;
+	float blend = (float)(position - (double)row);
+	unsigned long first = (stream->center + 1 - SEND_ZERO_CROSSINGS) % RESAMPLER_HISTORY;
+	const float *left = stream->history[0] + first, *right = stream->history[1] + first;
+	const float *weights = send_phases[row], *deltas = send_deltas[row];
+	int tap;
+#if RESAMPLER_LANES == 4
+	resampler_vector sum = { 0.0f, 0.0f, 0.0f, 0.0f }, blends = { blend, blend, blend, blend };
+
+	for (tap = 0; tap < SEND_TAPS; tap += 4)
+	{
+		resampler_vector weight = *(const resampler_vector *)(weights + tap) +
+			*(const resampler_vector *)(deltas + tap) * blends;
+		resampler_vector frames = *(const resampler_unaligned_vector *)(left + tap);
+
+		if (stream->channels == 2)
+			frames = (frames + *(const resampler_unaligned_vector *)(right + tap)) * 0.5f;
+		sum += frames * weight;
+	}
+	return (sum[0] + sum[1]) + (sum[2] + sum[3]);
+#else
+	float sum = 0.0f;
+
+	for (tap = 0; tap < SEND_TAPS; tap++)
+	{
+		float frame = stream->channels == 2 ? 0.5f * (left[tap] + right[tap]) : left[tap];
+
+		sum += frame * (weights[tap] + deltas[tap] * blend);
+	}
+	return sum;
 #endif
 }
 
@@ -1118,6 +1280,18 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 			sample_left = left_frames[0] + (left_frames[1] - left_frames[0]) * fraction;
 			sample_right = right_frames[0] + (right_frames[1] - right_frames[0]) * fraction;
 		}
+		else if (resampler_mode == RESAMPLER_XBOX)
+		{
+			/* the Xbox's low pass (direct_phases), never narrowed */
+			double position = stream->phase * RESAMPLER_TABLE_STEPS;
+			unsigned long row = (unsigned long)position;
+			float blend = (float)(position - (double)row);
+			unsigned long first = (stream->center + 1 - DIRECT_ZERO_CROSSINGS) % RESAMPLER_HISTORY;
+
+			sample_left = direct_dot(stream->history[0] + first, direct_phases[row], direct_deltas[row], blend);
+			sample_right = stream->channels == 1 ? sample_left :
+				direct_dot(stream->history[1] + first, direct_phases[row], direct_deltas[row], blend);
+		}
 		else if (scale == 1.0f)
 		{
 			double position = stream->phase * RESAMPLER_TABLE_STEPS;
@@ -1156,7 +1330,8 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		/* the room send, with its own low pass */
 		if (room || ramp_room)
 		{
-			float mono = stream->channels == 1 ? sample_left : 0.5f * (sample_left + sample_right);
+			float mono = spatial_audio_enabled ? send_frame(stream) :
+				(stream->channels == 1 ? sample_left : 0.5f * (sample_left + sample_right));
 
 			room_state = flush_denormal(mono + room_lowpass * (room_state - mono));
 			send[frame] += room_state * room;

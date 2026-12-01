@@ -190,7 +190,7 @@ static const struct config_setting config_settings[] =
 	{ "audio.resampler", _config_string, "\"sinc\"", "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
 		"How sounds are converted to the output's sample rate: \"sinc\" (the\n"
 		"default) for band-limited interpolation, or \"linear\" for the\n"
-		"earlier, brighter and grittier conversion." },
+		"earlier, brighter conversion. Choose \"xbox\" for the measured console filter." },
 	{ "audio.timer_volume", _config_real, "1.0", NULL, _environment_value, _platform_all,
 		"Optional Performance Build timer recordings volume, 0.0 to 1.0." },
 	{ "audio.timer_countdown", _config_boolean, "true", NULL, _environment_value, _platform_all,
@@ -1027,7 +1027,7 @@ static void config_normalize_word(const char *name, char *value)
 		const char *choices;
 	} settings[] = {
 		{ "display.anti_aliasing", { "off", "fxaa" }, "off or fxaa" },
-		{ "audio.resampler", { "sinc", "linear" }, "sinc or linear" },
+		{ "audio.resampler", { "sinc", "linear", "xbox" }, "sinc, linear or xbox" },
 		{ "game.console_log", { "important", "all", "none" }, "important, all or none" },
 		{ "game.language", { "", "ja", "de", "fr", "es", "it" }, "empty for English, ja, de, fr, es or it" },
 	};
