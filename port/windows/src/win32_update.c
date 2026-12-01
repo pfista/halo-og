@@ -42,7 +42,7 @@ static void set_error(char *error, int error_size, const char *what)
 		snprintf(error, (size_t)error_size, "%s (error %lu)", what, (unsigned long)code);
 }
 
-int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
+int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
 	update_progress_proc progress, void *context, char *error, int error_size)
 {
 	wchar_t wide_url[2048], wide_path[MAX_PATH * 2], host[256], url_path[2048];
@@ -94,7 +94,7 @@ int update_download_limited(const char *url, const char *path, unsigned long lon
 		request = WinHttpOpenRequest(connection, L"GET", url_path, NULL, WINHTTP_NO_REFERER,
 			WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
 	}
-	if (request && maximum_bytes)
+	if (request && !follow_redirects)
 	{
 		DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
 		if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy)))
@@ -218,6 +218,12 @@ done:
 	if (session)
 		WinHttpCloseHandle(session);
 	return succeeded;
+}
+
+int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
+	update_progress_proc progress, void *context, char *error, int error_size)
+{
+	return update_download_with_policy(url, path, maximum_bytes, !maximum_bytes, progress, context, error, error_size);
 }
 
 int update_download(const char *url, const char *path, update_progress_proc progress, void *context, char *error,

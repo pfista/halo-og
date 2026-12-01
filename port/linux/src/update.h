@@ -29,6 +29,10 @@ behavior. Callers supply a fresh private temporary file, never a user file. */
 int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
 	update_progress_proc progress, void *context, char *error, int error_size);
 
+/* Release archives may redirect to the asset host while retaining their signed size limit. */
+int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
+	update_progress_proc progress, void *context, char *error, int error_size);
+
 /* the full path of this executable; 1 on success */
 int update_executable_path(char *path, int size);
 

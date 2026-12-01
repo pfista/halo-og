@@ -321,7 +321,7 @@ static int SDLCALL install_download_thread(void *context)
 {
 	struct install_download *download = context;
 	char error[512] = "";
-	int succeeded = update_download_limited(download->url, download->zip_path, download->maximum_bytes, install_download_progress, download, error,
+	int succeeded = update_download_with_policy(download->url, download->zip_path, download->maximum_bytes, 1, install_download_progress, download, error,
 		sizeof(error));
 
 	SDL_LockMutex(download->lock);

@@ -121,8 +121,9 @@ bool SDL_RenderPresent(SDL_Renderer *r) { (void)r; return true; }
 void SDL_Delay(unsigned milliseconds) { (void)milliseconds; }
 
 /* update.h: the files behave as posix_update.c's do */
-int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes, update_progress_proc progress, void *context, char *error, int error_size) {
+int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects, update_progress_proc progress, void *context, char *error, int error_size) {
     FILE *from, *to; char buffer[4096]; size_t count; unsigned long long total = 0;
+    assert(follow_redirects);
     assert(!strcmp(url, "https://github.com/pfista/halo-og/releases/download/v0.6.1/halo-linux-release.zip"));
     from = fopen(fixture_zip, "rb");
     if (!from) { snprintf(error, (size_t)error_size, "the server could not be reached"); return 0; }

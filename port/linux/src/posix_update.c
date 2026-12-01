@@ -494,7 +494,7 @@ done:
 	return status;
 }
 
-static int update_download_serialized(const char *url, const char *path, unsigned long long maximum_bytes,
+static int update_download_serialized(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
 	update_progress_proc progress, void *context, char *error, int error_size)
 {
 	char current[2048];
@@ -539,7 +539,7 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 			}
 			return 1;
 		}
-		if (!maximum_bytes && status >= 300 && status < 400 && location[0])
+		if (follow_redirects && status >= 300 && status < 400 && location[0])
 		{
 			/* (an address on the same host, or another's) */
 			if (location[0] == '/')
@@ -566,14 +566,20 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 	return 0;
 }
 
-int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
+int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
 	update_progress_proc progress, void *context, char *error, int error_size)
 {
 	int result;
 	pthread_mutex_lock(&download_lock);
-	result = update_download_serialized(url, path, maximum_bytes, progress, context, error, error_size);
+	result = update_download_serialized(url, path, maximum_bytes, follow_redirects, progress, context, error, error_size);
 	pthread_mutex_unlock(&download_lock);
 	return result;
+}
+
+int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
+	update_progress_proc progress, void *context, char *error, int error_size)
+{
+	return update_download_with_policy(url, path, maximum_bytes, !maximum_bytes, progress, context, error, error_size);
 }
 
 int update_download(const char *url, const char *path, update_progress_proc progress, void *context, char *error,

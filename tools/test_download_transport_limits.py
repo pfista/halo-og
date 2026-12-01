@@ -145,6 +145,12 @@ int main(int argc, char **argv)
     char error[512] = {0}; opens = 0; progressed = 0;
     assert(update_download("https://example.test/map", path, progress, NULL, error, sizeof(error)) == 1);
     assert(opens == 2 && progressed == 6); unlink(path);
+    opens = 0; progressed = 0;
+    assert(!update_download_with_policy("https://example.test/archive", path, 5, 1, progress, NULL, error, sizeof(error)));
+    assert(opens == 2 && !progressed);
+    opens = 0;
+    assert(update_download_with_policy("https://example.test/archive", path, 6, 1, progress, NULL, error, sizeof(error)));
+    assert(opens == 2 && progressed == 6); unlink(path);
     struct download d = {0}; d.file = tmpfile(); assert(d.file); d.maximum = ULLONG_MAX; d.received = ULLONG_MAX - 2;
     assert(!body_write(&d, (const unsigned char *)"abc", 3)); assert(d.received == ULLONG_MAX - 2 && ftell(d.file) == 0);
     assert(body_write(&d, (const unsigned char *)"ab", 2)); assert(d.received == ULLONG_MAX && ftell(d.file) == 2);
@@ -303,7 +309,7 @@ static BOOL WinHttpQueryHeaders(HINTERNET h, DWORD query, const wchar_t *name, v
     if (query == (WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER)) {
         assert(!redirect_set && *size == sizeof(DWORD)); *(DWORD *)output = (DWORD)strtoul(header, NULL, 10); return 1;
     }
-    assert(query == WINHTTP_QUERY_CONTENT_LENGTH && redirect_set);
+    assert(query == WINHTTP_QUERY_CONTENT_LENGTH);
     size_t bytes = (strlen(header) + 1) * sizeof(wchar_t);
     if (bytes > *size) { *size = (DWORD)bytes; last_error = ERROR_INSUFFICIENT_BUFFER; return 0; }
     assert(mbstowcs(output, header, *size / sizeof(wchar_t)) != (size_t)-1);
@@ -378,6 +384,12 @@ int main(int argc, char **argv)
     char error[512] = {0};
     assert(update_download("https://example.test/map", path, progress, NULL, error, sizeof(error)) == 1);
     assert(!redirect_set && progressed == 6 && sent == 1); unlink(path);
+    reset(); header = "6"; body = "HELLO!";
+    assert(!update_download_with_policy("https://example.test/archive", path, 5, 1, progress, NULL, error, sizeof(error)));
+    assert(!redirect_set && !creates && !reads);
+    reset(); header = "6"; body = "HELLO!";
+    assert(update_download_with_policy("https://example.test/archive", path, 6, 1, progress, NULL, error, sizeof(error)));
+    assert(!redirect_set && progressed == 6); unlink(path);
     puts("PASS Windows production wide-header/cap/truncation/redirect-option/wrapper/cleanup fixture");
     return 0;
 }
@@ -410,7 +422,7 @@ class DownloadTransportLimitTests(unittest.TestCase):
     def test_posix_production_response_limits_and_legacy_wrapper(self):
         source = (ROOT / "port/linux/src/posix_update.c").read_text(encoding="utf-8")
         signatures = ("static int parse_url(", "struct download\n{", "static int body_write(",
-                      "static int read_body(", "static int https_request(", "static int update_download_serialized(", "int update_download_limited(",
+                      "static int read_body(", "static int https_request(", "static int update_download_serialized(", "int update_download_with_policy(", "int update_download_limited(",
                       "int update_download(")
         pieces = [function(source, signature) + (";" if signature.startswith("struct") else "")
                   for signature in signatures]
@@ -560,7 +572,7 @@ int main(int argc,char **argv) {
     def test_windows_production_header_limits_and_request_flags(self):
         source = (ROOT / "port/windows/src/win32_update.c").read_text(encoding="utf-8")
         signatures = ("static int wide_from_utf8(", "static void set_error(",
-                      "int update_download_limited(", "int update_download(")
+                      "int update_download_with_policy(", "int update_download_limited(", "int update_download(")
         pieces = [function(source, signature) for signature in signatures]
         self.compile_and_run("windows", WINDOWS + "\n".join(pieces) + WINDOWS_CASES)
 
@@ -569,7 +581,7 @@ int main(int argc,char **argv) {
         source = (ROOT / "port/linux/src/posix_update.c").read_text(encoding="utf-8")
         signatures = ("static int parse_url(", "struct download\n{", "static int body_write(",
                       "static int read_body(", "static int https_request(", "static int update_download_serialized(",
-                      "int update_download_limited(", "int update_download(")
+                      "int update_download_with_policy(", "int update_download_limited(", "int update_download(")
         pieces = [function(source, signature) + (";" if signature.startswith("struct") else "") for signature in signatures]
         start = POSIX.index("/* glibc's stdlib headers")
         end = POSIX.index("static int crypto_ready")
