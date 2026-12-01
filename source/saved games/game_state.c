@@ -180,6 +180,7 @@ static game_state_before_save_proc before_save_procs[] =
 
 static game_state_before_load_proc before_load_procs[] =
 {
+	object_function_inputs_forget,
 	game_sound_clear,
 };
 
@@ -265,6 +266,7 @@ void game_state_initialize_for_new_map(
 {
 	const char *name;
 
+	object_function_inputs_forget();
 	game_state_globals.locked = TRUE;
 	game_state_globals.saved_game_valid = FALSE;
 	game_state_globals.revert_time = NONE;
