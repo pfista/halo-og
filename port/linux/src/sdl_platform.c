@@ -835,8 +835,58 @@ void platform_video_swap(void)
 	/* Native Metal presents from the Direct3D device after command submission. */
 }
 
+#if defined(__linux__) && !defined(HALO_ANDROID)
+static BOOL mouse_warp_capture;
+static int mouse_center_x, mouse_center_y;
+
+static void platform_center_mouse(void)
+{
+	int width, height;
+	if (SDL_GetWindowSize(platform_window, &width, &height) && width > 0 && height > 0)
+	{
+		mouse_center_x = width / 2;
+		mouse_center_y = height / 2;
+		SDL_WarpMouseInWindow(platform_window, (float)mouse_center_x, (float)mouse_center_y);
+	}
+}
+#endif
+
 void platform_mouse_capture(BOOL capture)
 {
+#if defined(__linux__) && !defined(HALO_ANDROID)
+	if (!platform_window)
+		return;
+	if (!capture || SDL_GetKeyboardFocus() != platform_window)
+	{
+		SDL_SetWindowRelativeMouseMode(platform_window, false);
+		if (mouse_warp_capture)
+		{
+			SDL_SetWindowMouseGrab(platform_window, false);
+			SDL_ShowCursor();
+			mouse_warp_capture = FALSE;
+		}
+		return;
+	}
+	if (SDL_SetWindowRelativeMouseMode(platform_window, true))
+	{
+		if (mouse_warp_capture)
+		{
+			SDL_SetWindowMouseGrab(platform_window, false);
+			SDL_ShowCursor();
+			mouse_warp_capture = FALSE;
+		}
+		return;
+	}
+	const char *driver = SDL_GetCurrentVideoDriver();
+	if (driver && strcmp(driver, "x11") == 0 && SDL_SetWindowMouseGrab(platform_window, true))
+	{
+		mouse_warp_capture = TRUE;
+		SDL_HideCursor();
+		platform_center_mouse();
+	}
+	else
+		platform_log("mouse capture failed: %s", SDL_GetError());
+#else
 	if (platform_window)
 	{
 		if (!SDL_SetWindowRelativeMouseMode(platform_window, capture ? true : false) && capture)
@@ -847,6 +897,7 @@ void platform_mouse_capture(BOOL capture)
 			platform_log("mouse capture failed: %s", SDL_GetError());
 		}
 	}
+#endif
 }
 
 /* Called with input_lock held; discard both held and queued input so a
@@ -1163,6 +1214,9 @@ void platform_pump_events(void)
 	SDL_Event event;
 	static BOOL looked_at_clipboard;
 	BOOL look_at_clipboard = !looked_at_clipboard;
+#if defined(__linux__) && !defined(HALO_ANDROID)
+	BOOL recenter_mouse = FALSE;
+#endif
 
 	if (!platform_window || SDL_GetCurrentThreadID() != platform_event_thread)
 		return;
@@ -1257,6 +1311,14 @@ void platform_pump_events(void)
 				break;
 			}
 #endif
+#if defined(__linux__) && !defined(HALO_ANDROID)
+			if (mouse_warp_capture)
+			{
+				if (event.motion.x == mouse_center_x && event.motion.y == mouse_center_y)
+					break;
+				recenter_mouse = TRUE;
+			}
+#endif
 			input_state.mouse_dx += event.motion.xrel;
 			input_state.mouse_dy += event.motion.yrel;
 			break;
@@ -1323,6 +1385,9 @@ void platform_pump_events(void)
 			memset(input_state.keys, 0, sizeof(input_state.keys));
 			memset(input_state.mouse_buttons, 0, sizeof(input_state.mouse_buttons));
 #endif
+#if defined(__linux__) && !defined(HALO_ANDROID)
+			platform_mouse_capture(FALSE);
+#endif
 			input_state.focused = FALSE;
 			game_directory_set_foreground(FALSE);
 			break;
@@ -1379,6 +1444,10 @@ void platform_pump_events(void)
 			break;
 		}
 	}
+#if defined(__linux__) && !defined(HALO_ANDROID)
+	if (recenter_mouse && mouse_warp_capture)
+		platform_center_mouse();
+#endif
 	pthread_mutex_unlock(&input_lock);
 	looked_at_clipboard = TRUE;
 	platform_invite_clipboard(look_at_clipboard);
