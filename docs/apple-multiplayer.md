@@ -172,6 +172,27 @@ python3 tools/macos_multiplayer_smoke.py --mode invite --seconds 95 \
 
 Use a fresh output directory for each run. Two physical Macs on different
 networks and a full 32-player game still need separate testing.
+
+To play two versions against each other, give the joining game another
+build's files. This is the check that a patch still plays with the release
+before it: every 0.7 build must play with every other. With a published
+release's app copied out of its DMG:
+
+```sh
+old="/path/to/Halo OG.app/Contents"
+python3 tools/macos_multiplayer_smoke.py --mode invite --seconds 60 \
+  --client-executable "$old/MacOS/halo" --client-guest "$old/Resources/halo_guest.elf" \
+  --output build/macos/multiplayer/new-hosts-old
+python3 tools/macos_multiplayer_smoke.py --mode invite --seconds 60 \
+  --executable "$old/MacOS/halo" --guest "$old/Resources/halo_guest.elf" \
+  --client-executable build/macos/halo --client-guest build/macos/halo_guest.elf \
+  --output build/macos/multiplayer/old-hosts-new
+```
+
+Each game's log begins with its version and source, so a run shows which
+build played which part. On a Mac whose firewall is on, LAN mode can fail for
+a newly built executable until the firewall is told to allow it; invite mode
+does not need that.
 LAN mode also needs a second configured non-loopback IPv4 address on the Mac
 (for example an existing VPN interface); it discovers that address automatically
 or accepts `--client-address`. Invite mode works with LAN plus loopback.

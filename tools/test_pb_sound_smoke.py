@@ -29,6 +29,9 @@ static int test_input_holding_action;
 static Uint64 test_input_holding_action_since;
 static Uint64 SDL_GetTicks(void) { return ticks; }
 static const char *config_string(const char *name) { (void)name; return setting; }
+/* Timed presses are another setting's ("press:"); none of these workloads may make one. */
+static int presses_made;
+static int test_input_press(const char *name) { (void)name; return ++presses_made; }
 /* FUNCTIONS */
 int main(int argc,char **argv) {
     if(argc!=3) return 1; setting=argv[1]; test_input_hold_action(atoi(argv[2]));
@@ -39,6 +42,7 @@ int main(int argc,char **argv) {
         for(int i=0;i<8;i++) printf(" %u",pad.bAnalogButtons[i]);
         putchar('\n');
     }
+    assert(!presses_made);
     return 0;
 }
 '''

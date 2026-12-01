@@ -103,6 +103,10 @@ def main():
     parser.add_argument("--guest", type=Path, default=BUILD / "halo_guest.elf")
     parser.add_argument("--executable", type=Path, default=BUILD / "halo",
                         help="Native executable, including one inside a candidate app bundle")
+    parser.add_argument("--client-guest", type=Path,
+                        help="Another build's game image for the joining game, to play two versions against each other")
+    parser.add_argument("--client-executable", type=Path,
+                        help="Another build's native executable for the joining game")
     parser.add_argument("--native-menu", action="store_true",
                         help="Use the app bundle's guest and native menus (requires --executable inside the app)")
     parser.add_argument("--download-client", action="store_true",
@@ -166,9 +170,12 @@ def main():
                                   args.reference_profile, args.screenshot_every)
             if args.download_client and role == "client":
                 (folder / "saves/macos-settings.json").write_text(json.dumps({"community_downloads": True}))
-            command = [str(args.executable.resolve())]
+            executable, guest = args.executable, args.guest
+            if role == "client":
+                executable, guest = args.client_executable or executable, args.client_guest or guest
+            command = [str(executable.resolve(strict=True))]
             if not args.native_menu:
-                command.append(str(args.guest.resolve()))
+                command.append(str(guest.resolve(strict=True)))
             if role == "client" and args.mode == "invite":
                 deadline = time.monotonic() + 40
                 invite = None
