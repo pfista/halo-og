@@ -663,6 +663,37 @@ int halo_video_fullscreen_set(int enabled)
 #endif
 }
 
+#if !defined(HALO_MACOS_NATIVE_METAL)
+#ifndef HALO_ANDROID
+static BOOL desktop_vsync;
+static BOOL desktop_background;
+static Uint64 background_period, background_deadline;
+
+static BOOL window_in_background(void)
+{
+	SDL_WindowFlags flags = SDL_GetWindowFlags(platform_window);
+	return !(flags & SDL_WINDOW_INPUT_FOCUS) || (flags & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+}
+#endif
+
+static BOOL apply_gl_swap_interval(void)
+{
+	BOOL vsync = config_boolean("display.vsync");
+#ifndef HALO_ANDROID
+	desktop_vsync = vsync;
+	desktop_background = window_in_background();
+	background_deadline = 0;
+	if (desktop_background && vsync)
+	{
+		const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(platform_window));
+		background_period = (Uint64)(1e9 / (mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60.0));
+		vsync = FALSE;
+	}
+#endif
+	return SDL_GL_SetSwapInterval(vsync ? 1 : 0);
+}
+#endif
+
 int halo_video_apply_settings(void)
 {
 	extern void render_interpolation_reset(void);
@@ -670,7 +701,7 @@ int halo_video_apply_settings(void)
 	extern int halo_metal_apply_video_settings(void);
 	if (!platform_window || !halo_metal_apply_video_settings())
 #else
-	if (!platform_gl_context || !SDL_GL_SetSwapInterval(config_boolean("display.vsync") ? 1 : 0))
+	if (!platform_gl_context || !apply_gl_swap_interval())
 #endif
 		return 0;
 	/* Previous snapshots can be minutes old when interpolation is re-enabled. */
@@ -711,9 +742,6 @@ BOOL platform_screen_mode(long *width, long *height)
 BOOL platform_video_initialize(unsigned long width, unsigned long height)
 {
 	int scale = (int)config_integer("display.window_scale");
-#if !defined(HALO_MACOS_NATIVE_METAL)
-	int version;
-#endif
 
 	if (platform_window)
 		return TRUE;
@@ -794,8 +822,7 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 	SDL_GL_MakeCurrent(platform_window, platform_gl_context);
 	if (!gl_functions_load())
 		return FALSE;
-	version = SDL_GL_SetSwapInterval(config_boolean("display.vsync") ? 1 : 0);
-	(void)version;
+	apply_gl_swap_interval();
 #endif
 	platform_event_thread = SDL_GetCurrentThreadID();
 #if !defined(HALO_MACOS_NATIVE_METAL)
@@ -829,10 +856,25 @@ void platform_video_swap(void)
 #if !defined(HALO_MACOS_NATIVE_METAL)
 	Uint64 started = SDL_GetTicks();
 	Uint64 elapsed;
+#ifndef HALO_ANDROID
+	if (window_in_background() != desktop_background)
+		apply_gl_swap_interval();
+	if (desktop_background && desktop_vsync && !background_deadline)
+		background_deadline = SDL_GetTicksNS() + background_period;
+#endif
 	SDL_GL_SwapWindow(platform_window);
 	elapsed = SDL_GetTicks() - started;
 	if (elapsed >= 2000)
 		platform_log("display: OpenGL buffer swap took %.1f s", (double)elapsed / 1000.0);
+#ifndef HALO_ANDROID
+	if (desktop_background && desktop_vsync)
+	{
+		Uint64 now = SDL_GetTicksNS();
+		if (now < background_deadline)
+			SDL_DelayNS(background_deadline - now);
+		background_deadline = (now > background_deadline ? now : background_deadline) + background_period;
+	}
+#endif
 #endif
 	/* Native Metal presents from the Direct3D device after command submission. */
 }
