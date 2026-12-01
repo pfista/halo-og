@@ -480,6 +480,8 @@ struct config_value
 
 static struct config_value config_values[NUMBER_OF_CONFIG_SETTINGS];
 static int config_loaded = 0;
+/* Published after loading or saving settings. Renderers adopt it at frame boundaries. */
+static int pending_asset_quality = -1;
 static pthread_mutex_t config_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* ---------- the file */
@@ -1002,6 +1004,8 @@ static void config_load(int complete_file)
 			break;
 		}
 	}
+	__atomic_store_n(&pending_asset_quality,
+		config_values[config_setting_index("display.high_res_hud")].boolean != 0, __ATOMIC_RELAXED);
 }
 
 static struct config_value config_value(const char *name, enum config_type type)
@@ -1471,6 +1475,8 @@ int config_write_values(const struct config_update *updates, unsigned count)
 				break;
 			default: break;
 			}
+			if (!strcmp(updates[item].name, "display.high_res_hud"))
+				__atomic_store_n(&pending_asset_quality, saved->boolean != 0, __ATOMIC_RELAXED);
 		}
 	}
  done:
@@ -1524,7 +1530,9 @@ int asset_quality_upres(void)
 
 unsigned long asset_quality_begin_frame(void)
 {
-	int accepted = config_boolean("display.high_res_hud") != 0;
+	int accepted = __atomic_load_n(&pending_asset_quality, __ATOMIC_RELAXED);
+	if (accepted < 0)
+		accepted = config_boolean("display.high_res_hud") != 0;
 
 	if (asset_quality >= 0 && accepted != asset_quality)
 		asset_quality_changes++;
