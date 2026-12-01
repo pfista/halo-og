@@ -602,6 +602,13 @@ static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader
 				"\treplacement_depth = (dot%d / dot%d) * u.depth_scale;\n"
 				"\tif (!isfinite(replacement_depth) || replacement_depth < u.depth_clip_min ||"
 				" replacement_depth > u.depth_clip_max) discard_fragment();\n", stage - 1, stage);
+		else if (stage > 0)
+		{
+			/* Z-sprite depth is the ratio of the two dots in 24-bit window-depth units. */
+			xgpu_text_append(text,
+				"\tgl_FragDepth = dot%d > 0.0 ? clamp((dot%d / dot%d) / 16777215.0, 0.0, 1.0) : 1.0;\n",
+				stage, stage - 1, stage);
+		}
 		break;
 	case _mode_dot_reflect_diffuse:
 		/* the normal takes its third component from stage 3's dot product */
