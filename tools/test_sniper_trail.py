@@ -38,7 +38,7 @@ typedef struct { real alpha,red,green,blue; } real_argb_color;
 #define TICKS_PER_SECOND 30
 #define FLAG(n) (1u << (n))
 #define TEST_FLAG(f,n) (((unsigned)(f) & FLAG(n)) != 0)
-#define TAG_BLOCK_GET_ELEMENT(b,i,t) (&((t *)(b)->address)[i])
+#define TAG_BLOCK_GET_ELEMENT(b,i,t) (assert((unsigned)(i)<(unsigned)(b)->count), &((t *)(b)->address)[i])
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define PIN(v,a,b) MIN(MAX(v,a),b)
@@ -113,7 +113,7 @@ static struct contrail_definition trail={
 };
 static struct contrail_datum contrail={0,0,{2,0,0,0},0,NONE,{0,NONE,NONE,NONE},0,0,1};
 static struct contrail_point_datum points[2]={
-    {0,0,1,0,0.1f,{5,0,0},1},{0,0,1,0,0.1f,{0,0,0},NONE}
+    {NONE,0,1,0,0.1f,{5,0,0},1},{0,0,1,0,0.1f,{0,0,0},NONE}
 };
 static struct contrail_vertex vertices[16];
 static short triangles[24];
