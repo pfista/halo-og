@@ -970,6 +970,28 @@ static void config_report_unread(const char *path)
 }
 #endif
 
+static int config_skip_invalid_line(char *text, const char *message)
+{
+	const char *location = strstr(message, "(line ");
+	char *line = text;
+	int number;
+	if (!location || sscanf(location, "(line %d)", &number) != 1 || number < 1)
+		return 0;
+	while (--number > 0)
+	{
+		line = strchr(line, '\n');
+		if (!line)
+			return 0;
+		line++;
+	}
+	size_t width = strcspn(line, "\n");
+	if (!width || strspn(line, " \t\r") >= width)
+		return 0;
+	platform_log("config.toml: skipping invalid line %s", message);
+	memset(line, ' ', width);
+	return 1;
+}
+
 static void config_load(int complete_file)
 {
 	char path[1024];
@@ -1002,6 +1024,15 @@ static void config_load(int complete_file)
 	if (text)
 	{
 		toml_result_t result = toml_parse(text, (int)size);
+		int skipped = 0;
+		while (!result.ok && skipped < 16 && config_skip_invalid_line(text, result.errmsg))
+		{
+			toml_free(result);
+			result = toml_parse(text, (int)size);
+			skipped++;
+		}
+		if (skipped)
+			complete_file = 0;
 
 		if (result.ok)
 		{
@@ -1260,7 +1291,12 @@ static char *config_edit_value(const char *text, size_t size, const struct confi
 	toml_result_t parsed = toml_parse(text, (int)size);
 	toml_datum_t datum;
 
-	if (!parsed.ok || !dot || (size_t)(dot - name) >= sizeof(section))
+	if (!parsed.ok)
+	{
+		platform_log("settings: fix config.toml before saving changes (%s)", parsed.errmsg);
+		goto done;
+	}
+	if (!dot || (size_t)(dot - name) >= sizeof(section))
 		goto done;
 	addition = malloc(capacity);
 	if (!addition) goto done;
