@@ -5104,6 +5104,9 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 {
 	static long screenshot_every = -1;
 
+#if defined(__linux__) && !defined(HALO_ANDROID) && !defined(HALO_MACOS)
+	memory_watch_begin_frame();
+#endif
 	(void)source_rectangle;
 	(void)destination_rectangle;
 	(void)unused;
