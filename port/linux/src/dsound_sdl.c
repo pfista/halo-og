@@ -111,7 +111,8 @@ struct sdl_stream
 	float stereo_pan;
 	float stereo_approach;
 	float velocity[3];
-	float doppler;
+	double current_step, target_step;
+	unsigned long pitch_ramp_remaining;
 	BOOL hrtf_active;
 	struct hrtf_parameters hrtf_current;
 	struct hrtf_parameters hrtf_target;
@@ -1051,7 +1052,8 @@ static void resampler_reset(struct sdl_stream *stream)
 	memset(stream->history, 0, sizeof(stream->history));
 	stream->history_count = RESAMPLER_ZERO_CROSSINGS * RESAMPLER_MAXIMUM_STRETCH;
 	stream->center = stream->history_count;
-	stream->doppler = 0.0f;
+	stream->current_step = 0.0;
+	stream->pitch_ramp_remaining = 0;
 	stream->phase = 0.0;
 	stream->silence = 0;
 }
@@ -1180,11 +1182,12 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	{
 		double minimum = 188.0 / OUTPUT_RATE, maximum = 191983.0 / OUTPUT_RATE;
 		target_step = fmin(maximum, fmax(minimum, step * doppler_ratio(stream)));
-		if (stream->doppler > 0.0f)
-			step = fmin(maximum, fmax(minimum, step * stream->doppler));
-		else
-			step = target_step;
-		ramp_step = (target_step - step) / frames;
+		step = stream->current_step > 0.0 ? stream->current_step : target_step;
+		if (target_step != stream->target_step)
+			stream->pitch_ramp_remaining = target_step == step ? 0 : 64;
+		stream->target_step = target_step;
+		if (stream->pitch_ramp_remaining)
+			ramp_step = (target_step - step) / stream->pitch_ramp_remaining;
 	}
 	/* the low pass narrowed for a voice taking frames faster than the output
 	rate, and the frames it reaches on each side */
@@ -1414,6 +1417,11 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		room_lowpass += ramp_room_lowpass;
 		stream->phase += step;
 		step += ramp_step;
+		if (stream->pitch_ramp_remaining && !--stream->pitch_ramp_remaining)
+		{
+			step = target_step;
+			ramp_step = 0.0;
+		}
 		while (stream->phase >= 1.0)
 		{
 			stream->phase -= 1.0;
@@ -1426,7 +1434,7 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		hrtf_process(stream, direct_samples, output, frame, remaining, &ears, 1.0f, 0.0f, 1.0f);
 		stream->hrtf_ramp_remaining = remaining > frame ? remaining - frame : 0;
 	}
-	stream->doppler = (float)(target_step * OUTPUT_RATE / (stream->frequency ? stream->frequency : stream->sample_rate));
+	stream->current_step = step;
 	stream->direct_lowpass[0] = direct_state[0];
 	stream->direct_lowpass[1] = direct_state[1];
 	stream->room_lowpass = room_state;
