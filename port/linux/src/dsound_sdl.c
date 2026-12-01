@@ -114,6 +114,8 @@ struct sdl_stream
 	float doppler;
 	BOOL hrtf_active;
 	struct hrtf_parameters hrtf_current;
+	struct hrtf_parameters hrtf_target;
+	unsigned long hrtf_ramp_remaining;
 	float hrtf_frames[2][HRTF_FRAMES];
 	float hrtf_bands[HRTF_BANDS - 1][2];
 	float stereo_distance;
@@ -1204,8 +1206,15 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	if (use_ears && (!stream->hrtf_active || !stream->gains_valid))
 	{
 		stream->hrtf_current = ears;
+		stream->hrtf_target = ears;
+		stream->hrtf_ramp_remaining = 0;
 		memset(stream->hrtf_frames, 0, sizeof(stream->hrtf_frames));
 		memset(stream->hrtf_bands, 0, sizeof(stream->hrtf_bands));
+	}
+	if (use_ears && memcmp(&ears, &stream->hrtf_target, sizeof(ears)))
+	{
+		stream->hrtf_target = ears;
+		stream->hrtf_ramp_remaining = 64;
 	}
 	stream->hrtf_active = use_ears;
 	if (surround)
@@ -1412,7 +1421,11 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 		}
 	}
 	if (use_ears && frame)
-		hrtf_process(stream, direct_samples, output, frame, frames < 64 ? frames : 64, &ears, 1.0f, 0.0f, 1.0f);
+	{
+		unsigned long remaining = stream->hrtf_ramp_remaining;
+		hrtf_process(stream, direct_samples, output, frame, remaining, &ears, 1.0f, 0.0f, 1.0f);
+		stream->hrtf_ramp_remaining = remaining > frame ? remaining - frame : 0;
+	}
 	stream->doppler = (float)(target_step * OUTPUT_RATE / (stream->frequency ? stream->frequency : stream->sample_rate));
 	stream->direct_lowpass[0] = direct_state[0];
 	stream->direct_lowpass[1] = direct_state[1];
