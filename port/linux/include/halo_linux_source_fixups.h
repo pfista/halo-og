@@ -17,6 +17,7 @@ union real_vector3d;
 void render_interpolation_object_point(long object_index, union real_point3d *point);
 int render_interpolation_scope_forward(short player, union real_vector3d *forward);
 int halo_interpolation_enabled(void);
+void sound_listener_motion_reset(short local_player_index);
 /* how many times farther than on the Xbox models keep their detail and
 particles are drawn (display.detail_distance; port/linux/game/detail_distance.c) */
 void halo_detail_distance_refresh(void);

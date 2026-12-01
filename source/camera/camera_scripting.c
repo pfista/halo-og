@@ -186,6 +186,7 @@ void scripted_camera_enable(
 	render_interpolation_cut();
 #endif
 	camera_script_globals.enabled = enabled;
+	sound_listener_motion_reset(NONE);
 	camera_script_globals.first_update = TRUE;
 	return;
 }
@@ -218,6 +219,7 @@ void scripted_camera_set_animation(
 					render_interpolation_cut();
 #endif
 					camera_script_globals.mode = _camera_script_mode_animation;
+					sound_listener_motion_reset(NONE);
 					camera_script_globals.first_update = TRUE;
 					camera_script_globals.animation_index = animation_index;
 					camera_script_globals.animation_graph_index = animation_graph_index;
@@ -250,6 +252,7 @@ void scripted_camera_set_first_person(
 		render_interpolation_cut();
 #endif
 		camera_script_globals.mode = _camera_script_mode_first_person;
+		sound_listener_motion_reset(NONE);
 		camera_script_globals.first_update = TRUE;
 		camera_script_globals.relative_object_index = unit_index;
 	}
@@ -272,6 +275,7 @@ void scripted_camera_set_dead(
 		render_interpolation_cut();
 #endif
 		camera_script_globals.mode = _camera_script_mode_dead;
+		sound_listener_motion_reset(NONE);
 		camera_script_globals.first_update = TRUE;
 		camera_script_globals.relative_object_index = unit_index;
 	}
@@ -314,6 +318,8 @@ void scripted_camera_set(
 		render_interpolation_cut();
 #endif
 	camera_script_globals.mode = _camera_script_mode_point;
+	if ((short)transition_time / TICKS_PER_SECOND <= 0)
+		sound_listener_motion_reset(NONE);
 	camera_script_globals.first_update = TRUE;
 	camera_script_globals.camera_point_index = camera_point_index;
 	camera_script_globals.point = camera_point->position;
@@ -359,6 +365,8 @@ void scripted_camera_set_camera_point_relative(
 	long relative_object_index)
 {
 	camera_script_globals.mode = _camera_script_mode_point;
+	if ((short)transition_time / TICKS_PER_SECOND <= 0)
+		sound_listener_motion_reset(NONE);
 	camera_script_globals.camera_point_index = NONE;
 	camera_script_globals.point = *position;
 	camera_script_globals.forward = *forward;

@@ -41,6 +41,7 @@ void sound_enable(
 
 void sound_initialize(
 	void);
+boolean sound_xbox_spatial_audio_enabled(void);
 void sound_initialize_for_new_map(
 	void);
 void sound_dispose_from_old_map(

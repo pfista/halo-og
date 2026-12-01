@@ -232,11 +232,13 @@ symbols in this file:
 #include "sound_environment_definitions.h"
 #include "game_sound.h"
 #include "sound_preferences.h"
+#include "camera/director.h" /* port: director_get_followed_unit */
 #include "camera/observer.h"
 #include "effects/player_effects.h"
 #include "game/game.h"
 #include "game/game_globals.h"
 #include "game/players.h"
+#include "objects/objects.h" /* port: object_get_point_velocity */
 #include "render/render_debug.h"
 #include "scenario/scenario.h"
 #include "tag_files/tag_files.h"
@@ -907,9 +909,17 @@ struct sound_obstruction_cache_entry
 static struct sound_obstruction_cache_entry sound_obstruction_cache[MAXIMUM_SOUND_DATUMS];
 static struct sound_obstruction_cache_entry looping_sound_obstruction_cache[MAXIMUM_LOOPING_SOUND_DATUMS];
 
+static boolean xbox_spatial_audio;
+boolean sound_xbox_spatial_audio_enabled(void)
+{
+	return xbox_spatial_audio;
+}
+
 void sound_initialize_for_new_map(
 	void)
 {
+	xbox_spatial_audio = config_boolean("audio.xbox_spatial");
+	sound_listener_motion_reset(NONE);
 	sound_definitions_played_beyond_clear();
 	csmemset(sound_obstruction_cache, 0, sizeof(sound_obstruction_cache));
 	csmemset(looping_sound_obstruction_cache, 0, sizeof(looping_sound_obstruction_cache));
@@ -4023,6 +4033,82 @@ void sound_idle(
 	return;
 }
 
+/* port: a followed unit supplies rigid-body point velocity for both the
+listener and its attached sounds, so rotation cancels along the line between
+them. Measuring a chase camera instead would add orbit motion and network
+corrections. Other cameras use focus displacement per game tick: observer
+velocity is frame-rate dependent in the port and absent on scripted tracks.
+Explicit cuts and lifecycle changes reset this history; the distance limit
+below is a fallback for other teleports. See docs/reading/audio_doppler.md. */
+#define LISTENER_SNAP_DISTANCE 10.f
+
+static struct
+{
+	boolean valid;
+	long game_time;
+	long player_index; /* port: a reused listener slot starts a fresh measurement */
+	real_point3d position;
+	real_vector3d velocity;
+} listener_motion[MAXIMUM_NUMBER_OF_LOCAL_PLAYERS];
+
+/* port: explicit cuts can be shorter than the displacement safety limit,
+and restored game ticks need not run backwards. */
+void sound_listener_motion_reset(short local_player_index)
+{
+	if (local_player_index == NONE)
+		memset(listener_motion, 0, sizeof(listener_motion));
+	else if (local_player_index >= 0 && local_player_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS)
+		memset(&listener_motion[local_player_index], 0, sizeof(listener_motion[local_player_index]));
+}
+
+static void listener_measure_velocity(
+	short local_player_index,
+	real_point3d const *position,
+	real_vector3d *velocity)
+{
+	long game_time = game_time_get();
+	long ticks = game_time - listener_motion[local_player_index].game_time;
+	long player_index = local_player_get_player_index(local_player_index); /* port: listener ownership */
+
+	if (!listener_motion[local_player_index].valid || ticks < 0 ||
+		listener_motion[local_player_index].player_index != player_index) /* port: listener ownership */
+	{
+		listener_motion[local_player_index].valid = TRUE;
+		listener_motion[local_player_index].player_index = player_index; /* port: listener ownership */
+		listener_motion[local_player_index].game_time = game_time;
+		listener_motion[local_player_index].position = *position;
+		listener_motion[local_player_index].velocity = *global_zero_vector3d;
+	}
+	else if (ticks > 0)
+	{
+		real_vector3d displacement;
+
+		vector_from_points3d(
+			&listener_motion[local_player_index].position,
+			position,
+			&displacement);
+
+		if (magnitude3d(&displacement) < LISTENER_SNAP_DISTANCE*ticks)
+		{
+			scale_vector3d(
+				&displacement,
+				(real)TICKS_PER_SECOND/(real)ticks,
+				&listener_motion[local_player_index].velocity);
+		}
+		else
+		{
+			listener_motion[local_player_index].velocity = *global_zero_vector3d;
+		}
+
+		listener_motion[local_player_index].game_time = game_time;
+		listener_motion[local_player_index].position = *position;
+	}
+
+	*velocity = listener_motion[local_player_index].velocity;
+
+	return;
+}
+
 static void refresh_listener(
 	void)
 {
@@ -4032,6 +4118,7 @@ static void refresh_listener(
 
 	if (!game_in_progress())
 	{
+		sound_listener_motion_reset(NONE);
 		return;
 	}
 
@@ -4045,6 +4132,7 @@ static void refresh_listener(
 		{
 			struct observer_result const *camera =
 				observer_get_camera(local_player_index);
+			real_vector3d velocity; /* port: listener_measure_velocity */
 			boolean underwater;
 
 			match_assert(
@@ -4113,14 +4201,42 @@ static void refresh_listener(
 				&camera->position,
 				&camera->forward,
 				&camera->up);
+			/* port: not the observer's velocity (camera->velocity) but the
+			game's for the camera's point as if fixed to the unit it follows,
+			or, with none, the focus's motion measured
+			(listener_measure_velocity) */
+			velocity = camera->velocity;
+			if (xbox_spatial_audio)
+			{
+				long followed_unit_index = director_get_followed_unit(local_player_index);
+
+				if (followed_unit_index != NONE && object_try_and_get(followed_unit_index))
+				{
+					object_get_point_velocity(
+						followed_unit_index,
+						&camera->position,
+						&velocity);
+					scale_vector3d(&velocity, (real)TICKS_PER_SECOND, &velocity);
+					listener_motion[local_player_index].valid = FALSE;
+				}
+				else
+				{
+					listener_measure_velocity(
+						local_player_index,
+						observer_get_focus_position(local_player_index),
+						&velocity);
+				}
+			}
 			matrix4x3_inverse_transform_vector(
 				&listener->matrix,
-				&camera->velocity,
+				&velocity,
 				&listener->velocity);
 		}
 		else
 		{
 			listener->valid = FALSE;
+			/* port: measured again from nothing once there is a camera */
+			listener_motion[local_player_index].valid = FALSE;
 		}
 	}
 
