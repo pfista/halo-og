@@ -4126,7 +4126,11 @@ static BOOL mirror_range(unsigned long address, unsigned long size, GLuint *buff
 	unsigned long segment, first, last, page, oldest = ~0UL, newest = 0;
 	BOOL present = TRUE;
 
-#if defined(HALO_IOS) || (defined(HALO_MACOS) && !HALO_MACOS_GEOMETRY_CACHE)
+#if defined(__ANDROID__)
+	/* Stream the current vertex and index bytes on Android GPUs where cached
+	   geometry can become stale during play. */
+	return FALSE;
+#elif defined(HALO_IOS) || (defined(HALO_MACOS) && !HALO_MACOS_GEOMETRY_CACHE)
 	/* Stable Apple default; the verified Mac cache remains a build experiment. */
 	return FALSE;
 #endif
