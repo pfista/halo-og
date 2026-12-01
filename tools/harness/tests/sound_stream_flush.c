@@ -13,6 +13,7 @@ static unsigned long status[8],completed[8];
 #define sound_cache_sound_hardware_unlock(...) ((void)unlocks++)
 #define interrupt_time_error(...) CHECK(FALSE,"invalid completion")
 #define SetEvent(...) ((void)events++)
+#define voice_cut(...) ((void)0)
 #define resampler_reset(...) ((void)resets++)
 static void dsound_channel_fill(short i) {
  (void)i; refills++;

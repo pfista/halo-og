@@ -51,6 +51,7 @@ device (port_config.c).
 
 #define OUTPUT_RATE 48000
 #define OUTPUT_CHANNELS 2
+#define CUT_FADE_FRAMES 240 /* 5 ms at the mixer output rate */
 #define MAXIMUM_STREAM_PACKETS 64
 #define MIX_CHUNK_FRAMES 1024
 
@@ -146,6 +147,10 @@ struct sdl_stream
 	/* the direct path's low pass, for each channel, and the room send's */
 	float direct_lowpass[2];
 	float room_lowpass;
+	float cut[CUT_FADE_FRAMES * OUTPUT_CHANNELS];
+	float cut_send[CUT_FADE_FRAMES];
+	unsigned long cut_played;
+	BOOL flushing;
 };
 
 static pthread_mutex_t mixer_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -731,7 +736,7 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	/* (a stereo voice panned towards its sound: voice_gains) */
 	BOOL positioned = stream->channels == 2 && stream->stereo_positioned;
 
-	if (stream->paused || !stream->packet_count || !stream->sample_rate)
+	if (stream->paused || stream->flushing || !stream->packet_count || !stream->sample_rate)
 		return;
 	step = (double)(stream->frequency ? stream->frequency : stream->sample_rate) / OUTPUT_RATE;
 	/* the low pass narrowed for a voice taking frames faster than the output
@@ -914,6 +919,59 @@ static void mix_voice(struct sdl_stream *stream, float *output, float *send, uns
 	stream->current_room = target_room;
 	stream->current_direct_lowpass = target_direct_lowpass;
 	stream->current_room_lowpass = target_room_lowpass;
+}
+
+/* The game cuts a voice off (Flush) to play the next sound on its channel:
+each shot of a weapon fired faster than its sound lasts takes the last's
+channel (sound classes allow one weapon_fire sound an object). Stopped dead,
+a waveform drops from wherever it was to nothing, a click, and a rifle's
+shots crackled. The packets must go back to the game at once (it refills the
+channel, and may reuse their memory), so what the voice would play next is
+mixed now, CUT_FADE_FRAMES of it at its gains, faded out along half a cosine,
+and played over the next mixes beside the new sound (mix_cut). What is left
+of a cut still playing is kept under it. The fade is the voice's own output
+only while that is its frames at its gains through its low passes (whose
+state mix_voice carries on into it): processing of a voice that holds what
+it played (an HRTF's filters, a delay) must take the fade through itself
+too, or the cut jumps from the one to the other and clicks again. */
+static void voice_cut(struct sdl_stream *stream)
+{
+	static float output[CUT_FADE_FRAMES * OUTPUT_CHANNELS], send[CUT_FADE_FRAMES];
+	unsigned long frame, channel, left = CUT_FADE_FRAMES - stream->cut_played;
+
+	if (stream->paused || !stream->packet_count || !stream->gains_valid)
+		return;
+	memset(output, 0, sizeof(output));
+	memset(send, 0, sizeof(send));
+	mix_voice(stream, output, send, CUT_FADE_FRAMES);
+	for (frame = 0; frame < CUT_FADE_FRAMES; frame++)
+	{
+		float fade = 0.5f + 0.5f * (float)cos(3.14159265358979 * (double)(frame + 1) / CUT_FADE_FRAMES);
+
+		/* (what is left of the earlier cut is read only where it is: past
+		it is whatever it was, a NaN perhaps, which no factor of 0 hides) */
+		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
+		{
+			stream->cut[frame * OUTPUT_CHANNELS + channel] = output[frame * OUTPUT_CHANNELS + channel] * fade +
+				(frame < left ? stream->cut[(stream->cut_played + frame) * OUTPUT_CHANNELS + channel] : 0.0f);
+		}
+		stream->cut_send[frame] = send[frame] * fade +
+			(frame < left ? stream->cut_send[stream->cut_played + frame] : 0.0f);
+	}
+	stream->cut_played = 0;
+}
+
+/* a cut voice's fade out (voice_cut), into the mix */
+static void mix_cut(struct sdl_stream *stream, float *output, float *send, unsigned long frames)
+{
+	unsigned long frame, channel;
+
+	for (frame = 0; frame < frames && stream->cut_played < CUT_FADE_FRAMES; frame++, stream->cut_played++)
+	{
+		for (channel = 0; channel < OUTPUT_CHANNELS; channel++)
+			output[frame * OUTPUT_CHANNELS + channel] += stream->cut[stream->cut_played * OUTPUT_CHANNELS + channel];
+		send[frame] += stream->cut_send[stream->cut_played];
+	}
 }
 
 /* ---------- reverb
@@ -1309,7 +1367,10 @@ static void mix(float *output, unsigned long frames)
 	memset(reverb.send, 0, frames * sizeof(float));
 	pthread_mutex_lock(&mixer_lock);
 	for (stream = streams; stream; stream = stream->next)
+	{
 		mix_voice(stream, output, reverb.send, frames);
+		mix_cut(stream, output, reverb.send, frames);
+	}
 	/* a new environment, once the fade to the last is over */
 	if (reverb.serial != environment_serial && !reverb.fade)
 	{
@@ -1476,7 +1537,7 @@ static void streams_complete_finished(void)
 	pthread_mutex_lock(&mixer_lock);
 	for (stream = streams; stream; stream = stream->next)
 	{
-		while (stream->packet_count && stream->packets[stream->packet_head].finished)
+		while (!stream->flushing && stream->packet_count && stream->packets[stream->packet_head].finished)
 			stream_complete_head(stream, XMEDIAPACKET_STATUS_SUCCESS, stream->packets[stream->packet_head].packet.dwMaxSize);
 	}
 	pthread_mutex_unlock(&mixer_lock);
@@ -1602,6 +1663,13 @@ static HRESULT STDMETHODCALLTYPE stream_flush(IDirectSoundStream *object)
 	struct sdl_stream *stream = stream_from_interface(object);
 
 	pthread_mutex_lock(&mixer_lock);
+	if (stream->flushing)
+	{
+		pthread_mutex_unlock(&mixer_lock);
+		return S_OK;
+	}
+	voice_cut(stream);
+	stream->flushing = TRUE;
 	while (stream->packet_count)
 	{
 		struct voice_packet *head = &stream->packets[stream->packet_head];
@@ -1611,6 +1679,7 @@ static HRESULT STDMETHODCALLTYPE stream_flush(IDirectSoundStream *object)
 		stream_complete_head(stream, XMEDIAPACKET_STATUS_FLUSHED,
 			head->finished ? head->packet.dwMaxSize : 0);
 	}
+	stream->flushing = FALSE;
 	stream->cursor = 0;
 	resampler_reset(stream);
 	/* (the next sound on the channel says where it is) */
@@ -1814,6 +1883,7 @@ HRESULT WINAPI IDirectSound_CreateSoundStream(LPDIRECTSOUND sound, LPCDSSTREAMDE
 	stream->channels = format && format->nChannels == 2 ? 2 : 1;
 	stream->sample_rate = format ? format->nSamplesPerSec : 0;
 	stream->frequency = stream->sample_rate;
+	stream->cut_played = CUT_FADE_FRAMES;
 	stream->volume = 1.0f;
 	/* DirectSound's default mix bins: a mono voice to both fronts, a
 	stereo voice's channels to the front left and right */
