@@ -248,5 +248,7 @@ Open an [issue in Halo OG](https://github.com/pfista/halo-og/issues/new) with:
   has `debug.txt` in its app data folder.
 
 Do not attach game data, private invite codes, credentials, or personal saves
-to a public issue. Check logs for personal paths before sharing. Keep originals
+to a public issue. Peer connection logs normally show public addresses as per-run tags such as
+`addr#13ab24`. LAN addresses remain visible, and enabling `debug.log_addresses`
+reveals public addresses too. Review addresses and personal paths before sharing. Keep originals
 and backups while testing. See [current validation limits](xbox-fidelity.md#reconstruction-target-and-validation).
