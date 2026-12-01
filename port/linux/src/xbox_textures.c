@@ -16,6 +16,7 @@ memory_watch.c detects that by write-protecting the pages.
 
 #include "xgpu.h"
 #ifndef HALO_MACOS_NATIVE_METAL
+void xgpu_gl_note_texture_upload(unsigned long source_bytes);
 #include "hud_hires.h"
 #include "text_hires.h"
 #include "port_config.h"
@@ -1119,6 +1120,7 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 					ones * 100 / entry->size, zeros * 100 / entry->size);
 			}
 			upload(entry->texture, entry->target, &entry->description, (const unsigned char *)entry->address, palette);
+			xgpu_gl_note_texture_upload(entry->size);
 		}
 	}
 	entry->last_used_frame = texture_frame;

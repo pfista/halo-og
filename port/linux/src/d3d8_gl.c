@@ -522,6 +522,8 @@ static struct
 	unsigned long target_changes;
 	/* vertex and index bytes drawn from the mirror, and streamed */
 	unsigned long mirrored_bytes, streamed_bytes;
+	unsigned long texture_uploads, frame_first_draw, most_draws;
+	unsigned long long texture_source_bytes, longest_frame_ns;
 } stats;
 
 static D3DDevice *device_pointer(void)
@@ -555,6 +557,15 @@ static struct
 	const char *dump_shaders;
 	BOOL statistics;
 } debug_settings;
+
+void xgpu_gl_note_texture_upload(unsigned long source_bytes)
+{
+	if (debug_settings.statistics)
+	{
+		stats.texture_uploads++;
+		stats.texture_source_bytes += source_bytes;
+	}
+}
 
 #if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
 static struct
@@ -5139,13 +5150,32 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 #endif
 	device.frame++;
 	stats.presents++;
+	if (debug_settings.statistics)
+	{
+		static unsigned long long last_present_ns;
+		struct timespec now;
+		unsigned long draws = stats.draws - stats.frame_first_draw;
+		if (clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+		{
+			unsigned long long ns = (unsigned long long)now.tv_sec * 1000000000ull + now.tv_nsec;
+			if (last_present_ns && ns - last_present_ns > stats.longest_frame_ns)
+				stats.longest_frame_ns = ns - last_present_ns;
+			last_present_ns = ns;
+		}
+		if (draws > stats.most_draws)
+			stats.most_draws = draws;
+		stats.frame_first_draw = stats.draws;
+	}
 	if (debug_settings.statistics && device.frame % 60 == 0)
 	{
 		platform_log("frame %lu: %lu draws, %lu immediate, %lu clears, %lu target changes; skipped %lu no program, %lu no target, %lu link; "
-			"%lu KB mirrored, %lu KB streamed",
+			"%lu KB mirrored, %lu KB streamed; in 60 frames %lu texture uploads (%llu KB source), "
+			"peak %lu draws, longest frame %.2f ms",
 			device.frame, stats.draws / stats.presents, stats.immediate_draws / stats.presents, stats.clears / stats.presents,
 			stats.target_changes / stats.presents, stats.skipped_no_program, stats.skipped_no_target, stats.skipped_link,
-			stats.mirrored_bytes / stats.presents / 1024, stats.streamed_bytes / stats.presents / 1024);
+			stats.mirrored_bytes / stats.presents / 1024, stats.streamed_bytes / stats.presents / 1024,
+			stats.texture_uploads, stats.texture_source_bytes / 1024, stats.most_draws,
+			stats.longest_frame_ns / 1000000.0);
 		memset(&stats, 0, sizeof(stats));
 	}
 	platform_pump_events();
