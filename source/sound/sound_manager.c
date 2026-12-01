@@ -910,6 +910,7 @@ static struct sound_obstruction_cache_entry looping_sound_obstruction_cache[MAXI
 void sound_initialize_for_new_map(
 	void)
 {
+	sound_definitions_played_beyond_clear();
 	csmemset(sound_obstruction_cache, 0, sizeof(sound_obstruction_cache));
 	csmemset(looping_sound_obstruction_cache, 0, sizeof(looping_sound_obstruction_cache));
 
