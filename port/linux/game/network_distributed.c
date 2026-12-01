@@ -657,6 +657,25 @@ static struct
 	long corrections;
 } distributed_statistics;
 
+#define DIVERGENCE_APART_DISTANCE 0.0001f
+boolean network_test_host_diagnostics(void);
+static struct
+{
+	long samples;
+	long apart;
+	real total;
+	real largest;
+	/* the tick of the client's and of the host's last prediction taken */
+	long taken_time[MAXIMUM_TRACKED_PLAYERS];
+	long taken_host_time[MAXIMUM_TRACKED_PLAYERS];
+	/* where that prediction had the player, and where it left the host's */
+	real_point3d taken_position[MAXIMUM_TRACKED_PLAYERS];
+	real_point3d taken_host_position[MAXIMUM_TRACKED_PLAYERS];
+	/* the client's tick of the latest input the host has of each player
+	(what the host's tick ran it with) */
+	long input_time[MAXIMUM_TRACKED_PLAYERS];
+} distributed_divergence;
+
 /* ---------- shared (network_distributed.h) */
 
 void network_distributed_statistics(
@@ -673,6 +692,22 @@ void distributed_count_correction(
 	void)
 {
 	distributed_statistics.corrections++;
+}
+
+void network_distributed_divergence(
+	long *samples,
+	long *apart,
+	real *mean,
+	real *largest)
+{
+	*samples = distributed_divergence.samples;
+	*apart = distributed_divergence.apart;
+	*mean = distributed_divergence.samples ? distributed_divergence.total / (real)distributed_divergence.samples : 0.0f;
+	*largest = distributed_divergence.largest;
+	distributed_divergence.samples = 0;
+	distributed_divergence.apart = 0;
+	distributed_divergence.total = 0.0f;
+	distributed_divergence.largest = 0.0f;
 }
 
 boolean distributed_real_valid(
@@ -2181,6 +2216,29 @@ static void distributed_take_prediction(
 	real dy = state->position.y - object->object.position.y;
 	real dz = state->position.z - object->object.position.z;
 
+	if (network_test_host_diagnostics())
+	{
+		if (now > 0 && distributed_divergence.taken_host_time[player_index] == now - 1 &&
+			distributed_predictions[player_index].time != LONG_MIN &&
+			distributed_divergence.taken_time[player_index] == distributed_predictions[player_index].time - 1 &&
+			distributed_divergence.input_time[player_index] == distributed_predictions[player_index].time - 1)
+		{
+			real_point3d const *client_from = &distributed_divergence.taken_position[player_index];
+			real_point3d const *host_from = &distributed_divergence.taken_host_position[player_index];
+			real mx = (state->position.x - client_from->x) - (object->object.position.x - host_from->x);
+			real my = (state->position.y - client_from->y) - (object->object.position.y - host_from->y);
+			real mz = (state->position.z - client_from->z) - (object->object.position.z - host_from->z);
+			real distance = (real)sqrt(mx * mx + my * my + mz * mz);
+
+			distributed_divergence.samples++;
+			if (distance > DIVERGENCE_APART_DISTANCE)
+				distributed_divergence.apart++;
+			distributed_divergence.total += distance;
+			if (distance > distributed_divergence.largest)
+				distributed_divergence.largest = distance;
+		}
+		distributed_divergence.taken_host_time[player_index] = NONE;
+	}
 	if (!(dx * dx + dy * dy + dz * dz <= HOST_ACCEPT_TOLERANCE * HOST_ACCEPT_TOLERANCE))
 		return;
 	if (distributed_accepted[player_index].valid)
@@ -2219,6 +2277,13 @@ static void distributed_take_prediction(
 	{
 		distributed_predictions[player_index].taken_time = distributed_predictions[player_index].time;
 		distributed_predictions[player_index].taken_host_time = now;
+		if (network_test_host_diagnostics())
+		{
+			distributed_divergence.taken_time[player_index] = distributed_predictions[player_index].time;
+			distributed_divergence.taken_host_time[player_index] = now;
+			distributed_divergence.taken_position[player_index] = state->position;
+			distributed_divergence.taken_host_position[player_index] = object->object.position;
+		}
 		/* (a new anchor: the first, one a second on, or after a jump) */
 		if (!distributed_accepted[player_index].valid ||
 			now - distributed_accepted[player_index].host_time >= PREDICTION_ANCHOR_TICKS)
@@ -2495,6 +2560,16 @@ static void distributed_handle_inputs(
 		action.primary_trigger = PIN(action.primary_trigger, 0.0f, 1.0f);
 		update_server_handle_distributed_input(DATUM_INDEX_NEW(input->player_index, player->identifier), input->tick,
 			&action, input->control_flags, DISTRIBUTED_INPUT_HISTORY);
+		if (network_test_host_diagnostics())
+		{
+			long newest = distributed_divergence.input_time[input->player_index];
+
+			if (newest == NONE || input->tick > newest ||
+				(newest >= LONG_MIN + TICKS_PER_SECOND && input->tick < newest - TICKS_PER_SECOND))
+			{
+				distributed_divergence.input_time[input->player_index] = input->tick;
+			}
+		}
 		if (input->host_time != NONE && (host_time == NONE || input->host_time > host_time))
 			host_time = input->host_time;
 	}
@@ -3305,6 +3380,7 @@ void network_distributed_new_game(
 	csmemset(distributed_deaths, 0, sizeof(distributed_deaths));
 	csmemset(distributed_seat_disagreements, 0, sizeof(distributed_seat_disagreements));
 	csmemset(distributed_shield_histories, 0, sizeof(distributed_shield_histories));
+	csmemset(&distributed_divergence, 0, sizeof(distributed_divergence));
 	csmemset(distributed_predictions, 0, sizeof(distributed_predictions));
 	csmemset(distributed_accepted, 0, sizeof(distributed_accepted));
 	csmemset(distributed_host_speeds, 0, sizeof(distributed_host_speeds));
@@ -3343,6 +3419,9 @@ void network_distributed_new_game(
 	}
 	for (player_index = 0; player_index < MAXIMUM_TRACKED_PLAYERS; player_index++)
 	{
+		distributed_divergence.taken_host_time[player_index] = NONE;
+		distributed_divergence.taken_time[player_index] = NONE;
+		distributed_divergence.input_time[player_index] = NONE;
 		distributed_predictions[player_index].taken_host_time = NONE;
 		distributed_host_speeds[player_index].unit_index = NONE;
 		distributed_player_machines[player_index] = NONE;

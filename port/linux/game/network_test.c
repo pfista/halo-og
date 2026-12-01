@@ -76,6 +76,7 @@ void platform_log(char const *format, ...);
 /* damage.c's */
 void damage_kill_object_for_player(long object_index, long player_index);
 /* network_distributed.c's */
+void network_distributed_divergence(long *samples, long *apart, real *mean, real *largest);
 void network_distributed_statistics(long *sent, long *received, long *corrections);
 void network_distributed_item_statistics(long *creates, long *deletes, long *failures, long *removed);
 void network_damage_statistics(long *sent_reports, long *dealt_reports, long *rejected_reports, long *replayed_events);
@@ -144,6 +145,11 @@ static boolean network_test_variant(
 		snprintf(name, size, "%.*s", (int)length, variant);
 	}
 	return TRUE;
+}
+
+boolean network_test_host_diagnostics(void)
+{
+	return network_test.mode == _network_test_host;
 }
 
 static void network_test_read_settings(
@@ -300,6 +306,8 @@ static void network_test_log_players(
 	}
 	{
 		long sent, received, corrections;
+		long samples, apart;
+		real mean, largest;
 
 		struct object_iterator objects;
 		long ground_items = 0;
@@ -316,6 +324,7 @@ static void network_test_log_players(
 				ground_items++;
 			}
 		}
+		network_distributed_divergence(&samples, &apart, &mean, &largest);
 		network_distributed_statistics(&sent, &received, &corrections);
 		long creates, deletes, failures, removed;
 
@@ -331,7 +340,7 @@ static void network_test_log_players(
 
 		platform_log("network test: tick %ld%s | items %ld (+%ld -%ld !%ld x%ld) | %s to %ld | sent %ld received %ld corrected %ld"
 			" | hits %ld dealt %ld rejected %ld replayed %ld | local %ld camera (%.1f %.1f %.1f) respawn %ld"
-			" | variant_flags 0x%08lx team_view %d windows %d local_count %d view_target %ld",
+			" | variant_flags 0x%08lx team_view %d windows %d local_count %d view_target %ld | drift %ld %ld %.6f %.6f",
 			game_time_get(), line, ground_items, creates, deletes, failures, removed,
 			game_engine_can_score() ? "playing" : "game over",
 			game_engine_running() ? (long)game_engine_get_variant()->universal_variant.score_to_win : 0L,
@@ -343,7 +352,8 @@ static void network_test_log_players(
 			(unsigned long)game_engine_get_variant()->universal_variant.flags,
 			(int)teammate_view_variant_enabled(game_engine_get_variant()), (int)main_get_window_count(),
 			(int)local_player_count(),
-			teammate_player_index == NONE ? -1L : (long)DATUM_INDEX_TO_ABSOLUTE_INDEX(teammate_player_index));
+			teammate_player_index == NONE ? -1L : (long)DATUM_INDEX_TO_ABSOLUTE_INDEX(teammate_player_index),
+			samples, apart, mean, largest);
 	}
 }
 
