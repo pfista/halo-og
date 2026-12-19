@@ -163,6 +163,9 @@ static real interpolation_fraction = 1.0f;
 static unsigned long interpolation_rendered_tick;
 static boolean interpolation_rendered_tick_valid;
 static boolean interpolation_current_tick;
+static unsigned long interpolation_blended_tick;
+static real interpolation_blended_fraction;
+static boolean interpolation_blended_valid;
 /* (defined with the camera, below; render_interpolation_reset clears it) */
 static int direct_camera_enabled;
 
@@ -595,6 +598,7 @@ void render_interpolation_reset(void)
 	interpolation_cut_pending = FALSE;
 	interpolation_rendered_tick_valid = FALSE;
 	interpolation_current_tick = FALSE;
+	interpolation_blended_valid = FALSE;
 	interpolation_fraction = 1.0f;
 	/* (Video, Accept: the next frame reads Direct Camera again) */
 	direct_camera_enabled = -1;
@@ -617,13 +621,13 @@ void render_interpolation_reset(void)
 void render_interpolation_frame_begin(void)
 {
 	boolean enabled = halo_interpolation_enabled();
+	real fraction;
 
 	if (!enabled && interpolation_rendered_tick_valid)
 		render_interpolation_reset();
 	/* Snapshots must read raw nodes, including when enabling without a tick. */
 	interpolation_rendering = FALSE;
-	interpolation_frame++;
-	interpolation_fraction = game_time_get_tick_fraction();
+	fraction = game_time_get_tick_fraction();
 	if (enabled)
 	{
 		if (!interpolation_rendered_tick_valid)
@@ -644,7 +648,25 @@ void render_interpolation_frame_begin(void)
 		interpolation_rendered_tick = interpolation_tick;
 		interpolation_rendered_tick_valid = TRUE;
 		if (interpolation_current_tick)
-			interpolation_fraction = 1.0f;
+			fraction = 1.0f;
+	}
+	interpolation_fraction = fraction;
+	/* game_time_update() enters interpolation for game_frame() and main_loop()
+	re-enters it for main_game_render() at the same tick and fraction (with
+	director_update/observer_update reading raw poses in between). Keep the
+	frame stamp when neither tick nor fraction changed so objects blended in
+	game_frame() are not invalidated and recomputed a second time. */
+	if (!enabled || !interpolation_blended_valid ||
+		interpolation_blended_tick != interpolation_tick ||
+		interpolation_blended_fraction != interpolation_fraction)
+	{
+		if (interpolation_frame >= 0x7fffffff)
+			interpolation_frame = 0;
+		else
+			interpolation_frame++;
+		interpolation_blended_tick = interpolation_tick;
+		interpolation_blended_fraction = interpolation_fraction;
+		interpolation_blended_valid = enabled;
 	}
 	interpolation_rendering = enabled;
 }

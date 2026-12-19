@@ -8,6 +8,9 @@ Xbox memory window uses. Also the process start-up the Windows build needs.
 */
 
 #include <windows.h>
+#if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
+#include <immintrin.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -367,25 +370,117 @@ int nanosleep(const struct timespec *duration, struct timespec *remaining)
 	return 0;
 }
 
+typedef HANDLE (WINAPI *create_waitable_timer_ex_proc)(
+	LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+#define CLOCK_NANOSLEEP_SPIN_TAIL_NS 200000LL
+
+static INIT_ONCE high_res_timer_once = INIT_ONCE_STATIC_INIT;
+static DWORD high_res_timer_slot = FLS_OUT_OF_INDEXES;
+static create_waitable_timer_ex_proc create_waitable_timer_ex;
+
+static VOID WINAPI high_res_timer_cleanup(PVOID value)
+{
+	HANDLE timer = (HANDLE)value;
+
+	if (timer && timer != INVALID_HANDLE_VALUE)
+		CloseHandle(timer);
+}
+
+static BOOL CALLBACK high_res_timer_init(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+	(void)once;
+	(void)parameter;
+	(void)context;
+	create_waitable_timer_ex = (create_waitable_timer_ex_proc)(void *)GetProcAddress(
+		GetModuleHandleW(L"kernel32.dll"), "CreateWaitableTimerExW");
+	if (create_waitable_timer_ex)
+		high_res_timer_slot = FlsAlloc(high_res_timer_cleanup);
+	return TRUE;
+}
+
+static HANDLE thread_high_res_timer(void)
+{
+	HANDLE timer;
+
+	InitOnceExecuteOnce(&high_res_timer_once, high_res_timer_init, NULL, NULL);
+	if (high_res_timer_slot == FLS_OUT_OF_INDEXES || !create_waitable_timer_ex)
+		return NULL;
+	timer = (HANDLE)FlsGetValue(high_res_timer_slot);
+	if (timer)
+		return timer == INVALID_HANDLE_VALUE ? NULL : timer;
+
+	timer = create_waitable_timer_ex(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+		TIMER_MODIFY_STATE | SYNCHRONIZE);
+	if (!timer)
+	{
+		FlsSetValue(high_res_timer_slot, INVALID_HANDLE_VALUE);
+		return NULL;
+	}
+	if (!FlsSetValue(high_res_timer_slot, timer))
+	{
+		CloseHandle(timer);
+		return NULL;
+	}
+	return timer;
+}
+
+static void clock_nanosleep_pause(void)
+{
+#if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
+	_mm_pause();
+#else
+	YieldProcessor();
+#endif
+}
+
 int clock_nanosleep(clockid_t clock, int flags, const struct timespec *time, struct timespec *remaining)
 {
 	struct timespec now;
 	long long nanoseconds;
+	HANDLE timer;
 
 	if (!(flags & TIMER_ABSTIME))
 		return nanosleep(time, remaining);
-	/* sleep until about a millisecond before the deadline (Sleep rounds
-	up to the timer period), then yield until it passes */
+	timer = thread_high_res_timer();
+	/* Sleep with a high-resolution waitable timer (Windows 10 1803+) until
+	~0.2 ms before the deadline, falling back to Sleep() on older Windows,
+	then spin only the final ~0.2 ms tail with _mm_pause(). */
 	for (;;)
 	{
 		clock_gettime(clock, &now);
 		nanoseconds = ((long long)time->tv_sec - now.tv_sec) * 1000000000LL + (time->tv_nsec - now.tv_nsec);
 		if (nanoseconds <= 0)
 			return 0;
-		if (nanoseconds > 2000000)
-			Sleep((DWORD)(nanoseconds / 1000000 - 1));
-		else
+		if (nanoseconds > CLOCK_NANOSLEEP_SPIN_TAIL_NS)
+		{
+			if (timer)
+			{
+				LARGE_INTEGER due_time;
+				long long wait_100ns = (nanoseconds - CLOCK_NANOSLEEP_SPIN_TAIL_NS + 99LL) / 100LL;
+
+				due_time.QuadPart = -wait_100ns;
+				if (SetWaitableTimer(timer, &due_time, 0, NULL, NULL, FALSE))
+				{
+					WaitForSingleObject(timer, INFINITE);
+					continue;
+				}
+			}
+			if (nanoseconds > 2000000LL)
+			{
+				long long milliseconds = nanoseconds / 1000000LL - 1;
+
+				Sleep(milliseconds > 0x7fffffff ? 0x7fffffff : (DWORD)milliseconds);
+				continue;
+			}
 			SwitchToThread();
+			continue;
+		}
+		clock_nanosleep_pause();
 	}
 }
 

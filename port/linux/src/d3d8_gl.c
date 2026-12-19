@@ -1014,6 +1014,29 @@ static volatile unsigned int flip_count;
 static unsigned long pending_flips;
 static BOOL vertical_blank_thread_started = FALSE;
 
+static void vertical_blank_next_deadline(struct timespec *next, const struct timespec *now)
+{
+	next->tv_nsec += VERTICAL_BLANK_NANOSECONDS;
+	if (next->tv_nsec >= 1000000000L)
+	{
+		next->tv_nsec -= 1000000000L;
+		next->tv_sec++;
+	}
+	/* After system sleep or app backgrounding, reset to the next interval
+	from now instead of spinning through missed 60 Hz deadlines. */
+	if (next->tv_sec < now->tv_sec ||
+		(next->tv_sec == now->tv_sec && next->tv_nsec < now->tv_nsec))
+	{
+		*next = *now;
+		next->tv_nsec += VERTICAL_BLANK_NANOSECONDS;
+		if (next->tv_nsec >= 1000000000L)
+		{
+			next->tv_nsec -= 1000000000L;
+			next->tv_sec++;
+		}
+	}
+}
+
 static void *vertical_blank_thread(void *unused)
 {
 	struct timespec next;
@@ -1023,14 +1046,15 @@ static void *vertical_blank_thread(void *unused)
 	for (;;)
 	{
 		D3DCALLBACK callback;
+		struct timespec now;
+		int status;
 
-		next.tv_nsec += VERTICAL_BLANK_NANOSECONDS;
-		if (next.tv_nsec >= 1000000000L)
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		vertical_blank_next_deadline(&next, &now);
+		do
 		{
-			next.tv_nsec -= 1000000000L;
-			next.tv_sec++;
-		}
-		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+			status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+		} while (status == EINTR);
 
 		pthread_mutex_lock(&vertical_blank_lock);
 		vertical_blank_count++;

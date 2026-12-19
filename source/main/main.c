@@ -2356,11 +2356,14 @@ static void main_exit(
 	return;
 }
 
+static LARGE_INTEGER unthrottled_previous_counter;
+
 static void main_reset_time(
 	void)
 {
 	main_globals.frame_start_milliseconds = system_milliseconds();
 	main_globals.rasterizer_target_index = rasterizer_globals.vertical_blank_index;
+	unthrottled_previous_counter.QuadPart = 0;
 	return;
 }
 
@@ -2377,19 +2380,18 @@ the frame is timed with the performance counter. */
 static void main_update_time_unthrottled(
 	void)
 {
-	static LARGE_INTEGER previous_counter;
 	LARGE_INTEGER counter;
 	LARGE_INTEGER frequency;
 	real seconds_elapsed = 0.0f;
 
 	QueryPerformanceCounter(&counter);
 	QueryPerformanceFrequency(&frequency);
-	if (previous_counter.QuadPart && frequency.QuadPart)
+	if (unthrottled_previous_counter.QuadPart && frequency.QuadPart)
 	{
-		seconds_elapsed = (real)((double)(counter.QuadPart - previous_counter.QuadPart) /
+		seconds_elapsed = (real)((double)(counter.QuadPart - unthrottled_previous_counter.QuadPart) /
 			(double)frequency.QuadPart);
 	}
-	previous_counter = counter;
+	unthrottled_previous_counter = counter;
 
 	if (main_globals.movie)
 	{
@@ -2434,6 +2436,7 @@ static void main_update_time(
 		main_update_time_unthrottled();
 		return;
 	}
+	unthrottled_previous_counter.QuadPart = 0;
 	end_milliseconds = system_milliseconds();
 	minimum_target_index = MAX(
 		main_globals.rasterizer_target_index,
