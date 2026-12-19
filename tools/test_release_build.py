@@ -206,6 +206,142 @@ class ReleaseBuildTests(unittest.TestCase):
                 with self.subTest(release=release):
                     self._compile_and_run(tmp, f"mem_{'rel' if release else 'dbg'}", MEMORY_TEST_C, release)
 
+    def test_profile_idle_latch_and_first_active_frame(self):
+        profile_test_c = r"""
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+typedef unsigned char boolean;
+typedef unsigned char byte;
+typedef float real;
+#define __int64 long long
+typedef union { long long QuadPart; } LARGE_INTEGER;
+#define TRUE 1
+#define FALSE 0
+#define NONE (-1)
+#define MAXIMUM_WINDOWS 4
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MATCH_FILE(f) (f)
+#define MATCH_LINE(l) (l)
+#define _vsnprintf vsnprintf
+#define _snprintf snprintf
+#define _stricmp strcasecmp
+static short local_player_count(void) { return 1; }
+
+static int qpc_calls;
+static void QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1000000; }
+static void QueryPerformanceCounter(LARGE_INTEGER *t) { t->QuadPart = ++qpc_calls * 1000; }
+
+struct { long frame_index; } render;
+struct { __int64 vertical_blank_index; } rasterizer_globals;
+boolean global_frame_rate_throttle = FALSE;
+boolean profile_graph = FALSE;
+static void console_printf(boolean clear, const char *fmt, ...) { (void)clear; (void)fmt; }
+static void *csmemset(void *p, long c, unsigned long n) { return memset(p, (int)c, n); }
+static void *csmemcpy(void *d, const void *s, unsigned long n) { return memcpy(d, s, n); }
+static long csstrcmp(const char *a, const char *b) { return strcmp(a, b); }
+static unsigned long csstrlen(const char *s) { return (unsigned long)strlen(s); }
+static char *csstrcpy(char *d, const char *s) { return strcpy(d, s); }
+static char *csstrncat(char *a, const char *b, unsigned long n) { return strncat(a, b, n); }
+static void display_assert(char *i, char *f, long l, boolean fatal) { (void)i; (void)f; (void)l; (void)fatal; abort(); }
+static void system_exit(long code) { (void)code; abort(); }
+static void halt_and_catch_fire(void) { abort(); }
+#ifdef HALO_RELEASE
+static void release_assert_failed(char const *i, char const *f, long l, boolean fatal) {
+    (void)i; (void)f; (void)l; (void)fatal; abort();
+}
+#endif
+
+#include "cseries_assert_host.h"
+#include "profile_host.h"
+#include "profile_host.c"
+
+int main(void) {
+    static struct profile_section test_section = { "test", NONE, TRUE, NONE };
+
+    profile_initialize();
+    profile_global_enable = FALSE;
+    qpc_calls = 0;
+
+    /* Idle frame: zero QPC calls and initialization_pending clears. */
+    profile_frame_start();
+    profile_tick_start();
+    profile_tick_end();
+    profile_render_start();
+    profile_render_window_start(TRUE);
+    profile_texture_start();
+    profile_texture_end();
+    /* Mid-frame flag flip must not fire texture timers on an idle frame. */
+    profile_graph = TRUE;
+    profile_texture_start();
+    profile_texture_end();
+    profile_graph = FALSE;
+    profile_render_window_end();
+    profile_render_end();
+    profile_idle_start();
+    profile_idle_end();
+    profile_frame_end();
+
+    assert(qpc_calls == 0);
+    assert(!profile_globals.initialization_pending);
+
+    /* First active frame: enter/exit registers section and balances stack_depth to 0. */
+    profile_global_enable = TRUE;
+    profile_frame_start();
+    profile_tick_start();
+    profile_enter(test_section);
+    profile_exit(test_section);
+    profile_tick_end();
+    profile_render_start();
+    profile_render_window_start(TRUE);
+    profile_texture_start();
+    profile_texture_end();
+    profile_render_window_end();
+    profile_render_end();
+    profile_frame_end();
+
+    assert(profile_globals.section_count == 1);
+    assert(profile_globals.stack_depth == 0);
+    assert(qpc_calls > 0);
+
+    /* Symmetric profile_timebase_ticks == TRUE idle path clears initialization_pending with zero QPC calls. */
+    profile_initialize();
+    profile_global_enable = FALSE;
+    profile_timebase_ticks = TRUE;
+    qpc_calls = 0;
+    profile_frame_start();
+    profile_tick_start();
+    profile_tick_end();
+    profile_frame_end();
+    assert(qpc_calls == 0);
+    assert(!profile_globals.initialization_pending);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="halo-release-profile-") as directory:
+            tmp = Path(directory)
+            cseries_h = (ROOT / "source/cseries/cseries.h").read_text(encoding="utf-8")
+            assert_section = cseries_h[
+                cseries_h.index("#ifdef HALO_RELEASE"):cseries_h.index("#define match_dassert(")
+            ]
+            (tmp / "cseries_assert_host.h").write_text(assert_section + "\n", encoding="utf-8")
+            profile_h = (ROOT / "source/cseries/profile.h").read_text(encoding="utf-8")
+            profile_h = re.sub(r"typedef char \w+_assert\[[^\]]*\];", "", profile_h, flags=re.S)
+            (tmp / "profile_host.h").write_text(profile_h, encoding="utf-8")
+            profile_c = (ROOT / "source/cseries/profile.c").read_text(encoding="utf-8")
+            profile_c = re.sub(r'#include\s+[<"][^>"]+[>"]\n', "", profile_c)
+            profile_c = re.sub(r"typedef char \w+_assert\[[^\]]*\];", "", profile_c, flags=re.S)
+            (tmp / "profile_host.c").write_text(profile_c, encoding="utf-8")
+
+            for release in (True, False):
+                with self.subTest(release=release):
+                    self._compile_and_run(tmp, f"prof_{'rel' if release else 'dbg'}", profile_test_c, release)
+
 
 if __name__ == "__main__":
     unittest.main()
