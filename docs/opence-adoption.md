@@ -17,7 +17,7 @@ each batch stands. Per-commit decisions are in
 | Picture defaults | A new installation uses the display's resolution, Upres assets and Smooth Motion. The original Xbox picture stays selectable. |
 | Player cap | A host admits 32 players. |
 | MCC maps | Fix Halo OG's own converter so converted maps are correct, then add self-service import. OpenCE's runtime loader is not ported. |
-| Licence | Take code from OpenCE's CC0-era commits first. Changing Halo OG to AGPL, which opens the rest, is a later change of its own. |
+| Licence | Adopted AGPL-3.0-or-later on December 1, 2026 (`29118390a`) after taking the wanted CC0-era commits in 0.7.1. |
 | Non-original weapons | The Sentinel Beam is the only exception to "Halo 1 weapons only". |
 
 ## Rules for taking a change
@@ -32,8 +32,8 @@ tests. Review each change on its own and never merge wholesale.
 4. **Its licence era is stated.** OpenCE is CC0 up to commit `4b09168e`
    (October 19, 2026) and AGPL-3.0-or-later from it. Check with
    `git merge-base --is-ancestor <commit> 4b09168e && echo CC0 || echo AGPL`.
-   Until Halo OG's licence changes, AGPL-era code is described and written
-   fresh, or waits.
+   Halo OG has used AGPL-3.0-or-later since `29118390a` (December 1, 2026);
+   recording each adopted commit's licence era remains required for provenance.
 
 OpenCE changes no file under `port/macos` or `port/ios`, so it cannot overwrite
 the Metal renderer. The exposure is narrower:
@@ -308,6 +308,17 @@ audio mixer with a limiter and a cleaner resampler, room reverb and wall
 muffling as settings that default to off (`audio.reverb`, `audio.muffling`),
 and a Resolution setting on iPhone. [Xbox fidelity](xbox-fidelity.md) lists
 every one with its commit.
+
+Done in December 2026:
+
+- **v0.7.2 (December 1, `29118390a..b8bf0e42a`):** Transitioned Halo OG to
+  AGPL-3.0-or-later and selectively ported 127 AGPL-era fixes across gameplay,
+  audio, Smooth Motion, HUD, networking, Android, and rendering
+  (`research/opence-post-licence-2026-12-01/README.md`).
+- **December 18–19 selective Tier 1 & Tier 2 passes:** Ported eight core bug
+  fixes (`744fd1cd0..066244a37`) and seven performance/platform fixes
+  (`d2cc178bf..cfe145c6b`), including `-DHALO_RELEASE` by default on Mac and
+  iOS. See [Xbox fidelity](xbox-fidelity.md#selective-tier-1-upstream-bug-fixes-december-18-2026).
 
 Still open: menu rows for Detail Distance and the three mixer settings (the
 Video page is full on every desktop, so they wait for the Advanced page).

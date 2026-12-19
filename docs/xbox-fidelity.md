@@ -500,6 +500,17 @@ opened on a macOS 26 machine, a campaign played through, a listen to the new
 mixer by ear, a match between machines on two networks, and a comparison
 with an Xbox.
 
+### Post-licence adoption for 0.7.2 (December 1, 2026)
+
+Halo OG transitioned to AGPL-3.0-or-later in `29118390a`, followed by the
+December 1 adoption batch (`29118390a..b8bf0e42a`, tagged `v0.7.2`), which
+audited the union of OpenCE `main` (`d3c46cb50`) and `testing` (`b36c7ac3b`)
+after `4b09168e` and ported 127 selected AGPL-era fixes across gameplay, audio,
+Smooth Motion, HUD, networking, Android, and rendering while excluding 453
+non-OG commits (menus, online co-op, bots, directory services, non-OG rendering
+features). See `research/opence-post-licence-2026-12-01/README.md` for the
+per-commit audit ledger.
+
 ### Selective Tier 1 upstream bug fixes (December 18, 2026)
 
 Reviewed `upstream/main` at `1d9600b96` (December 18, 2026) against Halo OG's
@@ -541,6 +552,59 @@ Validation on December 18 on branch `pfista/review-opence-upstream-fixes`
 Not tested in this pass: live builds or runs on Windows, Linux, Android, or
 iOS; live macOS app launch/playtest of reversing vehicle headlights, controller
 hot-unplug, or campaign save browsing; and retail Xbox comparisons.
+
+### Selective Tier 2 performance and platform fixes (December 19, 2026)
+
+Continued selective adoption from `upstream/main` (`1d9600b96`, December 18,
+2026), focusing on low-risk release-build performance, OpenGL particle fragment
+work, Android driver/display fixes, and Windows test-harness hygiene while
+preserving Xbox visuals, gameplay, and the 260-byte native Metal pixel-shader
+key ABI.
+
+| Area | Upstream | Licence era | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Release build debug heap bypass | `d48272bcd` | AGPL | `d2cc178bf` | Adapted | Under `HALO_RELEASE`, forward `debug_malloc`/`debug_realloc`/`debug_free` straight to `system_malloc`/`system_realloc`/`system_free` (preserving zero-fill on alloc and zero-size-to-free on realloc) instead of maintaining the debug tracking linked list, guard bands, and canary fills. |
+| Idle frame profiler short-circuit | `84e059828` | AGPL | `e8a7bc978` | Adopted | Return early in `profile_frame_begin`/`profile_frame_end` while profiling is inactive (`!profiling_enabled && !profiling_active`) instead of running a full section sweep every frame. |
+| Mac & iOS release guest builds | — | Halo OG | `ccf7f8cff` | Written | Pass `--release` (`-DHALO_RELEASE`) by default in `tools/macos_build.py` and `tools/ios_build.py` (with `--debug-guest` opt-out) so Apple builds receive the same release fast paths as Windows, Linux, and Android release builds. |
+| OpenGL black additive z-sprite discard | `c69962708` | AGPL | `f6a0ea3b5` | Adapted | For RGB-only additive z-sprite draws using the stock 1- or 2-stage particle tint on OpenGL/GLES, take `dFdx`/`dFdy` before discarding `t0.rgb == vec3(0.0)` and sample `tex1` with `textureGrad`. Packed into bit 1 of `coverage_alpha` (`XGPU_PS_ADDITIVE_ZSPRITE_BIT`) after `metal_capture_draw()` to keep `sizeof(struct nv2a_pixel_shader_key) == 260`, restricted to GLSL/GLES (`language != _shader_msl`), and additionally guarded on `!key->border_axes[1]` and `!debug.gpu_debug_texture0`. |
+| Android Tegra GLES vertex negation | `8f7ce7315` | AGPL | `fe38a967d` | Adapted | Under `#ifdef HALO_ANDROID` and `!metal` in `nv2a_vsh.c`, emit negated vertex operands as `(vec4(0.0) - operand)` so Nvidia Shield TV / Tegra GLES drivers do not drop unary minus on swizzled skinning weights (`-v6.xxxx`). Desktop GLSL and native Metal MSL remain unchanged. (`android_chip.c` is absent locally.) |
+| Android pre-15 system bars & cutout | `608412016`, `f05757209` | AGPL | `0211cd8fb` | Adopted | Call `setAttributes()` after updating `layoutInDisplayCutoutMode` and hide system bars via `WindowInsetsController` (plus legacy immersive flags) in `HaloActivity.onCreate` and `onWindowFocusChanged`. |
+| Windows C harness executable naming | `7c18219e4` | AGPL | `cfe145c6b` | Adopted | Name compiled C harness binaries `case.exe`/`case` in `tools/harness/__init__.py` so test names containing `update`, `setup`, or `install` do not trigger Windows UAC elevation. |
+
+Deferred or excluded from this Tier 2 pass:
+
+- `f21ec642c` (drop `source/memory/zlib/`): **Excluded** — Halo OG actively uses `source/memory/zlib/zlib.h` in `expanded_cache.c`, `hud_hires.c`, and `update_install.c`.
+- `03aa35e14`, `254fe4127` (batch desktop GL lens-flare visibility draws): **Deferred** — depends on OpenCE's fenced GPU visibility readback rewrite, which Halo OG does not use (`halo_flare_visibility.h`).
+- `a3277d94d` (fewer draws and GL calls, ~890 lines across `d3d8_gl.c`, decals, widgets, and structure render): **Deferred** — requires a dedicated Metal + GL pass and visual verification.
+- `21fcf49c7`, `6d4b02e14` (Android physical mouse capture): **Deferred** — Halo OG's plain Android build does not include menu pointer release (`platform_ui_pointer_set_active` / `touch_input.c`), so startup capture would trap cursors.
+- `c2b8f4efa` (Android `clock_gettime` via bionic vDSO): **Deferred** — upstream carries an unmerged `revert-833-pr/clock-gettime` branch and Android hardware testing is unavailable here.
+
+Validation on December 19 on branch `pfista/tier2-perf-platform` (Apple Silicon
+Mac, local and unreleased):
+
+- **Targeted fixtures:** `tools/test_release_build.py` (ASan+UBSan debug & release
+  subtests for `debug_memory.c` and `profile.c`),
+  `tools/test_additive_zsprite_shader.py` (ASan+UBSan desktop GLSL, Android GLES,
+  19 fallback guards, ABI layout, and unchanged Metal MSL),
+  `tools/test_metal_vertex_shader.py` (10/10 including native Metal compile,
+  golden GLSL digests, and Android GLES subtraction negation),
+  `tools/test_metal_pixel_shader.py` (15/15), `tools/test_metal_native_draw_state.py`
+  (30/30 non-capture checks; 231 capture-gated subtests skipped without local
+  captures), `tools/test_macos_renderer_build.py` (4/4),
+  `tools/test_macos_service_imports.py` (2/2), `tools/test_linux_link_check.py`,
+  and `tools.harness` execution on `fmod_fraction` (`case`).
+- **Native builds and compile checks:** full native Metal Mac guest + host build
+  with `-DHALO_RELEASE` (`tools/macos_build.py --build-only`, 1,468 guest steps +
+  host link), `tools/test_macos_runtime.py --standalone` pass against the newly
+  built release guest, Android GLES + `-DHALO_RELEASE` compile checks on
+  `d3d8_gl.o`, `nv2a_psh.o`, `nv2a_vsh.o`, `debug_memory.o`, and `profile.o`,
+  and local `/Applications/Halo OG.app` install verified with `codesign --verify --deep --strict`,
+  `BuildInfo.txt`, and `GameDataPath.txt`.
+
+Not tested in this pass: live builds or runs on Windows, Linux, Android (including
+`HaloActivity.java` Gradle compilation and Tegra/pre-15 device checks), or iOS;
+live in-game Metal/GL visual verification of additive z-sprite particles; and
+retail Xbox comparisons.
 
 ## Desktop OpenGL lens flare visibility
 
