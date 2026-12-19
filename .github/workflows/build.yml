@@ -237,7 +237,12 @@ jobs:
     # - test_testing_release, test_release_changelog,
     #   test_macos_release_publish: that a release is assembled only from
     #   main's own successful builds, and the Mac update feed is never
-    #   advanced early.
+    #   advanced early;
+    # - test_vision_guardrails, test_release_build, test_additive_zsprite_shader,
+    #   test_metal_pixel_shader, test_metal_vertex_shader,
+    #   test_macos_renderer_build, test_linux_link_check: stock Xbox defaults,
+    #   excluded OpenCE scope, HALO_RELEASE parity, 260-byte Metal shader ABI,
+    #   shader emitters, and zero weak-fallback symbol overlaps.
     # Arch Linux for the same clang as the Linux build.
     runs-on: ubuntu-24.04
     container: archlinux:latest
@@ -248,12 +253,15 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Network protocol, updates, saves and release tooling
+      - name: Network protocol, updates, saves, release tooling and vision guardrails
         run: >-
           python -m unittest tools.test_network_v11
           tools.test_release_discovery tools.test_desktop_update_records tools.test_update_install
           tools.test_save_migration
           tools.test_testing_release tools.test_release_changelog tools.test_macos_release_publish
+          tools.test_vision_guardrails tools.test_release_build tools.test_additive_zsprite_shader
+          tools.test_metal_pixel_shader tools.test_metal_vertex_shader
+          tools.test_macos_renderer_build tools.test_linux_link_check
 
   checks-windows:
     # The two of those with code of Windows' own: the update notice and the

@@ -15,6 +15,8 @@ LLVM_BIN = Path(os.environ.get("HALO_MACOS_LLVM_BIN", "/opt/homebrew/opt/llvm@22
 def find_elf_toolchain():
     clang = str(LLVM_BIN / "clang") if (LLVM_BIN / "clang").is_file() else shutil.which("clang")
     nm = str(LLVM_BIN / "llvm-nm") if (LLVM_BIN / "llvm-nm").is_file() else shutil.which("llvm-nm")
+    if not nm and sys.platform.startswith("linux"):
+        nm = shutil.which("nm")
     return clang, nm
 
 
