@@ -89,11 +89,10 @@ class VertexEmitterTests(unittest.TestCase):
     def test_glsl_output_is_unchanged(self):
         # Golden digests of the GLSL emitter for all MAC/ILU pairs, masks,
         # relative constants, packed inputs and RCC r12. Recorded again when
-        # OpenGL began to keep the clip position on desktop too and to send a
-        # vertex with no w behind the camera (test_opengl_position below).
+        # nv2a_lit guarded pow(0.0, <=0.0) against NaN/Inf.
         expected = {
-            False: 'c531162c2f0c37ea3e2189a4a3b67de6005691bb7350eb2737ae5d45a77f491a',
-            True: '9a1ed90453bbd6acc1db5a9d002c99a88571807f620f7c230b011ad44a37239b',
+            False: 'dc05b20cc70e3a51f374c5bd090f7baa9fd2a210fb24b08d347ed19869f9c418',
+            True: '0c95e9e86e0454d9a0d7d160a55dc3f33e58dd633042eae28f1f88b170a46673',
         }
         for android, digest in expected.items():
             with self.subTest(android=android):
@@ -121,8 +120,11 @@ class VertexEmitterTests(unittest.TestCase):
                 plain = self.translate(instruction(), metal=False, android=android)
                 self.assertNotIn('clip_captured = true;', plain)
                 self.assertIn('gl_Position = position;', plain)
-        # Metal already kept the clip position and is left as it was.
-        self.assertNotIn('abs(position.w)', self.translate(converting))
+        # Metal also guards zero or non-finite clip w behind the camera so
+        # degenerate vertices cannot collapse onto the screen center.
+        msl = self.translate(converting)
+        self.assertIn('if (!(isfinite(output.position.w) && abs(output.position.w) > 0.0))', msl)
+        self.assertIn('output.position = vec4(0.0, 0.0, 0.0, -1.0);', msl)
 
     @unittest.skipUnless(shutil.which('glslangValidator'), 'glslangValidator is required')
     def test_opengl_output_is_valid_glsl(self):

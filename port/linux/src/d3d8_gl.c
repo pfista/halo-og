@@ -3163,7 +3163,7 @@ static void bind_textures(struct nv2a_pixel_shader_key *key, float texture_scale
 		texture_scale[stage][2] = texture_scale[stage][3] = 1.0f;
 		texture_lod_bias[stage] = effective_texture_lod_bias(FALSE,
 			D3D__TextureState[stage][D3DTSS_MIPMAPLODBIAS]);
-		if (!texture || !texture->Data || mode == 0 || mode == 0x04 || mode == 0x05 || mode == 0x11)
+		if (!texture || !texture->Data || mode == 0 || mode == 0x04 || mode == 0x05 || mode == 0x0a || mode == 0x11)
 		{
 			gl_targets[stage] = GL_TEXTURE_2D;
 			gl_textures[stage] = 0;

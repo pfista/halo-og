@@ -635,10 +635,16 @@ static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader
 				" replacement_depth > u.depth_clip_max) discard_fragment();\n", stage - 1, stage);
 		else if (stage > 0)
 		{
-			/* Z-sprite depth is the ratio of the two dots in 24-bit window-depth units. */
+			/* Z-sprite depth is the ratio of the two dots in 24-bit window-depth units.
+			Match Xbox/Metal by discarding behind-camera, behind-near, past-far, and
+			non-finite fragments instead of clamping them into [0, 1]. */
 			xgpu_text_append(text,
-				"\tgl_FragDepth = dot%d > 0.0 ? clamp((dot%d / dot%d) / 16777215.0, 0.0, 1.0) : 1.0;\n",
-				stage, stage - 1, stage);
+				"\t{\n"
+				"\t\tfloat dot_z = dot%d > 0.0 ? (dot%d / dot%d) / 16777215.0 : -1.0;\n"
+				"\t\tif (!(dot_z >= 0.0 && dot_z <= 1.0)) discard;\n"
+				"\t\tgl_FragDepth = clamp((dot%d / dot%d) / 16777215.0, 0.0, 1.0);\n"
+				"\t}\n",
+				stage, stage - 1, stage, stage - 1, stage);
 		}
 		break;
 	case _mode_dot_reflect_diffuse:
@@ -696,8 +702,7 @@ static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader
 	}
 
 	/* channels the application marked signed (D3DTSS_COLORSIGN) */
-	if (key->color_sign[stage] && mode != _mode_none &&
-		(language == _shader_glsl || mode_samples_texture(mode)))
+	if (key->color_sign[stage] && mode_samples_texture(mode))
 	{
 		static const char channels[] = "argb";
 		int bit;
@@ -708,8 +713,7 @@ static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader
 				xgpu_text_append(text, "\tt%d.%c = signed_byte(t%d.%c);\n", stage, channels[bit], stage, channels[bit]);
 		}
 	}
-	if (key->alpha_kill[stage] && mode != _mode_none &&
-		(language == _shader_glsl || mode_samples_texture(mode)))
+	if (key->alpha_kill[stage] && mode_samples_texture(mode))
 		xgpu_text_append(text, "\tif (t%d.a == 0.0) %s;\n", stage, discard_statement(language));
 }
 

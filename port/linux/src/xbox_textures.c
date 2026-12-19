@@ -20,9 +20,9 @@ void xgpu_gl_note_texture_upload(unsigned long source_bytes);
 #include "hud_hires.h"
 #include "text_hires.h"
 #include "port_config.h"
+#include <SDL3/SDL.h>
 #endif
 
-#include <SDL3/SDL.h>
 #include <stdio.h>
 #if defined(HALO_ANDROID) && !defined(HALO_MACOS_NATIVE_METAL)
 #define GL_BGRA GL_RGBA
@@ -317,20 +317,47 @@ static unsigned long yuv_to_argb(long y, long u, long v)
 		clamp_byte((298 * c + 516 * d + 128) >> 8));
 }
 
+static unsigned long read_u16_le(const unsigned char *source)
+{
+	return source[0] | ((unsigned long)source[1] << 8);
+}
+
+static unsigned long read_u32_le(const unsigned char *source)
+{
+	return read_u16_le(source) | ((unsigned long)source[2] << 16) | ((unsigned long)source[3] << 24);
+}
+
 static unsigned long convert_texel(unsigned char kind, const unsigned char *source, const D3DCOLOR *palette,
 	unsigned long x, const unsigned char *row)
 {
-	unsigned long v16 = source[0] | ((unsigned long)source[1] << 8);
-	unsigned long v32 = v16 | ((unsigned long)source[2] << 16) | ((unsigned long)source[3] << 24);
-
 	switch (kind)
 	{
-	case _texel_a8r8g8b8: return v32;
-	case _texel_x8r8g8b8: return v32 | 0xff000000UL;
-	case _texel_r5g6b5: return argb(255, expand5(v16 >> 11), expand6((v16 >> 5) & 0x3f), expand5(v16 & 0x1f));
-	case _texel_a1r5g5b5: return argb((v16 & 0x8000) ? 255 : 0, expand5((v16 >> 10) & 0x1f), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
-	case _texel_x1r5g5b5: return argb(255, expand5((v16 >> 10) & 0x1f), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
-	case _texel_a4r4g4b4: return argb(expand4(v16 >> 12), expand4((v16 >> 8) & 0xf), expand4((v16 >> 4) & 0xf), expand4(v16 & 0xf));
+	case _texel_a8r8g8b8: return read_u32_le(source);
+	case _texel_x8r8g8b8: return read_u32_le(source) | 0xff000000UL;
+	case _texel_r5g6b5:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb(255, expand5(v16 >> 11), expand6((v16 >> 5) & 0x3f), expand5(v16 & 0x1f));
+	}
+	case _texel_a1r5g5b5:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb((v16 & 0x8000) ? 255 : 0, expand5((v16 >> 10) & 0x1f), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
+	}
+	case _texel_x1r5g5b5:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb(255, expand5((v16 >> 10) & 0x1f), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
+	}
+	case _texel_a4r4g4b4:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb(expand4(v16 >> 12), expand4((v16 >> 8) & 0xf), expand4((v16 >> 4) & 0xf), expand4(v16 & 0xf));
+	}
 	case _texel_l8: return argb(255, source[0], source[0], source[0]);
 	case _texel_al8: return argb(source[0], source[0], source[0], source[0]);
 	case _texel_a8: return argb(source[0], 255, 255, 255);
@@ -339,14 +366,29 @@ static unsigned long convert_texel(unsigned char kind, const unsigned char *sour
 	/* V8U8 shares this format: U (the low byte) reads as red, V as green */
 	case _texel_g8b8: return argb(255, source[0], source[1], 0);
 	case _texel_r8b8: return argb(255, source[1], 0, source[0]);
-	case _texel_r6g5b5: return argb(255, expand6(v16 >> 10), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
+	case _texel_r6g5b5:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb(255, expand6(v16 >> 10), expand5((v16 >> 5) & 0x1f), expand5(v16 & 0x1f));
+	}
 	case _texel_l16: return argb(255, source[1], source[1], source[1]);
 	case _texel_v16u16: return argb(255, source[1], source[3], 0);
 	case _texel_a8b8g8r8: return argb(source[3], source[0], source[1], source[2]);
 	case _texel_b8g8r8a8: return argb(source[0], source[1], source[2], source[3]);
 	case _texel_r8g8b8a8: return argb(source[0], source[3], source[2], source[1]);
-	case _texel_r5g5b5a1: return argb((v16 & 1) ? 255 : 0, expand5(v16 >> 11), expand5((v16 >> 6) & 0x1f), expand5((v16 >> 1) & 0x1f));
-	case _texel_r4g4b4a4: return argb(expand4(v16 & 0xf), expand4(v16 >> 12), expand4((v16 >> 8) & 0xf), expand4((v16 >> 4) & 0xf));
+	case _texel_r5g5b5a1:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb((v16 & 1) ? 255 : 0, expand5(v16 >> 11), expand5((v16 >> 6) & 0x1f), expand5((v16 >> 1) & 0x1f));
+	}
+	case _texel_r4g4b4a4:
+	{
+		unsigned long v16 = read_u16_le(source);
+
+		return argb(expand4(v16 & 0xf), expand4(v16 >> 12), expand4((v16 >> 8) & 0xf), expand4((v16 >> 4) & 0xf));
+	}
 	case _texel_yuy2:
 	{
 		const unsigned char *pair = row + (x & ~1UL) * 2;
@@ -361,7 +403,7 @@ static unsigned long convert_texel(unsigned char kind, const unsigned char *sour
 	}
 	case _texel_d24s8: return argb(255, source[3], source[3], source[3]);
 	case _texel_d16: return argb(255, source[1], source[1], source[1]);
-	default: return v32;
+	default: return read_u32_le(source);
 	}
 }
 

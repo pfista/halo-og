@@ -230,7 +230,8 @@ static const char shader_helpers[] =
 	"}\n"
 	"vec4 nv2a_lit(vec4 s)\n"
 	"{\n"
-	"	float specular = s.x > 0.0 ? pow(max(s.y, 0.0), clamp(s.w, -127.9961, 127.9961)) : 0.0;\n"
+	"	float power = clamp(s.w, -127.9961, 127.9961);\n"
+	"	float specular = s.x > 0.0 ? (s.y > 0.0 ? pow(s.y, power) : (power == 0.0 ? 1.0 : 0.0)) : 0.0;\n"
 	"	return vec4(1.0, max(s.x, 0.0), specular, 1.0);\n"
 	"}\n";
 
@@ -511,7 +512,10 @@ static char *vertex_shader(const DWORD *instructions, unsigned long instruction_
 			"\t\tvec3 ndc = delta / scale;\n"
 			"\t\tvec3 position = ndc * oPos.w;\n"
 			"\t\toutput.position = vec4(position, oPos.w);\n"
-			"\t}\n", XGPU_VERTEX_CONSTANT_BIAS - 38, XGPU_VERTEX_CONSTANT_BIAS - 37);
+			"\t}\n"
+			"\tif (!(isfinite(output.position.w) && abs(output.position.w) > 0.0))\n"
+			"\t\toutput.position = vec4(0.0, 0.0, 0.0, -1.0);\n",
+			XGPU_VERTEX_CONSTANT_BIAS - 38, XGPU_VERTEX_CONSTANT_BIAS - 37);
 	else
 		xgpu_text_append(&text,
 			"\tvec4 position;\n"
