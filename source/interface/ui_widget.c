@@ -1281,6 +1281,9 @@ struct widget_instance
 			short last_list_tab_direction;
 			void *list_items;
 			word number_of_items;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			short scroll_offset;
+#endif
 			struct widget_instance *extended_description;
 			wchar_t *item_text;
 		} list;
@@ -2712,11 +2715,36 @@ boolean widget_event_function_list_widget_goto_next_item(
 	if (widget->parameters.list.list_items && widget->parameters.list.number_of_items > 0)
 	{
 		item_index = widget->parameters.list.selected_index + 1;
-		if (item_index >= widget->parameters.list.number_of_items)
+		if (item_index < 0 || item_index >= widget->parameters.list.number_of_items)
 			item_index = 0;
 		if (widget->type == _ui_widget_type_column_list)
 		{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			long visible_count = 0;
+			long scroll_offset = 0;
+			long child_index = item_index;
+
+			for (child = widget->child; child; child = child->next)
+				visible_count++;
+			if (visible_count > 0 && widget->parameters.list.number_of_items > visible_count)
+			{
+				long max_scroll = widget->parameters.list.number_of_items - visible_count;
+
+				scroll_offset = widget->parameters.list.scroll_offset;
+				if (scroll_offset < 0)
+					scroll_offset = 0;
+				if (scroll_offset > max_scroll)
+					scroll_offset = max_scroll;
+				if (item_index < scroll_offset)
+					scroll_offset = item_index;
+				else if (item_index >= scroll_offset + visible_count)
+					scroll_offset = item_index - visible_count + 1;
+				child_index = item_index - scroll_offset;
+			}
+			child = widget_instance_get_nth_child(widget, (int)child_index);
+#else
 			child = widget_instance_get_nth_child(widget, item_index);
+#endif
 			if (child)
 			{
 				widget_instance_give_focus_by_tag(
@@ -2724,6 +2752,9 @@ boolean widget_event_function_list_widget_goto_next_item(
 					child->definition_tag_index,
 					widget->local_player_index);
 				widget->parameters.list.selected_index = (short)item_index;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				widget->parameters.list.scroll_offset = (short)scroll_offset;
+#endif
 			}
 			else
 			{
@@ -2753,6 +2784,15 @@ boolean widget_event_function_list_widget_goto_next_item(
 			widget->parameters.list.selected_index = (short)item_index;
 		}
 	}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	else if (widget->parameters.list.list_items &&
+		widget->parameters.list.number_of_items == 0 &&
+		widget->type == _ui_widget_type_column_list)
+	{
+		widget->parameters.list.scroll_offset = 0;
+		result = FALSE;
+	}
+#endif
 	else
 	{
 		if (widget->type == _ui_widget_type_spinner_list)
@@ -2831,11 +2871,36 @@ boolean widget_event_function_list_widget_goto_previous_item(
 	if (widget->parameters.list.list_items && widget->parameters.list.number_of_items > 0)
 	{
 		item_index = widget->parameters.list.selected_index - 1;
-		if (item_index < 0)
+		if (item_index < 0 || item_index >= widget->parameters.list.number_of_items)
 			item_index = widget->parameters.list.number_of_items - 1;
 		if (widget->type == _ui_widget_type_column_list)
 		{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			long visible_count = 0;
+			long scroll_offset = 0;
+			long child_index = item_index;
+
+			for (child = widget->child; child; child = child->next)
+				visible_count++;
+			if (visible_count > 0 && widget->parameters.list.number_of_items > visible_count)
+			{
+				long max_scroll = widget->parameters.list.number_of_items - visible_count;
+
+				scroll_offset = widget->parameters.list.scroll_offset;
+				if (scroll_offset < 0)
+					scroll_offset = 0;
+				if (scroll_offset > max_scroll)
+					scroll_offset = max_scroll;
+				if (item_index < scroll_offset)
+					scroll_offset = item_index;
+				else if (item_index >= scroll_offset + visible_count)
+					scroll_offset = item_index - visible_count + 1;
+				child_index = item_index - scroll_offset;
+			}
+			child = widget_instance_get_nth_child(widget, (int)child_index);
+#else
 			child = widget_instance_get_nth_child(widget, item_index);
+#endif
 			if (child)
 			{
 				widget_instance_give_focus_by_tag(
@@ -2843,6 +2908,9 @@ boolean widget_event_function_list_widget_goto_previous_item(
 					child->definition_tag_index,
 					widget->local_player_index);
 				widget->parameters.list.selected_index = (short)item_index;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				widget->parameters.list.scroll_offset = (short)scroll_offset;
+#endif
 			}
 			else
 			{
@@ -2876,6 +2944,16 @@ boolean widget_event_function_list_widget_goto_previous_item(
 			widget->parameters.list.selected_index = (short)item_index;
 		}
 	}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	else if (widget->parameters.list.list_items &&
+		widget->parameters.list.number_of_items == 0 &&
+		widget->type == _ui_widget_type_column_list)
+	{
+		widget->parameters.list.scroll_offset = 0;
+
+		return FALSE;
+	}
+#endif
 	else
 	{
 		if (widget->type == _ui_widget_type_spinner_list)
@@ -3747,6 +3825,9 @@ static boolean ui_widget_load_children_recursive(
 		{
 			widget->parameters.list.selected_index = 0;
 			widget->parameters.list.last_list_tab_direction = 0;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			widget->parameters.list.scroll_offset = 0;
+#endif
 			focus_a_child = TRUE;
 		}
 		else if (TEST_FLAG(definition->flags, _widget_pass_unhandled_events_to_children_bit))
@@ -5725,8 +5806,15 @@ static boolean ui_mouse_widget_is_item(
 		return FALSE;
 	if (parent->type == _ui_widget_type_column_list)
 	{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		long scroll_offset = parent->parameters.list.scroll_offset > 0 ?
+			parent->parameters.list.scroll_offset : 0;
+		return !parent->parameters.list.list_items ||
+			scroll_offset + index < parent->parameters.list.number_of_items;
+#else
 		return !parent->parameters.list.list_items ||
 			index < parent->parameters.list.number_of_items;
+#endif
 	}
 	definition = ui_widget_definition_get(parent->definition_tag_index);
 	if (!TEST_FLAG(definition->flags, _widget_dpad_updown_tabs_thru_children_bit) &&
@@ -5893,7 +5981,17 @@ static void ui_mouse_give_focus(
 	for (ancestor = widget; ancestor->parent; ancestor = ancestor->parent)
 	{
 		if (ancestor->parent->type == _ui_widget_type_column_list)
-			ancestor->parent->parameters.list.selected_index = (short)ui_mouse_child_index(ancestor);
+		{
+			long item_index = ui_mouse_child_index(ancestor);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (ancestor->parent->parameters.list.list_items &&
+				ancestor->parent->parameters.list.scroll_offset > 0)
+			{
+				item_index += ancestor->parent->parameters.list.scroll_offset;
+			}
+#endif
+			ancestor->parent->parameters.list.selected_index = (short)item_index;
+		}
 	}
 	ui_play_audio_feedback_sound(_ui_audio_feedback_cursor);
 
@@ -6722,7 +6820,12 @@ static void widget_instance_render_column_list(
 	if (TEST_FLAG(definition->list_flags, _list_items_generated_in_code))
 	{
 		struct widget_instance *child;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		long item_index = widget->parameters.list.scroll_offset > 0 ?
+			widget->parameters.list.scroll_offset : 0;
+#else
 		long item_index = 0;
+#endif
 
 		for (child = widget->child; child; child = child->next)
 		{

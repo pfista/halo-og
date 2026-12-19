@@ -457,7 +457,11 @@ struct ui_widget_list_parameters
 	short list_item_top_index;
 	void *list_items;
 	word number_of_items;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	short scroll_offset;
+#else
 	word padding0E;
+#endif
 	struct widget_instance *extended_description;
 	wchar_t *item_text;
 };
@@ -1068,9 +1072,9 @@ static void server_list_menu_update(
 
 		widget->parameters.list.list_items = displayed_servers;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-		for (game_index = 0; game_index < directory_count; game_index++)
+		for (game_index = 0; game_index < directory_count && displayed_server_count < (long)NUMBEROF(displayed_servers); game_index++)
 			if (directory_servers[game_index].open) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
-		for (game_index = 0; game_index < directory_count; game_index++)
+		for (game_index = 0; game_index < directory_count && displayed_server_count < (long)NUMBEROF(displayed_servers); game_index++)
 			if (!directory_servers[game_index].open) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
 		/* The distinct event changes screens during event processing, never
 		   while traversing the render tree. It is inert after cancelling. */
@@ -1081,8 +1085,48 @@ static void server_list_menu_update(
 		widget->parameters.list.selected_list_item_index = (short)CEILING(
 			widget->parameters.list.selected_list_item_index,
 			displayed_server_count - 1);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (displayed_server_count > 0 &&
+			widget->parameters.list.selected_list_item_index < 0)
+		{
+			widget->parameters.list.selected_list_item_index = 0;
+		}
+		{
+			long visible_count = definition->child_count;
+			long scroll_offset = 0;
 
-		for (item = widget->child, item_index = 0;
+			if (displayed_server_count > visible_count && visible_count > 0)
+			{
+				long max_scroll = displayed_server_count - visible_count;
+
+				scroll_offset = widget->parameters.list.scroll_offset;
+				if (scroll_offset < 0)
+					scroll_offset = 0;
+				if (scroll_offset > max_scroll)
+					scroll_offset = max_scroll;
+				if (widget->parameters.list.selected_list_item_index < scroll_offset)
+					scroll_offset = widget->parameters.list.selected_list_item_index;
+				else if (widget->parameters.list.selected_list_item_index >= scroll_offset + visible_count)
+					scroll_offset = widget->parameters.list.selected_list_item_index - visible_count + 1;
+			}
+			widget->parameters.list.scroll_offset = (short)scroll_offset;
+			if (displayed_server_count > 0)
+			{
+				long focused_row = widget->parameters.list.selected_list_item_index - scroll_offset;
+				struct widget_instance *expected_focus =
+					widget_instance_get_nth_child(widget, (int)focused_row);
+				if (expected_focus)
+					widget->focused_child = expected_focus;
+			}
+		}
+#endif
+
+		for (item = widget->child,
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			item_index = widget->parameters.list.scroll_offset;
+#else
+			item_index = 0;
+#endif
 			item && item_index < displayed_server_count;
 			item = item->next, item_index++)
 		{
@@ -1119,11 +1163,13 @@ static void server_list_menu_update(
 			}
 		}
 
+#ifndef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		if (displayed_server_count > 0 &&
 			widget->parameters.list.selected_list_item_index < 0)
 		{
 			widget->parameters.list.selected_list_item_index = 0;
 		}
+#endif
 
 		milliseconds_since_creation = system_milliseconds() - widget->creation_time;
 		match_vassert(
@@ -1379,6 +1425,9 @@ static void server_list_menu_update(
 				if (!widget->focused_child)
 				{
 					widget->parameters.list.selected_list_item_index = 0;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+					widget->parameters.list.scroll_offset = 0;
+#endif
 					widget->focused_child = widget->child;
 				}
 			}
