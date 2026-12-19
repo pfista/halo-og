@@ -247,6 +247,7 @@ typedef struct {
 #define UPDATE_USER_AGENT L"fixture"
 #define TIMEOUT_MILLISECONDS 20000
 #define WINHTTP_ACCESS_TYPE_DEFAULT_PROXY 0
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #define WINHTTP_NO_PROXY_NAME NULL
 #define WINHTTP_NO_PROXY_BYPASS NULL
 #define WINHTTP_NO_REFERER NULL
@@ -288,7 +289,7 @@ static BOOL WinHttpCrackUrl(const wchar_t *url, DWORD length, DWORD flags, URL_C
     wcscpy(c->lpszHostName, L"example.test"); wcscpy(c->lpszUrlPath, L"/map"); c->nPort = 443; return 1;
 }
 static HINTERNET WinHttpOpen(const wchar_t *agent, DWORD access, const wchar_t *proxy, const wchar_t *bypass, DWORD flags)
-{ (void)agent; (void)access; (void)proxy; (void)bypass; (void)flags; return (HINTERNET)(intptr_t)1; }
+{ (void)agent; assert(access == WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY || access == WINHTTP_ACCESS_TYPE_DEFAULT_PROXY); (void)proxy; (void)bypass; (void)flags; return (HINTERNET)(intptr_t)1; }
 static BOOL WinHttpSetOption(HINTERNET handle, DWORD option, void *value, DWORD size)
 {
     assert(size == sizeof(DWORD));

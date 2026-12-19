@@ -24,9 +24,12 @@ Paths are UTF-8, as SDL gives them.
 #define UPDATE_USER_AGENT L"halo-ce-universal-updater"
 #define TIMEOUT_MILLISECONDS 20000
 
-/* (WinHTTP's TLS 1.3 flag, missing from older SDKs) */
+/* (WinHTTP's TLS 1.3 and automatic-proxy flags, missing from older SDKs) */
 #ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
+#ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
 #endif
 
 static int wide_from_utf8(const char *text, wchar_t *wide, int size)
@@ -72,8 +75,13 @@ int update_download_with_policy(const char *url, const char *path, unsigned long
 		snprintf(error, (size_t)error_size, "not an https:// address: %s", url);
 		return 0;
 	}
-	session = WinHttpOpen(UPDATE_USER_AGENT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+	session = WinHttpOpen(UPDATE_USER_AGENT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
 		WINHTTP_NO_PROXY_BYPASS, 0);
+	if (!session)
+	{
+		session = WinHttpOpen(UPDATE_USER_AGENT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+			WINHTTP_NO_PROXY_BYPASS, 0);
+	}
 	if (!session)
 	{
 		set_error(error, error_size, "could not start WinHTTP");
@@ -234,11 +242,52 @@ int update_download(const char *url, const char *path, update_progress_proc prog
 
 /* ---------- files and processes */
 
+static DWORD relaunch_parent_pid;
+
+static void capture_relaunch_parent_pid(void)
+{
+	static int captured;
+	wchar_t value[32];
+	DWORD length;
+
+	if (captured)
+		return;
+	captured = 1;
+	length = GetEnvironmentVariableW(L"HALO_OG_UPDATE_PARENT_PID", value, 32);
+	if (length > 0 && length < 32)
+	{
+		wchar_t *end = NULL;
+		unsigned long pid = wcstoul(value, &end, 10);
+
+		if (end && *end == 0 && pid > 0 && pid != GetCurrentProcessId())
+			relaunch_parent_pid = (DWORD)pid;
+		SetEnvironmentVariableW(L"HALO_OG_UPDATE_PARENT_PID", NULL);
+	}
+}
+
+static void wait_for_relaunch_parent(void)
+{
+	HANDLE parent;
+	DWORD pid = relaunch_parent_pid;
+
+	if (!pid)
+		return;
+	relaunch_parent_pid = 0;
+	parent = OpenProcess(SYNCHRONIZE, FALSE, pid);
+	if (parent)
+	{
+		WaitForSingleObject(parent, 3000);
+		CloseHandle(parent);
+	}
+}
+
 int update_executable_path(char *path, int size)
 {
 	wchar_t wide[MAX_PATH * 2];
-	DWORD length = GetModuleFileNameW(NULL, wide, MAX_PATH * 2);
+	DWORD length;
 
+	capture_relaunch_parent_pid();
+	length = GetModuleFileNameW(NULL, wide, MAX_PATH * 2);
 	return length > 0 && length < MAX_PATH * 2 &&
 		WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, size, NULL, NULL) > 0;
 }
@@ -270,8 +319,19 @@ void update_delete_file(const char *path)
 {
 	wchar_t wide[MAX_PATH * 2];
 
-	if (wide_from_utf8(path, wide, MAX_PATH * 2) && !DeleteFileW(wide))
+	if (!wide_from_utf8(path, wide, MAX_PATH * 2))
+		return;
+	if (!DeleteFileW(wide))
+	{
+		DWORD err = GetLastError();
+		if ((err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION) && relaunch_parent_pid)
+		{
+			wait_for_relaunch_parent();
+			if (DeleteFileW(wide))
+				return;
+		}
 		RemoveDirectoryW(wide);
+	}
 }
 
 int update_make_directory(const char *path)
@@ -331,10 +391,11 @@ done:
 
 int update_launch(const char *path)
 {
-	wchar_t wide[MAX_PATH * 2], command[MAX_PATH * 2 + 3], directory[MAX_PATH * 2];
+	wchar_t wide[MAX_PATH * 2], command[MAX_PATH * 2 + 3], directory[MAX_PATH * 2], pid_text[32];
 	wchar_t *slash;
 	STARTUPINFOW startup;
 	PROCESS_INFORMATION process;
+	BOOL started;
 
 	if (!wide_from_utf8(path, wide, MAX_PATH * 2))
 		return 0;
@@ -345,8 +406,12 @@ int update_launch(const char *path)
 		*slash = 0;
 	memset(&startup, 0, sizeof(startup));
 	startup.cb = sizeof(startup);
+	_snwprintf(pid_text, 32, L"%lu", (unsigned long)GetCurrentProcessId());
+	SetEnvironmentVariableW(L"HALO_OG_UPDATE_PARENT_PID", pid_text);
 	/* (none of this process's handles: its sockets hold the game's ports) */
-	if (!CreateProcessW(wide, command, NULL, NULL, FALSE, 0, NULL, slash ? directory : NULL, &startup, &process))
+	started = CreateProcessW(wide, command, NULL, NULL, FALSE, 0, NULL, slash ? directory : NULL, &startup, &process);
+	SetEnvironmentVariableW(L"HALO_OG_UPDATE_PARENT_PID", NULL);
+	if (!started)
 		return 0;
 	CloseHandle(process.hThread);
 	CloseHandle(process.hProcess);

@@ -367,11 +367,11 @@ int halo_release_install_parse(const void *record, size_t record_size,
 
 extern void platform_log(const char *format, ...);
 enum { release_off, release_checking, release_available, release_handled };
-static SDL_AtomicInt release_state, release_main_menu;
+static SDL_AtomicInt release_state, release_main_menu, release_folder_ready;
 static struct halo_release_notice release_notice;
 /* Set by the check thread before release_state becomes available. */
 static struct halo_release_install release_install;
-static int release_installable, release_folder_ready;
+static int release_installable;
 
 /* Whether the discovered release has a record signed by Halo OG's update key. */
 static int release_fetch_install(const char *directory)
@@ -423,8 +423,10 @@ static int SDLCALL release_check_thread(void *context)
     else if (error[0]) platform_log("Halo OG updates: check unavailable: %s", error);
     SDL_free(data);
     update_delete_file(path);
-    release_installable = available && release_folder_ready && release_fetch_install(directory);
+    release_installable = available && SDL_GetAtomicInt(&release_folder_ready) && release_fetch_install(directory);
     update_delete_file(directory);
+    if (available && !SDL_GetAtomicInt(&release_folder_ready))
+        platform_log("Halo OG updates: install folder is not writable; falling back to browser download");
     if (available) platform_log("Halo OG updates: %s available%s: %s", release_notice.tag,
         release_installable ? " to install" : "", release_notice.download_url);
     SDL_SetAtomicInt(&release_state, available ? release_available : release_handled);
@@ -434,8 +436,9 @@ static int SDLCALL release_check_thread(void *context)
 void halo_release_discovery_start(void)
 {
     SDL_Thread *thread;
-    /* Every start removes what the update before it left behind. */
-    release_folder_ready = update_install_prepare();
+    /* Every start removes what the update before it left behind and checks
+       whether the install folder is writable for in-place updates. */
+    SDL_SetAtomicInt(&release_folder_ready, update_install_prepare() != 0);
     if (!config_boolean("update.auto")) {
         platform_log("Halo OG updates: automatic release checks disabled by update.auto");
         return;

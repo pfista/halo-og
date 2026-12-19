@@ -32,6 +32,8 @@ typedef struct SDL_Event { int type; } SDL_Event;
 #define SDL_IO_SEEK_SET 0
 #define SDL_IO_SEEK_CUR 1
 #define SDL_SOFTWARE_RENDERER "software"
+#define SDL_EVENT_QUIT 0x100
+#define SDL_EVENT_WINDOW_CLOSE_REQUESTED 0x203
 SDL_IOStream *SDL_IOFromFile(const char *, const char *);
 size_t SDL_ReadIO(SDL_IOStream *, void *, size_t);
 size_t SDL_WriteIO(SDL_IOStream *, const void *, size_t);
@@ -49,6 +51,7 @@ void SDL_UnlockMutex(SDL_Mutex *);
 void SDL_DestroyMutex(SDL_Mutex *);
 SDL_Thread *SDL_CreateThread(int (*)(void *), const char *, void *);
 void SDL_WaitThread(SDL_Thread *, int *);
+void SDL_DetachThread(SDL_Thread *);
 SDL_Window *SDL_CreateWindow(const char *, int, int, unsigned);
 SDL_Renderer *SDL_CreateRenderer(SDL_Window *, const char *);
 void SDL_DestroyRenderer(SDL_Renderer *);
@@ -107,6 +110,7 @@ void SDL_UnlockMutex(SDL_Mutex *mutex) { (void)mutex; }
 void SDL_DestroyMutex(SDL_Mutex *mutex) { (void)mutex; }
 SDL_Thread *SDL_CreateThread(int (*run)(void *), const char *name, void *context) { (void)name; run(context); return (SDL_Thread *)&launches; }
 void SDL_WaitThread(SDL_Thread *thread, int *status) { (void)thread; (void)status; }
+void SDL_DetachThread(SDL_Thread *thread) { (void)thread; }
 SDL_Window *SDL_CreateWindow(const char *title, int width, int height, unsigned flags) { (void)title; (void)width; (void)height; (void)flags; return NULL; }
 SDL_Renderer *SDL_CreateRenderer(SDL_Window *window, const char *name) { (void)window; (void)name; return NULL; }
 void SDL_DestroyRenderer(SDL_Renderer *renderer) { (void)renderer; }
@@ -259,11 +263,13 @@ class InstallTests(unittest.TestCase):
                     self.assertTrue((self.folder / "halo").stat().st_mode & 0o100)
 
     def test_a_package_never_replaces_settings_or_writes_outside_the_game_folder(self):
-        self.package({**NEW, "config.toml": b"a release's defaults", "maps/chillout.map": b"a release's map",
+        self.package({**NEW, "config.toml": b"a release's defaults", "Config.TOML": b"case variant settings",
+                      "maps/chillout.map": b"a release's map",
                       "../escaped.txt": b"outside", "nested/halo": b"a path"})
         self.assertEqual(self.install(), "installed")
         files = self.contents()
         self.assertEqual(files["config.toml"], OLD["config.toml"])
+        self.assertNotIn("Config.TOML", files)
         self.assertEqual(files["maps/chillout.map"], OLD["maps/chillout.map"])
         self.assertNotIn("nested/halo", files)
         self.assertFalse((self.folder.parent / "escaped.txt").exists())

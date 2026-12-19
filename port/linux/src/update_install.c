@@ -41,6 +41,8 @@ update.h's: posix_update.c on Linux, win32_update.c on Windows.
 
 static char install_directory[1024];
 static char install_executable[1024];
+static int install_prepared;
+static int install_writable;
 
 /* ---------- paths */
 
@@ -62,6 +64,40 @@ static int install_name_is_flat(const char *name)
 
 	return length && length < 200 && !strchr(name, '/') && !strchr(name, '\\') && !strchr(name, ':') &&
 		strcmp(name, "..") && strcmp(name, ".");
+}
+
+/* case-insensitive match for config.toml so Windows archives cannot overwrite
+the player's settings via differing case */
+static int install_is_config_file(const char *name)
+{
+	static const char target[] = "config.toml";
+	size_t index;
+
+	for (index = 0; target[index]; index++)
+	{
+		unsigned char c = (unsigned char)name[index];
+		if (c >= 'A' && c <= 'Z')
+			c = (unsigned char)(c - 'A' + 'a');
+		if (c != (unsigned char)target[index])
+			return 0;
+	}
+	return name[index] == 0;
+}
+
+static int install_directory_is_writable(void)
+{
+	char probe[1200];
+	SDL_IOStream *file;
+
+	install_path(probe, sizeof(probe), ".halo-update-write-test.tmp");
+	if (SDL_GetPathInfo(probe, NULL))
+		update_delete_file(probe);
+	file = SDL_IOFromFile(probe, "wb");
+	if (!file)
+		return 0;
+	SDL_CloseIO(file);
+	update_delete_file(probe);
+	return 1;
 }
 
 /* ---------- the zip file (the release's), stored or deflated entries */
@@ -257,7 +293,7 @@ static int zip_extract(const char *zip_path, char names[][256], int *name_count,
 		next = SDL_TellIO(zip) + (Sint64)(extra_length + comment_length);
 		/* (a folder, or a name that would leave the game's folder, is left
 		out: the release's files are all at its top) */
-		if (strlen(name) == name_length && install_name_is_flat(name) && strcmp(name, "config.toml"))
+		if (strlen(name) == name_length && install_name_is_flat(name) && !install_is_config_file(name))
 		{
 			int method = (int)zip_word(header + 10);
 
@@ -299,11 +335,12 @@ done:
 struct install_download
 {
 	SDL_Mutex *lock;
-	const char *url;
+	char url[1024];
 	char zip_path[1200];
+	char partial_dir[1200];
 	unsigned long long received, total;
 	unsigned long long maximum_bytes;
-	int finished, succeeded;
+	int finished, succeeded, cancelled, detached;
 	char error[512];
 };
 
@@ -323,12 +360,21 @@ static int SDLCALL install_download_thread(void *context)
 	char error[512] = "";
 	int succeeded = update_download_with_policy(download->url, download->zip_path, download->maximum_bytes, 1, install_download_progress, download, error,
 		sizeof(error));
+	int detached;
 
 	SDL_LockMutex(download->lock);
 	download->succeeded = succeeded;
 	snprintf(download->error, sizeof(download->error), "%s", error);
 	download->finished = 1;
+	detached = download->detached;
 	SDL_UnlockMutex(download->lock);
+	if (detached)
+	{
+		update_delete_file(download->zip_path);
+		update_delete_file(download->partial_dir);
+		SDL_DestroyMutex(download->lock);
+		free(download);
+	}
 	return 0;
 }
 
@@ -337,40 +383,64 @@ wait, as its window is not drawn meanwhile) */
 static int install_download(const struct update_install_request *request, const char *zip_path, char *error,
 	size_t error_size)
 {
-	static struct install_download download;
+	struct install_download *download;
 	SDL_Window *window;
 	SDL_Renderer *renderer = NULL;
 	SDL_Thread *thread;
-	int finished = 0;
+	int finished = 0, cancelled = 0, succeeded = 0;
+	int url_length;
 
-	memset(&download, 0, sizeof(download));
-	download.lock = SDL_CreateMutex();
-	download.url = request->url;
-	download.maximum_bytes = request->sha256 ? request->size : 256ULL * 1024 * 1024;
-	snprintf(download.zip_path, sizeof(download.zip_path), "%s", zip_path);
-	thread = SDL_CreateThread(install_download_thread, "update download", &download);
+	download = calloc(1, sizeof(*download));
+	if (!download)
+	{
+		snprintf(error, error_size, "could not start the download");
+		return 0;
+	}
+	url_length = snprintf(download->url, sizeof(download->url), "%s", request->url ? request->url : "");
+	if (url_length <= 0 || (size_t)url_length >= sizeof(download->url))
+	{
+		free(download);
+		snprintf(error, error_size, "the download address is invalid");
+		return 0;
+	}
+	download->lock = SDL_CreateMutex();
+	if (!download->lock)
+	{
+		free(download);
+		snprintf(error, error_size, "could not start the download");
+		return 0;
+	}
+	download->maximum_bytes = request->sha256 ? request->size : 256ULL * 1024 * 1024;
+	snprintf(download->zip_path, sizeof(download->zip_path), "%s", zip_path);
+	install_path(download->partial_dir, sizeof(download->partial_dir), UPDATE_DIRECTORY);
+	thread = SDL_CreateThread(install_download_thread, "update download", download);
 	if (!thread)
 	{
-		SDL_DestroyMutex(download.lock);
+		SDL_DestroyMutex(download->lock);
+		free(download);
 		snprintf(error, error_size, "could not start the download");
 		return 0;
 	}
 	window = SDL_CreateWindow("Halo OG", 640, 150, 0);
 	if (window)
 		renderer = SDL_CreateRenderer(window, SDL_SOFTWARE_RENDERER);
-	while (!finished)
+	while (!finished && !cancelled)
 	{
 		SDL_Event event;
 		unsigned long long received, total;
 
 		while (SDL_PollEvent(&event))
 		{
+			if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+				cancelled = 1;
 		}
-		SDL_LockMutex(download.lock);
-		finished = download.finished;
-		received = download.received;
-		total = download.total ? download.total : request->size;
-		SDL_UnlockMutex(download.lock);
+		if (cancelled)
+			break;
+		SDL_LockMutex(download->lock);
+		finished = download->finished;
+		received = download->received;
+		total = download->total ? download->total : request->size;
+		SDL_UnlockMutex(download->lock);
 		if (renderer)
 		{
 			char line[160];
@@ -393,17 +463,43 @@ static int install_download(const struct update_install_request *request, const 
 			SDL_RenderFillRect(renderer, &bar);
 			SDL_RenderPresent(renderer);
 		}
-		SDL_Delay(16);
+		if (!finished)
+			SDL_Delay(16);
 	}
-	SDL_WaitThread(thread, NULL);
 	if (renderer)
 		SDL_DestroyRenderer(renderer);
 	if (window)
 		SDL_DestroyWindow(window);
-	SDL_DestroyMutex(download.lock);
-	if (!download.succeeded)
-		snprintf(error, error_size, "%s", download.error);
-	return download.succeeded;
+	if (cancelled)
+	{
+		int already_finished;
+
+		SDL_LockMutex(download->lock);
+		download->cancelled = 1;
+		already_finished = download->finished;
+		if (!already_finished)
+			download->detached = 1;
+		SDL_UnlockMutex(download->lock);
+		if (already_finished)
+		{
+			SDL_WaitThread(thread, NULL);
+			SDL_DestroyMutex(download->lock);
+			free(download);
+		}
+		else
+		{
+			SDL_DetachThread(thread);
+		}
+		snprintf(error, error_size, "the download was cancelled");
+		return 0;
+	}
+	SDL_WaitThread(thread, NULL);
+	succeeded = download->succeeded;
+	if (!succeeded)
+		snprintf(error, error_size, "%s", download->error);
+	SDL_DestroyMutex(download->lock);
+	free(download);
+	return succeeded;
 }
 
 /* whether the downloaded file is the one the release's signed record names:
@@ -481,10 +577,14 @@ static void install_write_replaced(char names[][256], int name_count)
 
 /* what the update before this start left behind: the previous version's
 files, which this start shows are no longer needed, and an unfinished
-download */
+download. On Windows the replaced executable can still be exiting briefly
+after relaunch; retry and keep update-replaced.txt until every .old file is
+actually gone. */
 static void install_clean_up(void)
 {
 	char path[1200], old_path[1300];
+	char names[MAXIMUM_UPDATE_FILES][256];
+	int name_count = 0, index, attempt, remaining;
 	size_t size = 0;
 	char *text, *name, *end;
 
@@ -497,15 +597,35 @@ static void install_clean_up(void)
 			end = name + strcspn(name, "\r\n");
 			if (*end)
 				*end++ = 0;
-			if (install_name_is_flat(name))
+			if (install_name_is_flat(name) && name_count < MAXIMUM_UPDATE_FILES)
 			{
-				install_path(old_path, sizeof(old_path), name);
-				snprintf(old_path + strlen(old_path), sizeof(old_path) - strlen(old_path), ".old");
-				update_delete_file(old_path);
+				snprintf(names[name_count], sizeof(names[name_count]), "%s", name);
+				name_count++;
 			}
 		}
 		SDL_free(text);
-		update_delete_file(path);
+		remaining = 0;
+		for (attempt = 0; attempt < 20; attempt++)
+		{
+			remaining = 0;
+			for (index = 0; index < name_count; index++)
+			{
+				install_path(old_path, sizeof(old_path), names[index]);
+				snprintf(old_path + strlen(old_path), sizeof(old_path) - strlen(old_path), ".old");
+				if (SDL_GetPathInfo(old_path, NULL))
+				{
+					update_delete_file(old_path);
+					if (SDL_GetPathInfo(old_path, NULL))
+						remaining++;
+				}
+			}
+			if (!remaining)
+				break;
+			if (attempt + 1 < 20)
+				SDL_Delay(50);
+		}
+		if (!remaining)
+			update_delete_file(path);
 	}
 	install_partial_path(path, sizeof(path), UPDATE_ZIP);
 	update_delete_file(path);
@@ -519,8 +639,8 @@ int update_install_prepare(void)
 {
 	char *slash;
 
-	if (install_executable[0])
-		return 1;
+	if (install_prepared)
+		return install_writable;
 	if (!update_executable_path(install_executable, sizeof(install_executable)))
 		return 0;
 	snprintf(install_directory, sizeof(install_directory), "%s", install_executable);
@@ -532,7 +652,9 @@ int update_install_prepare(void)
 	}
 	*slash = 0;
 	install_clean_up();
-	return 1;
+	install_writable = install_directory_is_writable();
+	install_prepared = 1;
+	return install_writable;
 }
 
 int update_install(const struct update_install_request *request, char *error, size_t error_size)
@@ -550,7 +672,8 @@ int update_install(const struct update_install_request *request, char *error, si
 	}
 	if (!update_install_prepare())
 	{
-		snprintf(error, error_size, "could not find the game's folder");
+		snprintf(error, error_size, "%s",
+			install_prepared && !install_writable ? "the game's folder is read-only" : "could not find the game's folder");
 		return 0;
 	}
 	install_path(partial, sizeof(partial), UPDATE_DIRECTORY);
