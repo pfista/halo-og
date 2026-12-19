@@ -71,10 +71,7 @@ typedef int fixture_pthread_mutex_t;
 #define PTHREAD_MUTEX_INITIALIZER 0
 #define pthread_mutex_lock fixture_pthread_mutex_lock
 #define pthread_mutex_unlock fixture_pthread_mutex_unlock
-static pthread_mutex_t download_lock = PTHREAD_MUTEX_INITIALIZER;
-static int pthread_mutex_lock(pthread_mutex_t *lock) { assert(!*lock); *lock=1; return 0; }
-static int pthread_mutex_unlock(pthread_mutex_t *lock) { assert(*lock); *lock=0; return 0; }
-static int fixture_transfer_locked(void) { return download_lock != 0; }
+static int fixture_transfer_locked(void) { return 0; }
 static int crypto_ready = 1, certificates_loaded = 1;
 static void load_certificates(void) {}
 static const char *fixture_strcasestr(const char *text, const char *part)
@@ -86,17 +83,32 @@ static const char *fixture_strcasestr(const char *text, const char *part)
 #define strcasestr fixture_strcasestr
 struct connection { const char *text; size_t at; };
 static const char *response;
-static int opens, body_reads, redirect_first;
+static int opens, body_reads, redirect_first, oversized_redirect;
 static int connection_open(struct connection *c, const char *host, const char *port, char *error, int error_size)
 {
-    assert(fixture_transfer_locked());
+    static char long_redirect[2600];
     (void)host; (void)port; (void)error; (void)error_size;
-    c->text = redirect_first && !opens ? "HTTP/1.1 302 Found\r\nLocation: https://example.test/final\r\n\r\n" : response;
+    if (oversized_redirect && !opens) {
+        size_t pos = (size_t)snprintf(long_redirect, sizeof(long_redirect),
+            "HTTP/1.1 302 Found\r\nLocation: https://example.test/");
+        memset(long_redirect + pos, 'a', 2100);
+        memcpy(long_redirect + pos + 2100, "\r\n\r\n", 5);
+        c->text = long_redirect;
+    } else {
+        c->text = redirect_first && !opens ? "HTTP/1.1 302 Found\r\nLocation: https://example.test/final\r\n\r\n" : response;
+    }
     c->at = 0; ++opens; return 1;
 }
-static void connection_free(struct connection *c) { assert(fixture_transfer_locked()); (void)c; }
+static void connection_free(struct connection *c) { (void)c; }
 static int connection_write(struct connection *c, const char *data, size_t size)
-{ (void)c; assert(size && !strncmp(data, "GET ", 4)); return 1; }
+{
+    char copy[4096];
+    (void)c; assert(size && size < sizeof(copy) && !strncmp(data, "GET ", 4));
+    memcpy(copy, data, size); copy[size] = 0;
+    assert(!strstr(copy, "Content-Type:"));
+    assert(!strstr(copy, "Content-Length:"));
+    return 1;
+}
 static int connection_read_line(struct connection *c, char *line, size_t size)
 {
     const char *newline = strchr(c->text + c->at, '\n');
@@ -109,7 +121,6 @@ static int connection_read_line(struct connection *c, char *line, size_t size)
 }
 static int connection_read(struct connection *c, unsigned char *buffer, size_t size)
 {
-    assert(fixture_transfer_locked());
     ++body_reads;
     size_t left = strlen(c->text + c->at);
     if (size > left) size = left;
@@ -151,6 +162,10 @@ int main(int argc, char **argv)
     opens = 0;
     assert(update_download_with_policy("https://example.test/archive", path, 6, 1, progress, NULL, error, sizeof(error)));
     assert(opens == 2 && progressed == 6); unlink(path);
+    redirect_first = 0; oversized_redirect = 1; opens = 0; progressed = 0;
+    assert(!update_download_with_policy("https://example.test/archive", path, 6, 1, progress, NULL, error, sizeof(error)));
+    assert(opens == 1 && !progressed && strstr(error, "too long"));
+    oversized_redirect = 0;
     struct download d = {0}; d.file = tmpfile(); assert(d.file); d.maximum = ULLONG_MAX; d.received = ULLONG_MAX - 2;
     assert(!body_write(&d, (const unsigned char *)"abc", 3)); assert(d.received == ULLONG_MAX - 2 && ftell(d.file) == 0);
     assert(body_write(&d, (const unsigned char *)"ab", 2)); assert(d.received == ULLONG_MAX && ftell(d.file) == 2);
@@ -201,15 +216,15 @@ int main(int argc, char **argv)
         }
         else assert(access(transfers[i].path, F_OK) != 0);
     }
-    assert(active_transfers == 0 && !overlapping_crypto && opens == 8);
-    /* A failed transfer must release the lock for the next independent GET. */
+    assert(active_transfers == 0 && max_active_transfers >= 2 && opens == 8);
+    /* A failed transfer must not block the next independent GET. */
     char error[512] = {0};
     assert(update_download_limited("https://example.test/map", argv[1], 6, progress, NULL, error, sizeof(error)));
     /* Seven worker successes plus the retry must each read one complete body
        and publish its full byte count; the failed connection reads none. */
     assert(body_reads == 8 && progressed == 6);
     unlink(argv[1]);
-    puts("PASS simultaneous metadata/map transfers preserve responses, serialize shared PSA, and release failure locks");
+    puts("PASS simultaneous metadata/map transfers run concurrently without global transfer lock and keep individual responses");
     return 0;
 }
 '''
@@ -422,11 +437,11 @@ class DownloadTransportLimitTests(unittest.TestCase):
     def test_posix_production_response_limits_and_legacy_wrapper(self):
         source = (ROOT / "port/linux/src/posix_update.c").read_text(encoding="utf-8")
         signatures = ("static int parse_url(", "struct download\n{", "static int body_write(",
-                      "static int read_body(", "static int https_request(", "static int update_download_serialized(", "int update_download_with_policy(", "int update_download_limited(",
-                      "int update_download(")
+                      "static int read_body(", "static int https_request(", "int update_download_with_policy(",
+                      "int update_download_limited(", "int update_download(")
         pieces = [function(source, signature) + (";" if signature.startswith("struct") else "")
                   for signature in signatures]
-        self.compile_and_run("posix", POSIX + "\n".join(pieces) + POSIX_CASES)
+        self.compile_and_run("posix", POSIX + "\n".join(pieces) + POSIX_CASES, extra_flags=("-Wno-unused-function",))
 
     def test_directory_requests_keep_leases_out_of_urls_and_bound_memory_without_redirects(self):
         source = (ROOT / "port/linux/src/posix_update.c").read_text(encoding="utf-8")
@@ -461,6 +476,7 @@ int main(int argc,char **argv) {
     assert(halo_directory_http("DELETE","https://example.test/v1/games/id",token,NULL,buffer,sizeof(buffer),&status,&retry_after_seconds)==0 && status==204);
     response="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n";
     assert(halo_directory_http("GET","https://example.test/v1/games",NULL,NULL,buffer,7,&status,&retry_after_seconds)==6 && !strcmp(buffer,"abcdef"));
+    assert(!strstr(sent_headers,"Content-Type:") && !strstr(sent_headers,"Content-Length:"));
     assert(halo_directory_http("GET","https://example.test/v1/games",NULL,NULL,buffer,6,&status,&retry_after_seconds)==-1 && status==200);
     response="HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n";
     assert(halo_directory_http("GET","https://example.test/v1/games",NULL,NULL,buffer,sizeof(buffer),&status,&retry_after_seconds)==-1 && status==200);
@@ -490,7 +506,8 @@ int main(int argc,char **argv) {
     puts("PASS directory JSON methods, lease headers, status bodies, bounds, no redirects");
 }
 '''
-        self.compile_and_run("directory", "#define HALO_DIRECTORY_BODY_LIMIT (256*1024)\n" + transport + "\n".join(pieces) + cases)
+        self.compile_and_run("directory", "#define HALO_DIRECTORY_BODY_LIMIT (256*1024)\n" + transport + "\n".join(pieces) + cases,
+                             extra_flags=("-Wno-unused-function",))
 
     def test_retry_after_delta_seconds_are_bounded_and_strict(self):
         cases = r'''
@@ -580,26 +597,26 @@ int main(int argc,char **argv) {
     def test_simultaneous_map_and_release_transfers_serialize_psa_and_keep_individual_responses(self):
         source = (ROOT / "port/linux/src/posix_update.c").read_text(encoding="utf-8")
         signatures = ("static int parse_url(", "struct download\n{", "static int body_write(",
-                      "static int read_body(", "static int https_request(", "static int update_download_serialized(",
+                      "static int read_body(", "static int https_request(",
                       "int update_download_with_policy(", "int update_download_limited(", "int update_download(")
         pieces = [function(source, signature) + (";" if signature.startswith("struct") else "") for signature in signatures]
         start = POSIX.index("/* glibc's stdlib headers")
         end = POSIX.index("static int crypto_ready")
         native = (POSIX[:start] + "#include <pthread.h>\n#include <time.h>\n"
                   "static pthread_once_t certificates_once = PTHREAD_ONCE_INIT;\n"
-                  "static pthread_mutex_t download_lock = PTHREAD_MUTEX_INITIALIZER;\n"
-                  "static int fixture_transfer_locked(void) { int result=pthread_mutex_trylock(&download_lock); "
-                  "if (!result) pthread_mutex_unlock(&download_lock); return result == EBUSY; }\n"
-                  "static int active_transfers, overlapping_crypto;\n" + POSIX[end:])
-        native = native.replace("c->text = redirect_first", """
-    if (__atomic_add_fetch(&active_transfers, 1, __ATOMIC_SEQ_CST) > 1)
-        __atomic_store_n(&overlapping_crypto, 1, __ATOMIC_SEQ_CST);
-    struct timespec pause = {0, 10000000}; nanosleep(&pause, NULL);
-    c->text = redirect_first""")
-        native = native.replace("c->at = 0; ++opens; return 1;", "c->at = 0; ++opens; return !strstr(host, \"fail.test\");")
-        native = native.replace("static void connection_free(struct connection *c) { assert(fixture_transfer_locked()); (void)c; }",
-                                "static void connection_free(struct connection *c) { assert(fixture_transfer_locked()); (void)c; __atomic_sub_fetch(&active_transfers, 1, __ATOMIC_SEQ_CST); }")
-        self.compile_and_run("concurrent", native + "\n".join(pieces) + POSIX_CONCURRENT_CASES, extra_flags=("-pthread",))
+                  "static int active_transfers, max_active_transfers;\n" + POSIX[end:])
+        native = native.replace("    (void)host; (void)port; (void)error; (void)error_size;", """
+    (void)port; (void)error; (void)error_size;
+    int now = __atomic_add_fetch(&active_transfers, 1, __ATOMIC_SEQ_CST);
+    int prev = __atomic_load_n(&max_active_transfers, __ATOMIC_SEQ_CST);
+    while (now > prev && !__atomic_compare_exchange_n(&max_active_transfers, &prev, now, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+    struct timespec pause = {0, 20000000}; nanosleep(&pause, NULL);""")
+        native = native.replace("c->at = 0; ++opens; return 1;", "c->at = 0; __atomic_add_fetch(&opens, 1, __ATOMIC_SEQ_CST); return !strstr(host, \"fail.test\");")
+        native = native.replace("static void connection_free(struct connection *c) { (void)c; }",
+                                "static void connection_free(struct connection *c) { (void)c; __atomic_sub_fetch(&active_transfers, 1, __ATOMIC_SEQ_CST); }")
+        native = native.replace("    ++body_reads;", "    __atomic_add_fetch(&body_reads, 1, __ATOMIC_SEQ_CST);")
+        self.compile_and_run("concurrent", native + "\n".join(pieces) + POSIX_CONCURRENT_CASES,
+                             extra_flags=("-pthread", "-Wno-unused-function"))
 
 
 if __name__ == "__main__":

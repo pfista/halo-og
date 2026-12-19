@@ -27,18 +27,26 @@ Built with the host's ABI, as the other posix_*.c.
 #include "psa/crypto.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #define UPDATE_USER_AGENT "halo-ce-universal-updater"
 #define MAXIMUM_REDIRECTS 8
+#define CONNECT_TIMEOUT_MILLISECONDS 10000
 #define TIMEOUT_MILLISECONDS 20000
 #define MAXIMUM_HEADER_SIZE 16384
 
@@ -56,10 +64,11 @@ static pthread_once_t certificates_once = PTHREAD_ONCE_INIT;
 static mbedtls_x509_crt certificates;
 static int certificates_loaded;
 static int crypto_ready;
-/* The bundled Mbed TLS configuration has no threading backend. Its PSA RNG
-and key slots are shared even when connections are independent. Serialize
-complete transfers on these background workers, never on the game's thread. */
-static pthread_mutex_t download_lock = PTHREAD_MUTEX_INITIALIZER;
+/* The bundled Mbed TLS configuration has no threading backend, so shared PSA
+RNG and key-slot calls must not overlap. Hold this lock only around in-memory
+Mbed TLS calls and release it across all blocking socket I/O in the BIO
+callbacks so slow downloads never stall Game Directory, Fiesta or Updater. */
+static pthread_mutex_t tls_crypto_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void load_certificates(void)
 {
@@ -108,22 +117,186 @@ static void set_error(char *error, int error_size, const char *what, int code)
 static int parse_url(const char *url, char *host, size_t host_size, char *port, size_t port_size, char *path,
 	size_t path_size)
 {
-	const char *start, *end, *colon;
+	const char *start, *end, *colon, *path_start;
+	size_t host_length, port_length, path_length;
 
 	if (strncasecmp(url, "https://", 8) != 0)
 		return 0;
 	start = url + 8;
 	end = start + strcspn(start, "/?#");
 	colon = memchr(start, ':', (size_t)(end - start));
-	if ((colon ? colon : end) == start || (size_t)((colon ? colon : end) - start) >= host_size)
+	host_length = (size_t)((colon ? colon : end) - start);
+	if (!host_length || host_length >= host_size)
 		return 0;
-	snprintf(host, host_size, "%.*s", (int)((colon ? colon : end) - start), start);
+	memcpy(host, start, host_length);
+	host[host_length] = 0;
 	if (colon)
-		snprintf(port, port_size, "%.*s", (int)(end - colon - 1), colon + 1);
+	{
+		port_length = (size_t)(end - colon - 1);
+		if (!port_length || port_length >= port_size)
+			return 0;
+		memcpy(port, colon + 1, port_length);
+		port[port_length] = 0;
+	}
 	else
-		snprintf(port, port_size, "443");
-	snprintf(path, path_size, "%s", *end == '/' ? end : "/");
+	{
+		if (port_size < 4)
+			return 0;
+		memcpy(port, "443", 4);
+	}
+	path_start = *end == '/' ? end : "/";
+	path_length = strlen(path_start);
+	if (path_length >= path_size)
+		return 0;
+	memcpy(path, path_start, path_length + 1);
 	return 1;
+}
+
+static long long monotonic_milliseconds(void)
+{
+	struct timespec now;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		return 0;
+	return (long long)now.tv_sec * 1000LL + now.tv_nsec / 1000000LL;
+}
+
+static int connection_tcp_connect(mbedtls_net_context *ctx, const char *host, const char *port, int timeout_ms)
+{
+	struct addrinfo hints, *addr_list = NULL, *cur;
+	int ret = MBEDTLS_ERR_NET_UNKNOWN_HOST;
+
+	signal(SIGPIPE, SIG_IGN);
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	hints.ai_protocol = IPPROTO_TCP;
+	if (getaddrinfo(host, port, &hints, &addr_list) != 0)
+		return MBEDTLS_ERR_NET_UNKNOWN_HOST;
+
+	for (cur = addr_list; cur != NULL; cur = cur->ai_next)
+	{
+		int fd = socket(cur->ai_family, cur->ai_socktype, cur->ai_protocol);
+		int flags, rc;
+
+		if (fd < 0)
+		{
+			ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+			continue;
+		}
+		flags = fcntl(fd, F_GETFL, 0);
+		if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0)
+		{
+			close(fd);
+			ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+			continue;
+		}
+		rc = connect(fd, cur->ai_addr, cur->ai_addrlen);
+		if (rc < 0 && errno == EINPROGRESS)
+		{
+			long long deadline = monotonic_milliseconds() + timeout_ms;
+			for (;;)
+			{
+				struct pollfd pfd;
+				long long now = monotonic_milliseconds();
+				int remaining = deadline > now ? (int)(deadline - now) : 0;
+				int ready;
+
+				pfd.fd = fd;
+				pfd.events = POLLOUT;
+				pfd.revents = 0;
+				ready = poll(&pfd, 1, remaining);
+				if (ready < 0 && errno == EINTR)
+					continue;
+				if (ready <= 0)
+				{
+					ret = ready == 0 ? MBEDTLS_ERR_SSL_TIMEOUT : MBEDTLS_ERR_NET_CONNECT_FAILED;
+					rc = -1;
+					break;
+				}
+				{
+					int so_error = 0;
+					socklen_t so_len = sizeof(so_error);
+					if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &so_len) < 0 || so_error != 0)
+					{
+						ret = MBEDTLS_ERR_NET_CONNECT_FAILED;
+						rc = -1;
+					}
+					else
+					{
+						rc = 0;
+					}
+					break;
+				}
+			}
+		}
+		else if (rc < 0)
+		{
+			ret = MBEDTLS_ERR_NET_CONNECT_FAILED;
+		}
+		if (rc != 0)
+		{
+			close(fd);
+			continue;
+		}
+		if (fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0)
+		{
+			close(fd);
+			ret = MBEDTLS_ERR_NET_SOCKET_FAILED;
+			continue;
+		}
+		{
+			struct timeval tv;
+			tv.tv_sec = TIMEOUT_MILLISECONDS / 1000;
+			tv.tv_usec = (TIMEOUT_MILLISECONDS % 1000) * 1000;
+			setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+		}
+		ctx->fd = fd;
+		ret = 0;
+		break;
+	}
+	freeaddrinfo(addr_list);
+	return ret;
+}
+
+static int connection_bio_send(void *ctx, const unsigned char *buf, size_t len)
+{
+	int result;
+
+	pthread_mutex_unlock(&tls_crypto_lock);
+	result = mbedtls_net_send(ctx, buf, len);
+	pthread_mutex_lock(&tls_crypto_lock);
+	return result;
+}
+
+static int connection_bio_recv_timeout(void *ctx, unsigned char *buf, size_t len, uint32_t timeout)
+{
+	int result;
+	int fd = ((mbedtls_net_context *)ctx)->fd;
+
+	pthread_mutex_unlock(&tls_crypto_lock);
+	if (fd < 0)
+	{
+		result = MBEDTLS_ERR_NET_INVALID_CONTEXT;
+	}
+	else
+	{
+		struct pollfd pfd;
+		int ready;
+
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		ready = poll(&pfd, 1, timeout ? (int)timeout : -1);
+		if (ready == 0)
+			result = MBEDTLS_ERR_SSL_TIMEOUT;
+		else if (ready < 0)
+			result = errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : MBEDTLS_ERR_NET_RECV_FAILED;
+		else
+			result = mbedtls_net_recv(ctx, buf, len);
+	}
+	pthread_mutex_lock(&tls_crypto_lock);
+	return result;
 }
 
 struct connection
@@ -138,9 +311,11 @@ struct connection
 
 static void connection_free(struct connection *connection)
 {
+	pthread_mutex_lock(&tls_crypto_lock);
 	mbedtls_ssl_close_notify(&connection->ssl);
 	mbedtls_ssl_free(&connection->ssl);
 	mbedtls_ssl_config_free(&connection->config);
+	pthread_mutex_unlock(&tls_crypto_lock);
 	mbedtls_net_free(&connection->net);
 }
 
@@ -148,22 +323,24 @@ static int connection_open(struct connection *connection, const char *host, cons
 	int error_size)
 {
 	int result;
+	int ok = 0;
 
 	mbedtls_net_init(&connection->net);
 	mbedtls_ssl_init(&connection->ssl);
 	mbedtls_ssl_config_init(&connection->config);
 	connection->start = connection->end = 0;
 	connection->closed = 0;
-	if ((result = mbedtls_net_connect(&connection->net, host, port, MBEDTLS_NET_PROTO_TCP)) != 0)
+	if ((result = connection_tcp_connect(&connection->net, host, port, CONNECT_TIMEOUT_MILLISECONDS)) != 0)
 	{
 		set_error(error, error_size, "could not connect", result);
 		return 0;
 	}
+	pthread_mutex_lock(&tls_crypto_lock);
 	if ((result = mbedtls_ssl_config_defaults(&connection->config, MBEDTLS_SSL_IS_CLIENT,
 		MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT)) != 0)
 	{
 		set_error(error, error_size, "could not set up TLS", result);
-		return 0;
+		goto unlock;
 	}
 	/* (the certificate and the host name checked, always) */
 	mbedtls_ssl_conf_authmode(&connection->config, MBEDTLS_SSL_VERIFY_REQUIRED);
@@ -174,9 +351,9 @@ static int connection_open(struct connection *connection, const char *host, cons
 		(result = mbedtls_ssl_set_hostname(&connection->ssl, host)) != 0)
 	{
 		set_error(error, error_size, "could not set up TLS", result);
-		return 0;
+		goto unlock;
 	}
-	mbedtls_ssl_set_bio(&connection->ssl, &connection->net, mbedtls_net_send, NULL, mbedtls_net_recv_timeout);
+	mbedtls_ssl_set_bio(&connection->ssl, &connection->net, connection_bio_send, NULL, connection_bio_recv_timeout);
 	while ((result = mbedtls_ssl_handshake(&connection->ssl)) != 0)
 	{
 		if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE)
@@ -195,17 +372,24 @@ static int connection_open(struct connection *connection, const char *host, cons
 			{
 				set_error(error, error_size, "the TLS handshake failed", result);
 			}
-			return 0;
+			goto unlock;
 		}
 	}
-	return 1;
+	ok = 1;
+unlock:
+	pthread_mutex_unlock(&tls_crypto_lock);
+	return ok;
 }
 
 static int connection_write(struct connection *connection, const char *data, size_t size)
 {
 	while (size)
 	{
-		int result = mbedtls_ssl_write(&connection->ssl, (const unsigned char *)data, size);
+		int result;
+
+		pthread_mutex_lock(&tls_crypto_lock);
+		result = mbedtls_ssl_write(&connection->ssl, (const unsigned char *)data, size);
+		pthread_mutex_unlock(&tls_crypto_lock);
 
 		if (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE)
 			continue;
@@ -236,8 +420,10 @@ static int connection_fill(struct connection *connection)
 	}
 	for (;;)
 	{
+		pthread_mutex_lock(&tls_crypto_lock);
 		result = mbedtls_ssl_read(&connection->ssl, connection->buffer + connection->end,
 			sizeof(connection->buffer) - connection->end);
+		pthread_mutex_unlock(&tls_crypto_lock);
 		if (result > 0)
 		{
 			connection->end += (size_t)result;
@@ -248,7 +434,7 @@ static int connection_fill(struct connection *connection)
 		{
 			continue;
 		}
-		if (result == 0 || result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || result == MBEDTLS_ERR_NET_CONN_RESET)
+		if (result == 0 || result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
 		{
 			connection->closed = 1;
 			return 0;
@@ -311,6 +497,7 @@ struct download
 	void *context;
 	unsigned long long received, total, maximum;
 	int limit_exceeded;
+	int location_truncated;
 	int response_status, retry_after_seconds;
 };
 
@@ -394,18 +581,19 @@ static int read_body(struct connection *connection, struct download *download, i
 	}
 }
 
-/* one GET: the body into download on 200, the Location on a redirect;
+/* one HTTP request: the body into download on 200, the Location on a redirect;
 the status, or 0 on failure */
 static int https_request(const char *url, struct download *download, char *location, size_t location_size, char *error,
 	int error_size, const char *method, const char *body, const char *lease)
 {
 	struct connection *connection;
 	char host[256], port[16], path[2048];
-	char request[4096], authorization[128] = "";
+	char request[4096], authorization[128] = "", body_headers[128] = "";
 	char line[MAXIMUM_HEADER_SIZE];
 	unsigned long long length = 0;
-	int have_length = 0, chunked = 0, status = 0;
+	int have_length = 0, chunked = 0, status = 0, request_length;
 
+	download->location_truncated = 0;
 	if (!parse_url(url, host, sizeof(host), port, sizeof(port), path, sizeof(path)))
 	{
 		snprintf(error, (size_t)error_size, "not an https:// address: %s", url);
@@ -420,11 +608,19 @@ static int https_request(const char *url, struct download *download, char *locat
 	if (!connection_open(connection, host, port, error, error_size)) goto done;
 	if (lease && *lease)
 		snprintf(authorization, sizeof(authorization), "Authorization: Bearer %s\r\n", lease);
-	snprintf(request, sizeof(request),
+	if (body)
+		snprintf(body_headers, sizeof(body_headers),
+			"Content-Type: application/json\r\nContent-Length: %zu\r\n", strlen(body));
+	request_length = snprintf(request, sizeof(request),
 		"%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: " UPDATE_USER_AGENT "\r\n"
-		"Accept: */*\r\n%sContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
-		method, path, host, authorization, body ? (unsigned)strlen(body) : 0);
-	if (!connection_write(connection, request, strlen(request)) ||
+		"Accept: */*\r\n%s%sConnection: close\r\n\r\n",
+		method, path, host, authorization, body_headers);
+	if (request_length < 0 || (size_t)request_length >= sizeof(request))
+	{
+		snprintf(error, (size_t)error_size, "the request address is too long");
+		goto done;
+	}
+	if (!connection_write(connection, request, (size_t)request_length) ||
 		(body && !connection_write(connection, body, strlen(body))) ||
 		!connection_read_line(connection, line, sizeof(line)) ||
 		sscanf(line, "HTTP/%*d.%*d %d", &status) != 1)
@@ -464,7 +660,17 @@ static int https_request(const char *url, struct download *download, char *locat
 		}
 		else if (!strcasecmp(line, "Location"))
 		{
-			snprintf(location, location_size, "%s", value);
+			size_t value_length = strlen(value);
+			if (value_length >= location_size)
+			{
+				location[0] = 0;
+				download->location_truncated = 1;
+			}
+			else
+			{
+				memcpy(location, value, value_length + 1);
+				download->location_truncated = 0;
+			}
 		}
 		else if (download->memory && !strcasecmp(line, "Retry-After"))
 		{
@@ -494,12 +700,13 @@ done:
 	return status;
 }
 
-static int update_download_serialized(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
+int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
 	update_progress_proc progress, void *context, char *error, int error_size)
 {
 	char current[2048];
 	char location[2048];
 	struct download download;
+	size_t url_length;
 	int redirect;
 
 	pthread_once(&certificates_once, load_certificates);
@@ -514,6 +721,12 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 			"(install ca-certificates, or set SSL_CERT_FILE)");
 		return 0;
 	}
+	url_length = strlen(url);
+	if (url_length >= sizeof(current))
+	{
+		snprintf(error, (size_t)error_size, "the download address is too long");
+		return 0;
+	}
 	memset(&download, 0, sizeof(download));
 	download.progress = progress;
 	download.context = context;
@@ -524,7 +737,7 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 		snprintf(error, (size_t)error_size, "could not write %s (%s)", path, strerror(errno));
 		return 0;
 	}
-	snprintf(current, sizeof(current), "%s", url);
+	memcpy(current, url, url_length + 1);
 	for (redirect = 0; redirect <= MAXIMUM_REDIRECTS; redirect++)
 	{
 		int status = https_request(current, &download, location, sizeof(location), error, error_size, "GET", NULL, NULL);
@@ -539,21 +752,47 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 			}
 			return 1;
 		}
-		if (follow_redirects && status >= 300 && status < 400 && location[0])
+		if (follow_redirects && status >= 300 && status < 400)
 		{
-			/* (an address on the same host, or another's) */
-			if (location[0] == '/')
+			if (download.location_truncated)
 			{
-				char host[256], port[16], path_part[2048];
+				snprintf(error, (size_t)error_size, "the redirect address is too long");
+				break;
+			}
+			if (location[0])
+			{
+				/* (an address on the same host, or another's) */
+				if (location[0] == '/')
+				{
+					char host[256], port[16], path_part[2048];
+					char next_url[sizeof(current)];
+					int next_length;
 
-				parse_url(current, host, sizeof(host), port, sizeof(port), path_part, sizeof(path_part));
-				snprintf(current, sizeof(current), "https://%s:%s%s", host, port, location);
+					if (!parse_url(current, host, sizeof(host), port, sizeof(port), path_part, sizeof(path_part)))
+					{
+						snprintf(error, (size_t)error_size, "the redirect address is invalid");
+						break;
+					}
+					next_length = snprintf(next_url, sizeof(next_url), "https://%s:%s%s", host, port, location);
+					if (next_length < 0 || (size_t)next_length >= sizeof(next_url))
+					{
+						snprintf(error, (size_t)error_size, "the redirect address is too long");
+						break;
+					}
+					memcpy(current, next_url, (size_t)next_length + 1);
+				}
+				else
+				{
+					size_t location_length = strlen(location);
+					if (location_length >= sizeof(current))
+					{
+						snprintf(error, (size_t)error_size, "the redirect address is too long");
+						break;
+					}
+					memcpy(current, location, location_length + 1);
+				}
+				continue;
 			}
-			else
-			{
-				snprintf(current, sizeof(current), "%s", location);
-			}
-			continue;
 		}
 		if (status)
 			snprintf(error, (size_t)error_size, "the server answered %d", status);
@@ -564,16 +803,6 @@ static int update_download_serialized(const char *url, const char *path, unsigne
 	fclose(download.file);
 	unlink(path);
 	return 0;
-}
-
-int update_download_with_policy(const char *url, const char *path, unsigned long long maximum_bytes, int follow_redirects,
-	update_progress_proc progress, void *context, char *error, int error_size)
-{
-	int result;
-	pthread_mutex_lock(&download_lock);
-	result = update_download_serialized(url, path, maximum_bytes, follow_redirects, progress, context, error, error_size);
-	pthread_mutex_unlock(&download_lock);
-	return result;
 }
 
 int update_download_limited(const char *url, const char *path, unsigned long long maximum_bytes,
@@ -601,13 +830,9 @@ int halo_directory_http(const char *method, const char *url, const char *lease,
 		(body && strlen(body) > 4096) || strpbrk(url, "\r\n")) return -1;
 	download.memory = (unsigned char *)response;
 	download.maximum = (unsigned)capacity - 1;
-	/* Same PSA lock as map downloads; all transfers stay off the game thread. */
-	pthread_mutex_lock(&download_lock);
 	pthread_once(&certificates_once, load_certificates);
-	if (!crypto_ready || !certificates_loaded) {
-		pthread_mutex_unlock(&download_lock);
+	if (!crypto_ready || !certificates_loaded)
 		return -1;
-	}
 	int completed = https_request(url, &download, location, sizeof(location), error, sizeof(error), method, body, lease);
 	*status = download.response_status;
 	if (retry_after_seconds) *retry_after_seconds = download.retry_after_seconds;
@@ -615,7 +840,6 @@ int halo_directory_http(const char *method, const char *url, const char *lease,
 		size = (int)download.received;
 		response[size] = 0;
 	}
-	pthread_mutex_unlock(&download_lock);
 	return size;
 }
 
@@ -631,10 +855,29 @@ int update_executable_path(char *path, int size)
 	return 1;
 }
 
+static int file_is_executable_image(const char *path)
+{
+	unsigned char magic[4];
+	FILE *file = fopen(path, "rb");
+	size_t count;
+
+	if (!file)
+		return 0;
+	count = fread(magic, 1, sizeof(magic), file);
+	fclose(file);
+	if (count >= 4 && magic[0] == 0x7f && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F')
+		return 1;
+	if (count >= 2 && magic[0] == '#' && magic[1] == '!')
+		return 1;
+	return 0;
+}
+
 int update_replace_file(const char *path, const char *new_path, const char *old_path)
 {
-	struct stat information;
+	struct stat information, new_information;
 	int existed = stat(path, &information) == 0;
+	int have_new_mode = stat(new_path, &new_information) == 0;
+	mode_t mode;
 
 	unlink(old_path);
 	if (existed && rename(path, old_path) != 0)
@@ -645,8 +888,26 @@ int update_replace_file(const char *path, const char *new_path, const char *old_
 			rename(old_path, path);
 		return 0;
 	}
-	/* (the new file as the old was: an executable stays executable) */
-	chmod(path, existed ? (information.st_mode & 07777) : 0644);
+	/* (the new file as the old was: an executable stays executable, and
+	newly added Linux binaries/scripts also receive 0755) */
+	if (existed)
+	{
+		mode = information.st_mode & 07777;
+		if (!(mode & 0100) &&
+			((have_new_mode && (new_information.st_mode & 0111)) || file_is_executable_image(path)))
+		{
+			mode = 0755;
+		}
+	}
+	else if ((have_new_mode && (new_information.st_mode & 0111)) || file_is_executable_image(path))
+	{
+		mode = 0755;
+	}
+	else
+	{
+		mode = 0644;
+	}
+	chmod(path, mode);
 	return 1;
 }
 
