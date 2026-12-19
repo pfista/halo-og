@@ -91,6 +91,28 @@ to run for every edit. From the repository root:
 | Checkpoint wait or death timers | `python3 -m unittest tools.test_campaign_timers` |
 | Upres letter shapes, sizes or spacing | `python3 tools/font_lab.py --output build/font-lab/<new folder>` writes a page comparing the maps' letters with each candidate redraw (NumPy and Pillow). |
 | Metal CPU/transport behavior | `PYTHONPATH=tools python3 -m unittest tools.test_metal_guest_transport` |
+| Product vision, stock defaults & release-build parity | `python3 -m unittest tools.test_vision_guardrails tools.test_release_build` |
+
+### Testing and documentation standards
+
+- **Targeted tests, not coverage chasing:** Do not add tests automatically for
+  routine refactoring, docs, presentation tweaks, or experiments. Add or extend
+  a test when requested or to protect a named regression or critical contract
+  with an independently established expectation (Xbox evidence, user
+  requirement, reproduced bug, or wire/format contract).
+- **Prefer real production code:** Exercise production behavior with a negative
+  control where practical; avoid repeating the implementation, freezing source
+  spelling, or testing only mocks. Preserve intentional ABI, architecture,
+  security, and provenance checks — never weaken assertions just to pass.
+- **Run the smallest relevant route:** Run targeted checks and compile probes
+  for the touched subsystem, stop once they pass, and leave broader regression
+  to CI. Report skipped checks and untested platforms honestly; a skip or build
+  success never proves retail Xbox parity.
+- **Keep docs lean and authoritative:** Update the single canonical guide only
+  when behavior, build steps, defaults, or constraints change. Do not create a
+  new document per fix; link to code and tests instead of repeating them. Label
+  historical evidence with its source/version and remove stale guidance when
+  updating its home.
 
 Extracted game data (`assets/`) and Mac build products (`build/macos/`) are
 ignored by git and exist only in the main checkout. Tools run from a git

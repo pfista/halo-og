@@ -131,5 +131,34 @@ has every commit in all cases. Keep the overview short enough to leave the
 list its room: preparation stops only if the overview alone does not fit.
 
 Authoring this file does not publish a release. Follow the explicit release
-authorization and version rules in [AGENTS.md](../../AGENTS.md) and the
+authorization rules below and the
 [publication guide](../macos-menu-and-releases.md).
+
+## Tagging, versioning and publication rules
+
+- Commit and push requests do not authorize tags or releases. Require the user's
+  explicit instruction for a specific source commit before creating or pushing
+  a tag, dispatching a release workflow, or publishing any GitHub release
+  (including a prerelease). Preparing announcement copy does not authorize posting.
+- Author `docs/releases/<tag>.json` with `summary` and `highlights` before
+  committing and building the release source. Recheck it against the final source
+  and full release range before publication; do not describe unfinished work as
+  shipped.
+- New release tags must be `vMAJOR.MINOR.PATCH` with no suffix, titled
+  `Halo OG vMAJOR.MINOR.PATCH` (for example, `v0.7.2` and `Halo OG v0.7.2`).
+  Testing releases still use GitHub's prerelease flag. Never rewrite existing
+  tags or replace published assets.
+- The tag's version must match `HALO_OG_VERSION` in
+  `port/linux/include/halo_og_version.h`. Bump and commit that header before
+  building matching platform artifacts from one source commit.
+- Compatibility follows the version: same minor version while major is 0
+  (every `0.7.x`), same major version from `1.0`. Any change machines must
+  agree on (wire protocol or simulation) needs a minor bump before `1.0` and a
+  major bump after it — never ship one in a patch. `HALO_PORT_NETWORK_VERSION`
+  follows the version header and is never raised on its own. See
+  [protocol compatibility](../xbox-fidelity.md#protocol-compatibility).
+- Both the annotated tag message and GitHub release notes include concise
+  commit subjects with short SHAs since the previous reachable Halo OG release
+  tag, plus a compare link. Retain established asset filenames and direct
+  download links; do not raise the 16 KiB notes limit or rename legacy
+  `test-...` releases.
