@@ -133,8 +133,10 @@ this list to generate the guest's entry points */
 	X(glGetQueryObjectuiv)
 /* entry points of extensions, which a driver may lack: used only where the
 context lists the extension, never required (gl_functions.c). On OpenGL ES
-3.0 and 3.1 these stand in for glDrawElementsBaseVertex. */
+3.0 and 3.1 these stand in for glCopyImageSubData and glDrawElementsBaseVertex. */
 #define GL_OPTIONAL_FUNCTIONS(X) \
+	X(glCopyImageSubDataEXT) \
+	X(glCopyImageSubDataOES) \
 	X(glDrawElementsBaseVertexEXT) \
 	X(glDrawElementsBaseVertexOES)
 /* ANDROID_GL_FUNCTIONS_END */

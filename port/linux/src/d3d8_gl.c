@@ -1302,6 +1302,30 @@ static const char *base_vertex_select(BOOL es32)
 	}
 	return "none";
 }
+
+/* How mip composites copy levels without blitting: glCopyImageSubData is
+OpenGL ES 3.2's, and ES 3.0/3.1 drivers expose it under EXT or OES suffixes.
+Redirect the core pointer only when the matching extension and entry point
+exist; otherwise mip_composite_get() falls back to copy_level_by_blit(). */
+static const char *copy_image_select(BOOL es32)
+{
+	xgpu_capabilities.copy_image = es32 && halo_glCopyImageSubData != NULL;
+	if (xgpu_capabilities.copy_image)
+		return "core";
+	if (host_gl_has_extension("GL_EXT_copy_image") && halo_glCopyImageSubDataEXT)
+	{
+		halo_glCopyImageSubData = halo_glCopyImageSubDataEXT;
+		xgpu_capabilities.copy_image = TRUE;
+		return "GL_EXT_copy_image";
+	}
+	if (host_gl_has_extension("GL_OES_copy_image") && halo_glCopyImageSubDataOES)
+	{
+		halo_glCopyImageSubData = halo_glCopyImageSubDataOES;
+		xgpu_capabilities.copy_image = TRUE;
+		return "GL_OES_copy_image";
+	}
+	return "none";
+}
 #endif
 
 static void gl_initialize(void)
@@ -1321,11 +1345,11 @@ static void gl_initialize(void)
 #ifdef HALO_ANDROID
 	{
 		BOOL es32 = major > 3 || (major == 3 && minor >= 2);
+		const char *copy_image_source;
 		const char *base_vertex_source;
 
 		/* clip control is emulated in the vertex shader (nv2a_vsh.c) */
-		xgpu_capabilities.copy_image = es32 || host_gl_has_extension("GL_EXT_copy_image") ||
-			host_gl_has_extension("GL_OES_copy_image");
+		copy_image_source = copy_image_select(es32);
 		xgpu_capabilities.border_clamp = es32 || host_gl_has_extension("GL_EXT_texture_border_clamp") ||
 			host_gl_has_extension("GL_OES_texture_border_clamp");
 		xgpu_capabilities.anisotropy = host_gl_has_extension("GL_EXT_texture_filter_anisotropic");
@@ -1342,9 +1366,10 @@ static void gl_initialize(void)
 			(host_gl_has_extension("GL_EXT_texture_compression_dxt1") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt3") &&
 			host_gl_has_extension("GL_ANGLE_texture_compression_dxt5"));
-		platform_log("OpenGL ES %d.%d: copy image %d, border clamp %d, anisotropy %d, S3TC %d, sample counting %d, "
+		platform_log("OpenGL ES %d.%d: copy image %d (%s), border clamp %d, anisotropy %d, S3TC %d, sample counting %d, "
 			"base vertex %d (%s)",
-			(int)major, (int)minor, xgpu_capabilities.copy_image, xgpu_capabilities.border_clamp,
+			(int)major, (int)minor, xgpu_capabilities.copy_image, copy_image_source,
+			xgpu_capabilities.border_clamp,
 			xgpu_capabilities.anisotropy, xgpu_capabilities.s3tc, xgpu_capabilities.atomic_counters,
 			xgpu_capabilities.base_vertex, base_vertex_source);
 	}

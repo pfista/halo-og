@@ -836,6 +836,31 @@ static void pixel_shader_body(struct xgpu_text *text, const struct nv2a_pixel_sh
 		xgpu_text_append(text, "\tresult = xD0.a > 0.0 ? %s(xD0.rgb, 1.0) : %s(1.0, 0.0, 1.0, 1.0);\n", vec4, vec4);
 }
 
+#ifdef HALO_ANDROID
+static BOOL glsl_allows_early_fragment_tests(const struct nv2a_pixel_shader_key *key)
+{
+	int stage;
+
+	if (key->alpha_test_function)
+		return FALSE;
+	for (stage = 0; stage < 4; stage++)
+	{
+		unsigned long mode = stage_mode(key, stage);
+
+		if (key->sampler_type[stage] == _xgpu_sampler_none && mode_samples_texture(mode))
+			mode = _mode_none;
+		if (mode == _mode_clipplane || mode == _mode_dot_zw)
+			return FALSE;
+		if (key->alpha_kill[stage] && mode_samples_texture(mode))
+			return FALSE;
+		if (stage == 1 && (mode == _mode_project2d || mode == _mode_project3d) &&
+			black_zsprite_adds_nothing(key))
+			return FALSE;
+	}
+	return TRUE;
+}
+#endif
+
 char *nv2a_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 {
 	struct xgpu_text text = { 0 };
@@ -846,9 +871,11 @@ char *nv2a_pixel_shader_to_glsl(const struct nv2a_pixel_shader_key *key)
 	if (key->count_samples)
 	{
 		/* samples that pass the depth and stencil tests, as the NV2A's
-		occlusion counter */
+		occlusion counter; early_fragment_tests is safe only when the
+		fragment shader cannot discard or replace depth */
+		if (glsl_allows_early_fragment_tests(key))
+			xgpu_text_append(&text, "layout(early_fragment_tests) in;\n");
 		xgpu_text_append(&text,
-			"layout(early_fragment_tests) in;\n"
 			"layout(binding = 0, offset = 0) uniform atomic_uint visible_samples;\n");
 	}
 #endif
