@@ -23,7 +23,7 @@ class RendererBuildTests(unittest.TestCase):
                                        android_guest_only=True, android_guest_llvm_bin=tools,
                                        android_guest_gl_include=None,
                                        android_guest_cc="tools/ios_guest_cc.py" if ios else "tools/macos_guest_cc.py",
-                                       port_pgo="off")
+                                       port_pgo="off", port_release=True)
             with patch.object(android_build, "fetch_third_party"):
                 android_build.generate_android_build(ninja_syntax.Writer(stream), settings)
         return stream.getvalue()
@@ -35,7 +35,8 @@ class RendererBuildTests(unittest.TestCase):
                 for absent in ("d3d8_gl.c", "gl_functions.c", "guest_gl.c", "gl_imports.list",
                                "gl_include", "GLES2", "GLES3", "android_gl_stubs"):
                     self.assertNotIn(absent, graph)
-                for required in ("d3d8_metal.c", "HALO_MACOS_NATIVE_METAL=1", f"build/{output}/halo_guest.elf",
+                for required in ("d3d8_metal.c", "HALO_MACOS_NATIVE_METAL=1", "-DHALO_RELEASE",
+                                 f"build/{output}/halo_guest.elf",
                                  "native_host_imports.list", "metal_imports.list"):
                     self.assertIn(required, graph)
                 self.assertEqual("--renderer metal --plugin-only" in graph, bool(renderer))
@@ -44,7 +45,8 @@ class RendererBuildTests(unittest.TestCase):
 
     def test_iphone_guest_links_only_native_metal_with_signed_image_imports(self):
         graph = self.graph(ios=True)
-        for required in ("d3d8_metal.c", "HALO_MACOS_NATIVE_METAL=1", "native_host_imports.list",
+        for required in ("d3d8_metal.c", "HALO_MACOS_NATIVE_METAL=1", "-DHALO_RELEASE",
+                         "native_host_imports.list",
                          "port/macos/metal_imports.list", "tools/android_imports.py --ios",
                          "tools/ios_build.py --plugin-only", "build/ios/halo_guest.elf"):
             self.assertIn(required, graph)

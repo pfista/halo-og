@@ -444,6 +444,8 @@ def build_game(args):
         require(llvm_bin / "llvm-ar")
         require(llvm_bin / "ld.lld")
         configure_args = ["--macos", "--android-guest-llvm-bin", llvm_bin, "--pgo", "off"]
+        if not getattr(args, "debug_guest", False):
+            configure_args.append("--release")
         if args.renderer:
             configure_args += ["--macos-renderer", args.renderer]
         if args.compiler_launcher:
@@ -465,6 +467,8 @@ def main():
     parser.add_argument("--data-root", type=Path, default=ROOT / "assets")
     parser.add_argument("--no-data-path", action="store_true", help="First launch asks for independently supplied game data")
     parser.add_argument("--release", action="store_true", help="Developer ID signed, hardened runtime build; does not notarize or publish")
+    parser.add_argument("--debug-guest", action="store_true",
+                        help="Build the guest with checked assertions and the debug tracking heap instead of HALO_RELEASE")
     parser.add_argument("--update-feed", action="store_true",
                         help="Embed Halo's update feed and public key so this build installs published updates; --release implies it")
     parser.add_argument("--sign-identity", default="-")
