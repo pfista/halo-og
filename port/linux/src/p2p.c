@@ -499,7 +499,7 @@ static void *dns_worker(void *unused)
 			!strcmp(dns_entries[slot].host, host))
 		{
 			dns_entries[slot].address = address;
-			dns_entries[slot].completed_time = p2p_now() | 1UL;
+			dns_entries[slot].completed_time = p2p_now();
 			dns_entries[slot].state = address ? _dns_resolved : _dns_failed;
 		}
 	}
@@ -568,7 +568,7 @@ unsigned long p2p_resolve(const char *host)
 		return 0;
 	if (parse_ipv4_literal(host, &literal))
 		return literal;
-	now = p2p_now() | 1UL;
+	now = p2p_now();
 	pthread_mutex_lock(&dns_lock);
 	for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
 	{
@@ -590,14 +590,14 @@ unsigned long p2p_resolve(const char *host)
 		struct dns_entry *entry = &dns_entries[slot];
 
 		entry->touched_time = now;
-		if (entry->state == _dns_resolved && !elapsed(entry->completed_time, DNS_CACHE_TTL))
+		if (entry->state == _dns_resolved && (unsigned int)(now - entry->completed_time) < (unsigned int)DNS_CACHE_TTL)
 		{
 			unsigned long address = entry->address;
 
 			pthread_mutex_unlock(&dns_lock);
 			return address;
 		}
-		if (entry->state == _dns_failed && !elapsed(entry->completed_time, DNS_FAIL_TTL))
+		if (entry->state == _dns_failed && (unsigned int)(now - entry->completed_time) < (unsigned int)DNS_FAIL_TTL)
 		{
 			pthread_mutex_unlock(&dns_lock);
 			return 0;
@@ -1573,9 +1573,10 @@ static void stun_update(void)
 				if (!server->resolving)
 				{
 					server->resolving = 1;
-					server->resolve_time = p2p_now() | 1UL;
+					server->resolve_time = p2p_now();
 				}
-				else if (elapsed(server->resolve_time, STUN_ATTEMPTS * STUN_RETRY_INTERVAL))
+				else if ((unsigned int)(p2p_now() - server->resolve_time) >=
+					(unsigned int)(STUN_ATTEMPTS * STUN_RETRY_INTERVAL))
 				{
 					platform_log("Internet play: timed out looking up the STUN server %s", server->host);
 					server->resolving = 0;
@@ -1602,7 +1603,7 @@ static void stun_update(void)
 			if a refresh gets no answer after STUN_ATTEMPTS tries */
 			if (!server->refreshing)
 			{
-				if (elapsed(server->mapped_time, STUN_REFRESH_INTERVAL))
+				if ((unsigned int)(p2p_now() - server->mapped_time) >= (unsigned int)STUN_REFRESH_INTERVAL)
 				{
 					server->refreshing = 1;
 					server->attempts = 0;
@@ -1686,7 +1687,7 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 				server->mapped.address = mapped_address;
 				memcpy(&server->mapped.port, port, 2);
 				server->has_mapped = 1;
-				server->mapped_time = p2p_now() | 1UL;
+				server->mapped_time = p2p_now();
 				server->refreshing = 0;
 				platform_log("Internet play: this machine's public address is %s (from %s)",
 					log_address_ipv4(server->mapped.address, server->mapped.port, text, sizeof(text)), server->host);
@@ -1717,7 +1718,7 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 				}
 				server->mapped.address = new_address;
 				server->mapped.port = new_port;
-				server->mapped_time = p2p_now() | 1UL;
+				server->mapped_time = p2p_now();
 				server->refreshing = 0;
 			}
 			break;
