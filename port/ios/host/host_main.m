@@ -3,6 +3,11 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #import <Foundation/Foundation.h>
+#ifndef HALO_IOS_MAC_CHECK
+#import <UIKit/UIKit.h>
+extern void host_metal_set_backgrounded(int backgrounded);
+static NSArray *lifecycle_observers;
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +90,22 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD))
         host_fatal("Cannot initialize display: %s", SDL_GetError());
+#ifndef HALO_IOS_MAC_CHECK
+    @autoreleasepool {
+        /* Drain in-flight Metal command buffers and pause new GPU submissions
+         * synchronously before UIKit suspends the app to avoid background GPU aborts. */
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id resign = [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+            usingBlock:^(NSNotification *notification) { (void)notification; host_metal_set_backgrounded(1); }];
+        id background = [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
+            usingBlock:^(NSNotification *notification) { (void)notification; host_metal_set_backgrounded(1); }];
+        id active = [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+            usingBlock:^(NSNotification *notification) { (void)notification; host_metal_set_backgrounded(0); }];
+        lifecycle_observers = @[resign, background, active];
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+            host_metal_set_backgrounded(1);
+    }
+#endif
     const SDL_DisplayMode *display = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
     if (display && display->h > 0 && display->w > 0) {
         int long_side = display->w > display->h ? display->w : display->h;

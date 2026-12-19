@@ -9,6 +9,7 @@
 #include <mach/mach.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
@@ -210,9 +211,26 @@ struct Context {
 };
 Context context;
 std::mutex lock;
+std::atomic<bool> metal_backgrounded{false};
+std::mutex background_lock;
+std::condition_variable background_condition;
 void reap_pending(bool wait_oldest = false);
 void drain_pending();
 void drain_pending_shutdown() noexcept;
+void wait_until_foreground() {
+    while (metal_backgrounded.load(std::memory_order_acquire)) {
+        if ([NSThread isMainThread]) {
+            // Pump the main run loop without holding `lock` so UIKit/AppKit
+            // can deliver DidBecomeActive or termination without deadlocking.
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+        } else {
+            std::unique_lock<std::mutex> guard(background_lock);
+            background_condition.wait_for(guard, std::chrono::milliseconds(50), [] {
+                return !metal_backgrounded.load(std::memory_order_acquire);
+            });
+        }
+    }
+}
 
 uint64_t metrics_start(void) {
     if (!context.metrics.enabled) return 0;
@@ -2133,8 +2151,44 @@ extern "C" int host_metal_initialize(uint32_t window,uint32_t flags,uint32_t out
         catch (const std::bad_alloc &) { return reply(output,size,HALO_METAL_MEMORY); }
     }
 }
+extern "C" void host_metal_set_backgrounded(int backgrounded) {
+    const bool pause = backgrounded != 0;
+    if (pause) {
+        {
+            std::lock_guard<std::mutex> guard(background_lock);
+            metal_backgrounded.store(true, std::memory_order_release);
+        }
+        // Drain all in-flight command buffers synchronously before returning
+        // so zero GPU work remains active when the OS suspends background GPU use.
+        @autoreleasepool {
+            std::lock_guard<std::mutex> guard(lock);
+            if (context.device != nil) {
+                while (!context.pending.empty()) {
+                    try { reap_pending(true); }
+                    catch (...) { context.poisoned = true; }
+                }
+            }
+        }
+    } else {
+        {
+            std::lock_guard<std::mutex> guard(background_lock);
+            metal_backgrounded.store(false, std::memory_order_release);
+        }
+        background_condition.notify_all();
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+}
+extern "C" int host_metal_is_backgrounded(void) {
+    return metal_backgrounded.load(std::memory_order_acquire) ? 1 : 0;
+}
 extern "C" int host_metal_submit(uint32_t input,uint32_t bytes,uint32_t output,uint32_t size) {
-    @autoreleasepool { std::lock_guard<std::mutex> guard(lock);
+    @autoreleasepool {
+        std::unique_lock<std::mutex> guard(lock);
+        while (metal_backgrounded.load(std::memory_order_acquire)) {
+            guard.unlock();
+            wait_until_foreground();
+            guard.lock();
+        }
         bool executing = false;
         Prepared prepared;
         try {
@@ -2207,7 +2261,13 @@ extern "C" int host_metal_submit(uint32_t input,uint32_t bytes,uint32_t output,u
 }
 extern "C" int host_metal_readback(uint32_t id,uint32_t generation,uint32_t plane,uint32_t destination,
                                     uint32_t bytes,uint32_t output,uint32_t size) {
-    @autoreleasepool { std::lock_guard<std::mutex> guard(lock);
+    @autoreleasepool {
+        std::unique_lock<std::mutex> guard(lock);
+        while (metal_backgrounded.load(std::memory_order_acquire)) {
+            guard.unlock();
+            wait_until_foreground();
+            guard.lock();
+        }
         try {
             validate_reply(output,size); check(context.device != nil,HALO_METAL_NOT_INITIALIZED); check(!context.poisoned,HALO_METAL_GPU_ERROR);
             if (plane == HALO_METAL_VISIBILITY) {

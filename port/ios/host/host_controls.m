@@ -151,8 +151,9 @@ void host_ios_controls_initialize(SDL_Window *window) {
     for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
             usingBlock:^(NSNotification *notification) { (void)notification; refresh_controls(); }];
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue
-        usingBlock:^(NSNotification *notification) { (void)notification; [controls reset]; }];
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
+            usingBlock:^(NSNotification *notification) { (void)notification; [controls reset]; }];
     refresh_controls();
     host_logf(HOST_LOG_INFO, "Touch controls ready (%u)", id);
 }
