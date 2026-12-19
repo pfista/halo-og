@@ -606,6 +606,76 @@ Not tested in this pass: live builds or runs on Windows, Linux, Android (includi
 live in-game Metal/GL visual verification of additive z-sprite particles; and
 retail Xbox comparisons.
 
+### Codebase audit stability, matchmaking, rendering, and performance pass (December 19, 2026)
+
+Halo OG-native bug fixes and performance improvements across six parallel
+workstreams (`9d51086af..HEAD`), preserving original Xbox visuals, 30 Hz
+simulation, stock defaults (`port_config.c` untouched), the 260-byte Metal
+pixel-shader key ABI, and 0.7.x wire compatibility (`HALO_PORT_NETWORK_VERSION`
+unchanged):
+
+- **Apple / Native Metal stability, color fidelity & speed:** async-signal-safe
+  16 KB write-watch fault state machine (`port/macos/host/host_memory.c`);
+  transient missing/0×0 drawable skips without poisoning (`host_metal.mm`);
+  synchronous iOS background Metal pause/drain (`host_main.m`, `host_controls.m`,
+  `host_metal.mm`); `CAMetalLayer.colorspace = sRGB` to fix Display P3
+  oversaturation; HUD/text/texture/program leak prevention + 4,096 visibility
+  query cap fix (`d3d8_metal.c`); per-packet delta `validate()` overlay,
+  copy-on-write backbuffer history aliasing, cached clear depth-stencil states,
+  `framebufferOnly = YES`, live `async_submit` interpolation toggle, and vblank
+  post-sleep clamp; Sparkle `didFinishUpdateCycleForUpdateCheck` quit-wait fix
+  (`host_menu.m`); automatic `"Halo OG Local Dev"` self-signed local cert
+  support (`tools/macos_build.py`).
+- **Multiplayer P2P reliability, Tailscale candidates & Game Directory:**
+  async DNS pool off `p2p_thread`, 1024-bit tunnel anti-replay window,
+  immediate `ikcp_flush()` + `ikcp_check()` sleep bounding, overlapped
+  STUN/MQTT startup with fast `ECONNREFUSED` detection, invite rotation on host
+  exit/public-to-private switch, UPnP/STUN failure invalidation, Tailscale
+  (`100.64.0.0/10`) & secondary LAN candidate advertising within the existing
+  4-candidate wire cap, `xnet.c` port cache, Darwin loopback TCP buffer sizing,
+  clean-quit listing withdrawal & persistent HTTP sessions, malformed directory
+  entry skipping + version-filter-before-truncate, and Cloudflare Worker IPv6
+  `/64` quotas, invite dedup, rate limits, and 2–3s edge cache headers (worker
+  not yet deployed).
+- **Split-screen UI & System Link scrolling:** fixed split-screen pause
+  frame/text/spinner clipping across 1P/2P/4P 4:3 and 16:9 panes (`ui_widget.c`,
+  `rasterizer_text.c`) and made the original 9-row Xbox System Link game list
+  scrollable up to 73 games using existing 2-byte struct padding (`ui_widget.c`,
+  `ui_widget_game_data_input_functions.c`).
+- **OpenGL/GLES parity, Smooth Motion pacing & Windows CPU spin:** fixed
+  desktop GL startup resize stuck at 480p (`d3d8_gl.c`, `sdl_platform.c`),
+  Android GLES `copy_image` extension resolution and `early_fragment_tests`
+  guards, Metal `nv2a_lit`/clip `w==0` NaN guards, GLSL `_mode_dot_zw`
+  out-of-range discard, `xbox_textures.c` 1–3 byte OOB read, GL fence/UI
+  minimize/64-bit serial/HUD eviction/program-cache flush cleanups, Smooth
+  Motion post-load catch-up burst & duplicate `render_interpolation_frame_begin`
+  fixes, vblank sleep clamp, and Windows `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`
+  idle spin reduction (`win32_posix.c`).
+- **Runtime, audio, map distribution & updaters:** removed Linux global
+  `download_lock` across HTTPS transfers and hardened `posix_update.c`; fixed
+  Windows relaunch `.old` cleanup race, folder writability check, cancel
+  handling, and automatic proxy discovery (`update_install.c`,
+  `release_discovery.c`, `win32_update.c`); fixed macOS launch map double-rehash,
+  main-thread WAV stall, 128 MiB cap, and failed-download lobby hang; 256 KiB
+  SHA-256 hashing, `xbox_files.c` exact-case fast path + bounce pool,
+  symlink-ancestor download fix + FAT32 `rename` fallback, Timer Audio retry,
+  XISO v5 header validation (`xiso.c`, `XisoExtractor.java`); main-thread SDL
+  rumble deduplication, refcounted `host_sdl.c` handle reuse, `guest_thread.c`
+  leak fix, ARM64 atomic sync fixes, bit-exact reverb onset/modulo speedup,
+  `memory_watch` range coalescing, and `memset_pattern` word writes.
+- **Documentation:** added player-facing `docs/setup-ios.md` and linked it from
+  `README.md` (paired with `oghalo-website` iOS setup instructions).
+
+Validation on December 19 (Apple Silicon Mac): 279/279 combined CI +
+6-workstream unit/ASan+UBSan/Metal GPU tests passed, 13/13 Game Directory
+Cloudflare Worker Miniflare tests passed, full native Metal Mac `-DHALO_RELEASE`
+build (1,468 guest steps + host link) and `tools/test_macos_runtime.py --standalone`
+passed, 13 modified C files compiled cleanly under Android GLES `-DHALO_RELEASE`,
+and `/Applications/Halo OG.app` passed `codesign --verify --deep --strict`.
+Not tested locally: live Windows, Linux, Android (including `XisoExtractor.java`),
+and physical iPhone builds/runs, deployed Cloudflare Worker traffic, live
+multi-machine playtest, and retail Xbox comparisons.
+
 ## Desktop OpenGL lens flare visibility
 
 Since `42256112`, Windows and Linux use the latest completed visibility test for each light and
