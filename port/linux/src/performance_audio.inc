@@ -136,26 +136,29 @@ static void performance_audio_clear_clips(void)
 static BOOL performance_audio_load_pack(const char *root)
 {
 	unsigned long index;
-	BOOL complete = TRUE;
 	for (index = 0; index < sizeof(performance_audio_cues) / sizeof(performance_audio_cues[0]); index++)
 	{
 		if (!performance_audio_load_clip(index, root) && index < PERFORMANCE_AUDIO_REQUIRED_CLIPS)
-			complete = FALSE;
+		{
+			/* A pack is one complete directory. Stop on the first missing
+			or invalid required clip so retrying while a background download
+			is still in progress does minimal I/O, and never keep partial samples. */
+			performance_audio_clear_clips();
+			return FALSE;
+		}
 	}
-	/* A pack is one complete directory. Never combine user-local recordings
-	with a partial managed pack, or keep samples from a failed first root. */
-	if (!complete)
-		performance_audio_clear_clips();
-	return complete;
+	return TRUE;
 }
 
 int halo_performance_audio_available(void)
 {
-	if (!performance_audio_loaded)
+	if (!performance_audio_complete)
 	{
 		performance_audio_loaded = TRUE;
-		/* User-local complete packs take priority over managed downloads. Keep
-		the first result for this process so capabilities cannot change midjoin. */
+		/* User-local complete packs take priority over managed downloads.
+		Retry while unavailable so background-downloaded timer packs work
+		in the same session without requiring a restart. Once a complete
+		pack is loaded, keep it for this process. */
 		performance_audio_complete = performance_audio_load_pack(platform_data_root());
 		if (!performance_audio_complete)
 			performance_audio_complete = performance_audio_load_pack(platform_save_root());

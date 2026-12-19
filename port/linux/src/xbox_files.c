@@ -48,16 +48,29 @@ static BOOL has_maps(const char *directory)
 	struct posix_file_information information;
 	int length;
 
-	if (!directory_exists(directory) ||
-		!posix_find_entry_case_insensitive(directory, "maps", on_disk, sizeof(on_disk)))
+	if (!directory_exists(directory))
 		return FALSE;
-	length = snprintf(maps, sizeof(maps), "%s/%s", directory, on_disk);
-	if (length < 0 || length >= (int)sizeof(maps) || posix_stat(maps, &information) != 0 ||
-		!(information.flags & _posix_file_is_directory) ||
-		!posix_find_entry_case_insensitive(maps, "ui.map", on_disk, sizeof(on_disk)))
+	length = snprintf(maps, sizeof(maps), "%s/maps", directory);
+	if (length < 0 || length >= (int)sizeof(maps))
 		return FALSE;
-	snprintf(ui, sizeof(ui), "%s/%s", maps, on_disk);
-	return posix_stat(ui, &information) == 0 && !(information.flags & _posix_file_is_directory);
+	if (posix_stat(maps, &information) != 0 || !(information.flags & _posix_file_is_directory))
+	{
+		if (!posix_find_entry_case_insensitive(directory, "maps", on_disk, sizeof(on_disk)))
+			return FALSE;
+		length = snprintf(maps, sizeof(maps), "%s/%s", directory, on_disk);
+		if (length < 0 || length >= (int)sizeof(maps) || posix_stat(maps, &information) != 0 ||
+			!(information.flags & _posix_file_is_directory))
+			return FALSE;
+	}
+	length = snprintf(ui, sizeof(ui), "%s/ui.map", maps);
+	if (length >= 0 && length < (int)sizeof(ui) &&
+		posix_stat(ui, &information) == 0 && !(information.flags & _posix_file_is_directory))
+		return TRUE;
+	if (!posix_find_entry_case_insensitive(maps, "ui.map", on_disk, sizeof(on_disk)))
+		return FALSE;
+	length = snprintf(ui, sizeof(ui), "%s/%s", maps, on_disk);
+	return length >= 0 && length < (int)sizeof(ui) &&
+		posix_stat(ui, &information) == 0 && !(information.flags & _posix_file_is_directory);
 }
 
 static void trim_separators(char *path)
@@ -284,17 +297,23 @@ void platform_translate_path(const char *xbox_path, char *host_path, unsigned lo
 			char drive_name[2] = { drive, 0 }, on_disk[256];
 			const char *saves = platform_save_root();
 
-			/* A migrated existing U/ or Z/ directory is the same Xbox drive.
-			Keep its spelling, just as the following path components do. */
-			if (!posix_find_entry_case_insensitive(saves, drive_name, on_disk, sizeof(on_disk)))
-				snprintf(on_disk, sizeof(on_disk), "%s", drive_name);
-			snprintf(resolved, sizeof(resolved), "%s/%s", saves, on_disk);
+			snprintf(resolved, sizeof(resolved), "%s/%c", saves, drive);
+			if (posix_stat(resolved, &information) != 0)
+			{
+				/* A migrated existing U/ or Z/ directory is the same Xbox drive.
+				Keep its spelling, just as the following path components do. */
+				if (posix_find_entry_case_insensitive(saves, drive_name, on_disk, sizeof(on_disk)))
+					snprintf(resolved, sizeof(resolved), "%s/%s", saves, on_disk);
+				/* every Xbox drive always exists; create its directory on first use */
+				if (posix_stat(resolved, &information) != 0)
+					posix_make_directory(resolved);
+			}
 #else
 			snprintf(resolved, sizeof(resolved), "%s/%c", platform_save_root(), drive);
-#endif
 			/* every Xbox drive always exists; create its directory on first use */
 			if (posix_stat(resolved, &information) != 0)
 				posix_make_directory(resolved);
+#endif
 		}
 		cursor += 2;
 	}
@@ -313,23 +332,28 @@ void platform_translate_path(const char *xbox_path, char *host_path, unsigned lo
 		if (!component_length || !strcmp(component, "."))
 			continue;
 
-		if (
 #ifdef HALO_MACOS
-			!managed_exact &&
-#endif
-			posix_find_entry_case_insensitive(resolved, component, on_disk, sizeof(on_disk)))
-		{
-			/* prefer an exact match when several spellings exist */
-			char exact[1100];
-			struct posix_file_information information;
-
-			snprintf(exact, sizeof(exact), "%s/%s", resolved, component);
-			if (posix_stat(exact, &information) == 0)
-				snprintf(on_disk, sizeof(on_disk), "%s", component);
-		}
-		else
+		if (managed_exact)
 		{
 			snprintf(on_disk, sizeof(on_disk), "%s", component);
+		}
+		else
+#endif
+		{
+			/* Try exact-case stat before scanning the directory with opendir/readdir. */
+			char exact[1300];
+			struct posix_file_information information;
+			int exact_length = snprintf(exact, sizeof(exact), "%s/%s", resolved, component);
+
+			if (exact_length >= 0 && exact_length < (int)sizeof(exact) &&
+				posix_stat(exact, &information) == 0)
+			{
+				snprintf(on_disk, sizeof(on_disk), "%s", component);
+			}
+			else if (!posix_find_entry_case_insensitive(resolved, component, on_disk, sizeof(on_disk)))
+			{
+				snprintf(on_disk, sizeof(on_disk), "%s", component);
+			}
 		}
 		length = strlen(resolved);
 		snprintf(resolved + length, sizeof(resolved) - length, "/%s", on_disk);
@@ -444,6 +468,38 @@ HANDLE WINAPI CreateFileA(LPCSTR file_name, DWORD desired_access, DWORD share_mo
 }
 
 #define READ_BOUNCE_SIZE 0x40000UL
+#define READ_BOUNCE_POOL_SIZE 4
+
+static pthread_mutex_t read_bounce_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *read_bounce_pool[READ_BOUNCE_POOL_SIZE];
+static unsigned read_bounce_pool_count;
+
+static char *acquire_read_bounce(void)
+{
+	char *buffer = NULL;
+
+	pthread_mutex_lock(&read_bounce_lock);
+	if (read_bounce_pool_count > 0)
+		buffer = read_bounce_pool[--read_bounce_pool_count];
+	pthread_mutex_unlock(&read_bounce_lock);
+	if (!buffer)
+		buffer = malloc(READ_BOUNCE_SIZE);
+	return buffer;
+}
+
+static void release_read_bounce(char *buffer)
+{
+	if (!buffer)
+		return;
+	pthread_mutex_lock(&read_bounce_lock);
+	if (read_bounce_pool_count < READ_BOUNCE_POOL_SIZE)
+	{
+		read_bounce_pool[read_bounce_pool_count++] = buffer;
+		buffer = NULL;
+	}
+	pthread_mutex_unlock(&read_bounce_lock);
+	free(buffer);
+}
 
 static ssize_t read_some(struct platform_file *file, void *buffer, size_t count, BOOL positioned,
 	unsigned long long offset)
@@ -462,9 +518,9 @@ static BOOL read_at(struct platform_file *file, LPVOID buffer, DWORD count, LPDW
 	faulting. Guest memory is therefore filled through a bounce buffer: the
 	copy faults like any other write, at the moment the data really lands,
 	so a texture uploaded while the read is in flight is refreshed. */
-	BOOL bounce = platform_is_contiguous(buffer) ||
-		platform_is_contiguous((char *)buffer + (count ? count - 1 : 0));
-	char *staging = bounce ? malloc(count < READ_BOUNCE_SIZE ? count : READ_BOUNCE_SIZE) : NULL;
+	BOOL bounce = count > 0 && (platform_is_contiguous(buffer) ||
+		platform_is_contiguous((char *)buffer + (count - 1)));
+	char *staging = bounce ? acquire_read_bounce() : NULL;
 
 	if (bounce && !staging)
 	{
@@ -486,7 +542,7 @@ static BOOL read_at(struct platform_file *file, LPVOID buffer, DWORD count, LPDW
 			platform_set_last_error_from_errno(errno);
 			if (bytes_read)
 				*bytes_read = total;
-			free(staging);
+			release_read_bounce(staging);
 			return FALSE;
 		}
 		if (result == 0)
@@ -495,7 +551,7 @@ static BOOL read_at(struct platform_file *file, LPVOID buffer, DWORD count, LPDW
 			memcpy((char *)buffer + total, staging, (size_t)result);
 		total += (DWORD)result;
 	}
-	free(staging);
+	release_read_bounce(staging);
 	if (bytes_read)
 		*bytes_read = total;
 	return TRUE;

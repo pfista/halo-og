@@ -265,13 +265,23 @@ static int sync_file(const char *path)
 }
 static int publish_directory(const char *source, const char *target)
 {
+    struct stat info;
 #if defined(__linux__)
-    return syscall(SYS_renameat2, AT_FDCWD, source, AT_FDCWD, target, RENAME_NOREPLACE) == 0;
+    if (syscall(SYS_renameat2, AT_FDCWD, source, AT_FDCWD, target, RENAME_NOREPLACE) == 0)
+        return 1;
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP && errno != ENOTSUP)
+        return 0;
 #elif defined(__APPLE__)
-    return renamex_np(source, target, RENAME_EXCL) == 0;
-#else
-    (void)source; (void)target; return 0;
+    if (renamex_np(source, target, RENAME_EXCL) == 0)
+        return 1;
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP && errno != ENOTSUP)
+        return 0;
 #endif
+    /* Fallback for filesystems (FAT32/exFAT/SD cards/FUSE) lacking atomic
+       no-replace rename: refuse if target already exists. */
+    if (lstat(target, &info) == 0 || errno != ENOENT)
+        return 0;
+    return rename(source, target) == 0;
 }
 #endif
 
@@ -309,28 +319,91 @@ static int find_child(const char *parent, const char *name, char *out, size_t ca
 #endif
     return found;
 }
-static int real_directory_chain(const char *path)
+static int normalize_path(const char *path, char *out, size_t capacity)
 {
-    char absolute[PATH_BYTES]; size_t begin = 1;
+    size_t length;
+    if (!path || !path[0]) return 0;
 #ifdef _WIN32
     wchar_t input[PATH_BYTES], full[PATH_BYTES];
-    DWORD length;
-    if (!wide_path(path, input) || !(length = GetFullPathNameW(input, PATH_BYTES, full, NULL)) || length >= PATH_BYTES ||
-        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, absolute, sizeof(absolute), NULL, NULL)) return 0;
+    DWORD wide_length;
+    if (!wide_path(path, input) || !(wide_length = GetFullPathNameW(input, PATH_BYTES, full, NULL)) || wide_length >= PATH_BYTES ||
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, out, (int)capacity, NULL, NULL)) return 0;
     /* Refuse device/UNC namespaces rather than interpreting network aliases. */
-    if (!isalpha((unsigned char)absolute[0]) || absolute[1] != ':' || (absolute[2] != '/' && absolute[2] != '\\')) return 0;
-    begin = 3;
+    if (!isalpha((unsigned char)out[0]) || out[1] != ':' || (out[2] != '/' && out[2] != '\\')) return 0;
+    length = strlen(out);
+    while (length > 3 && (out[length - 1] == '/' || out[length - 1] == '\\')) out[--length] = 0;
+    return 1;
 #else
-    if (path[0] == '/') { if (strlen(path) >= sizeof(absolute)) return 0; strcpy(absolute, path); }
-    else {
-        char cwd[PATH_BYTES]; if (!getcwd(cwd, sizeof(cwd)) || !join_path(absolute, sizeof(absolute), cwd, path)) return 0;
+    if (path[0] == '/') {
+        if (strlen(path) >= capacity) return 0;
+        strcpy(out, path);
+    } else {
+        char cwd[PATH_BYTES];
+        size_t cwd_length;
+        const char *relative = path;
+        if (!getcwd(cwd, sizeof(cwd))) return 0;
+        cwd_length = strlen(cwd);
+        while (cwd_length > 1 && cwd[cwd_length - 1] == '/') cwd[--cwd_length] = 0;
+        while (relative[0] == '.' && relative[1] == '/') relative += 2;
+        if (!relative[0] || !strcmp(relative, ".")) {
+            if (cwd_length >= capacity) return 0;
+            strcpy(out, cwd);
+        } else if (cwd_length == 1 && cwd[0] == '/') {
+            int written = snprintf(out, capacity, "/%s", relative);
+            if (written < 0 || (size_t)written >= capacity) return 0;
+        } else if (!join_path(out, capacity, cwd, relative)) {
+            return 0;
+        }
     }
+    length = strlen(out);
+    while (length > 1 && out[length - 1] == '/') out[--length] = 0;
+    if (length >= 2 && out[length - 2] == '/' && out[length - 1] == '.') {
+        if (length == 2) out[1] = 0;
+        else out[length - 2] = 0;
+    }
+    return 1;
 #endif
-    for (size_t i = begin; ; i++) {
+}
+static int path_prefix_matches(const char *path, const char *base, size_t base_length)
+{
+#ifdef _WIN32
+    for (size_t i = 0; i < base_length; i++) {
+        char a = path[i] == '\\' ? '/' : (char)tolower((unsigned char)path[i]);
+        char b = base[i] == '\\' ? '/' : (char)tolower((unsigned char)base[i]);
+        if (a != b) return 0;
+    }
+    return path[base_length] == 0 || path[base_length] == '/' || path[base_length] == '\\';
+#else
+    if (base_length == 1 && base[0] == '/') return path[0] == '/';
+    return !strncmp(path, base, base_length) && (path[base_length] == 0 || path[base_length] == '/');
+#endif
+}
+/* Reject symlinks/reparse points at the managed save root or beneath it,
+   while allowing OS-level ancestor symlinks above the root (e.g. Fedora
+   Silverblue /home -> /var/home or Windows junctions above %APPDATA%). */
+static int real_directory_chain(const char *path)
+{
+    char base[PATH_BYTES], absolute[PATH_BYTES];
+    size_t base_length, i;
+    const char *root = platform_save_root();
+    if (!normalize_path(root, base, sizeof(base)) || !normalize_path(path, absolute, sizeof(absolute))) return 0;
+    if (path_kind(base) != 2) return 0;
+    base_length = strlen(base);
+    if (!path_prefix_matches(absolute, base, base_length)) return 0;
+    if (!absolute[base_length]) return 1;
+    i = (base_length == 1 && base[0] == '/') ? 1 :
+        (base_length == 3 && base[1] == ':' && (base[2] == '/' || base[2] == '\\')) ? 3 : base_length + 1;
+    for (size_t start = i; ; i++) {
         if (!absolute[i] || absolute[i] == '/' || absolute[i] == '\\') {
-            char separator = absolute[i]; absolute[i] = 0;
+            size_t segment = i - start;
+            char separator = absolute[i];
+            if (!segment || (segment == 1 && absolute[start] == '.') ||
+                (segment == 2 && absolute[start] == '.' && absolute[start + 1] == '.')) return 0;
+            absolute[i] = 0;
             if (path_kind(absolute) != 2) return 0;
-            absolute[i] = separator; if (!separator) break;
+            absolute[i] = separator;
+            if (!separator) break;
+            start = i + 1;
         }
     }
     return 1;

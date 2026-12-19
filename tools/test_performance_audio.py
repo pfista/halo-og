@@ -91,7 +91,7 @@ static int IDirectSound_CreateSoundStream(void *sound,const DSSTREAMDESC *descri
 static int stream_process(IDirectSoundStream *stream,const XMEDIAPACKET *packet,void *output) {
  (void)stream; (void)output; assert(packet->pvBuffer && packet->dwMaxSize); ++played; played_bytes=packet->dwMaxSize; return 0;
 }
-static int spatial_audio_enabled;
+__attribute__((unused)) static int spatial_audio_enabled;
 struct hrtf_parameters { float gain; };
 static float spatialize(const struct sdl_stream *stream,float *left,float *right,float *room,struct hrtf_parameters *ears) { (void)ears; (void)stream; *left=*right=*room=1.0f; return 1.0f; }
 /* PRODUCTION VOICE GAIN AND AUDIO PACK IMPLEMENTATION */
@@ -260,8 +260,10 @@ int main(int argc, char **argv) {
  /* Optional cues remain in the chosen pack; they never fall through alone. */
  assert(!performance_audio_clips[43].samples);
  if (!expected) {
-  root = argv[5]; /* A ready pack cannot change capabilities during this run. */
-  assert(!halo_performance_audio_available());
+  root = argv[5]; /* Background-downloaded timer packs become available without restarting. */
+  assert(halo_performance_audio_available() == 1);
+  for (unsigned i = 0; i < 43; i++)
+   assert(performance_audio_clips[i].samples && performance_audio_clips[i].samples[0] == 31);
  }
  performance_audio_clear_clips();
  return 0;

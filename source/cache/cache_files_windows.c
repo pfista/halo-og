@@ -442,6 +442,21 @@ static unsigned char native_cache_source_digests[NUMBER_OF_CACHED_MAP_FILES][32]
 static boolean native_cache_copy_verified;
 static unsigned char native_cache_copy_digest[32];
 static struct cache_file_header native_cache_copy_header;
+struct native_cache_source_stamp
+{
+	boolean valid;
+	unsigned long size;
+	FILETIME created;
+	FILETIME written;
+	unsigned long verified_tick;
+	char path[256];
+};
+static struct native_cache_source_stamp native_cache_slot_stamps[NUMBER_OF_CACHED_MAP_FILES];
+
+enum
+{
+	NATIVE_CACHE_RECENT_VALIDATION_MS = 2000,
+};
 
 /* A retail CRC can be absent or deliberately reused by an authoring tool.
    It cannot by itself identify the bytes copied into a persistent slot. */
@@ -532,8 +547,8 @@ static boolean native_cache_certificate_write(short map_file_index, unsigned cha
 
 static boolean native_cache_source_hash(char const *map_name, unsigned char digest[32])
 {
+	static unsigned char bytes[262144];
 	struct sha256 hash;
-	unsigned char bytes[4096];
 	unsigned long size, high = 0, after_size, after_high = 0, read, total = 0;
 	FILETIME created, written, after_created, after_written;
 	char path[256];
@@ -596,6 +611,87 @@ static boolean native_cache_slot_validate(short map_file_index)
 		memset(&map_file->header, 0, sizeof(map_file->header));
 	}
 	return valid;
+}
+
+static boolean native_cache_source_stat(
+	char const *map_name,
+	char path[256],
+	unsigned long *size_out,
+	FILETIME *created_out,
+	FILETIME *written_out)
+{
+	unsigned long size, high = 0;
+	HANDLE file;
+	boolean valid = FALSE;
+
+	cache_file_get_map_path(map_name, path);
+	file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return FALSE;
+	size = GetFileSize(file, &high);
+	if (size != INVALID_FILE_SIZE && high == 0 &&
+		size >= sizeof(struct cache_file_header) &&
+		size <= HALO_PORT_MULTIPLAYER_CACHE_SIZE &&
+		GetFileTime(file, created_out, NULL, written_out))
+	{
+		*size_out = size;
+		valid = TRUE;
+	}
+	CloseHandle(file);
+	return valid;
+}
+
+static void native_cache_slot_stamp_clear(short map_file_index)
+{
+	if (map_file_index >= 0 && map_file_index < NUMBER_OF_CACHED_MAP_FILES)
+		memset(&native_cache_slot_stamps[map_file_index], 0, sizeof(native_cache_slot_stamps[map_file_index]));
+}
+
+static void native_cache_slot_stamp_record(short map_file_index, char const *map_name)
+{
+	struct native_cache_source_stamp stamp;
+
+	native_cache_slot_stamp_clear(map_file_index);
+	if (map_file_index < 0 || map_file_index >= NUMBER_OF_CACHED_MAP_FILES || !map_name || !map_name[0])
+		return;
+	memset(&stamp, 0, sizeof(stamp));
+	if (native_cache_source_stat(map_name, stamp.path, &stamp.size, &stamp.created, &stamp.written))
+	{
+		stamp.verified_tick = GetTickCount();
+		stamp.valid = TRUE;
+		native_cache_slot_stamps[map_file_index] = stamp;
+	}
+}
+
+static boolean native_cache_slot_recently_verified(short map_file_index, char const *map_name)
+{
+	struct cached_map_file *map_file;
+	struct native_cache_source_stamp const *stamp;
+	struct cache_file_header source_header;
+	unsigned char certified[32];
+	char path[256];
+	unsigned long size;
+	FILETIME created, written;
+
+	if (map_file_index < 0 || map_file_index >= NUMBER_OF_CACHED_MAP_FILES ||
+		!native_cache_verified_slots[map_file_index])
+		return FALSE;
+	stamp = &native_cache_slot_stamps[map_file_index];
+	if (!stamp->valid ||
+		(unsigned long)(GetTickCount() - stamp->verified_tick) >= NATIVE_CACHE_RECENT_VALIDATION_MS)
+		return FALSE;
+	map_file = cached_map_file_get(map_file_index);
+	if (!map_file->header.name[0] ||
+		!cache_file_read_header_from_dvd(map_name, &source_header) ||
+		!native_cache_headers_equal(&map_file->header, &source_header) ||
+		!native_cache_certificate_read(map_file_index, certified) ||
+		memcmp(certified, native_cache_source_digests[map_file_index], sizeof(certified)) != 0 ||
+		!native_cache_source_stat(map_name, path, &size, &created, &written))
+		return FALSE;
+	return size == stamp->size &&
+		!strcmp(path, stamp->path) &&
+		!memcmp(&created, &stamp->created, sizeof(created)) &&
+		!memcmp(&written, &stamp->written, sizeof(written));
 }
 #endif
 
@@ -772,8 +868,19 @@ boolean cache_files_precache_map_validate(char const *map_name)
 	{
 		if (!_stricmp(map_name, cached_map_file_get(map_file_index)->header.name))
 		{
-			if (native_cache_slot_validate(map_file_index))
+			if (native_cache_slot_recently_verified(map_file_index, map_name))
+			{
 				found = TRUE;
+			}
+			else if (native_cache_slot_validate(map_file_index))
+			{
+				native_cache_slot_stamp_record(map_file_index, map_name);
+				found = TRUE;
+			}
+			else
+			{
+				native_cache_slot_stamp_clear(map_file_index);
+			}
 		}
 	}
 	return found;
@@ -815,6 +922,7 @@ boolean cache_files_precache_map_begin(
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			native_cache_copy_verified = FALSE;
+			native_cache_slot_stamp_clear(map_file_index);
 			if (!native_cache_source_hash(cache_map_name, native_cache_copy_digest) ||
 				!native_cache_certificate_remove(map_file_index))
 			{
@@ -895,6 +1003,7 @@ void cache_files_initialize(
 	memset(&expanded_cache_copy, 0, sizeof(expanded_cache_copy));
 	memset(native_cache_verified_slots, 0, sizeof(native_cache_verified_slots));
 	memset(native_cache_source_digests, 0, sizeof(native_cache_source_digests));
+	memset(native_cache_slot_stamps, 0, sizeof(native_cache_slot_stamps));
 	native_cache_copy_verified = FALSE;
 #endif
 	cache_file_globals.requests = match_malloc(
@@ -944,6 +1053,7 @@ void cache_files_precache_map_end(
 		if (valid)
 		{
 			memcpy(native_cache_source_digests[map_file_index], after, sizeof(after));
+			native_cache_slot_stamp_record(map_file_index, cache_file_globals.copying_to_map_file_name);
 			if (expanded_cache_copy.expanded && !strcmp(expanded_cache_copy.physical_name, map_file->header.name))
 				expanded_cache_slots[map_file_index] = expanded_cache_copy;
 		}
@@ -951,6 +1061,7 @@ void cache_files_precache_map_end(
 		{
 			memset(&map_file->header, 0, sizeof(map_file->header));
 			memset(native_cache_source_digests[map_file_index], 0, sizeof(after));
+			native_cache_slot_stamp_clear(map_file_index);
 			native_cache_certificate_remove(map_file_index);
 			error(_error_silent, "map cache source verification or certificate write failed; map must be recopied");
 		}
@@ -1332,8 +1443,14 @@ static void cache_files_open_cache_files(
 #endif
 				valid)
 			{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				native_cache_slot_stamp_record(map_file_index, map_file->header.name);
+#endif
 				continue;
 			}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			native_cache_slot_stamp_clear(map_file_index);
+#endif
 		}
 
 		memset(

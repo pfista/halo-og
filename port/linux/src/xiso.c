@@ -411,6 +411,38 @@ done:
 	return result;
 }
 
+/* Confirm ui.map has a valid original Xbox v5 cache header before extracting
+   gigabytes of disc data. When check_build is non-zero (automatic probe),
+   also require a supported NTSC or PAL build string. */
+static int validate_ui_map_header(struct xiso_image *image, const struct xiso_file *entries, int entry_count,
+	int check_build)
+{
+	int index;
+
+	for (index = 0; index < entry_count; index++)
+	{
+		if (names_match(entries[index].name, "ui.map"))
+		{
+			unsigned char header[SECTOR_SIZE];
+			unsigned long long offset = image->partition + (unsigned long long)entries[index].sector * SECTOR_SIZE;
+
+			if (entries[index].size < sizeof(header) || !read_at(image, offset, header, sizeof(header)) ||
+				memcmp(header, "daeh", 4) || read_u32(header + 4) != 5 || memcmp(header + 2044, "toof", 4))
+			{
+				return fail(image, "The disc image's ui.map is not a supported original Xbox Halo cache. Use an Xbox NTSC or PAL disc image, not a PC or Custom Edition image.%s", NULL);
+			}
+			if (check_build && (!memchr(header + 64, '\0', 32) ||
+				(strcmp((const char *)header + 64, "01.10.12.2276") &&
+				strcmp((const char *)header + 64, "01.01.14.2342"))))
+			{
+				return fail(image, "The disc image's ui.map is not a supported original Xbox Halo cache. Use an Xbox NTSC or PAL disc image, not a PC or Custom Edition image.%s", NULL);
+			}
+			return 1;
+		}
+	}
+	return fail(image, "The disc image's maps folder has no ui.map: it is not a Halo disc.%s", NULL);
+}
+
 int xiso_probe_maps(const char *image_path, char *error, int error_size)
 {
 	struct xiso_image image;
@@ -430,23 +462,7 @@ int xiso_probe_maps(const char *image_path, char *error, int error_size)
 	NTSC and PAL supported UI builds are both importable; community downloads
 	separately require the NTSC build. */
 	if (result)
-	{
-		int index;
-		for (index = 0; index < entry_count; index++)
-		{
-			if (names_match(entries[index].name, "ui.map"))
-			{
-				unsigned char header[SECTOR_SIZE];
-				unsigned long long offset = image.partition + (unsigned long long)entries[index].sector * SECTOR_SIZE;
-				if (entries[index].size < sizeof(header) || !read_at(&image, offset, header, sizeof(header)) ||
-					memcmp(header, "daeh", 4) || read_u32(header + 4) != 5 || memcmp(header + 2044, "toof", 4) ||
-					!memchr(header + 64, '\0', 32) ||
-					(strcmp((const char *)header + 64, "01.10.12.2276") && strcmp((const char *)header + 64, "01.01.14.2342")))
-					result = fail(&image, "The disc image's ui.map is not a supported original Xbox Halo cache. Use an Xbox NTSC or PAL disc image, not a PC or Custom Edition image.%s", NULL);
-				break;
-			}
-		}
-	}
+		result = validate_ui_map_header(&image, entries, entry_count, 1);
 	free(entries);
 	close(image.descriptor);
 	return result;
@@ -475,7 +491,8 @@ int xiso_extract_maps(const char *image_path, const char *destination, xiso_prog
 		fail(&image, "Out of memory.%s", NULL);
 		goto done;
 	}
-	if (!load_maps_directory(&image, entries, &entry_count))
+	if (!load_maps_directory(&image, entries, &entry_count) ||
+		!validate_ui_map_header(&image, entries, entry_count, 0))
 		goto done;
 	for (index = 0; index < entry_count; index++)
 		total += entries[index].size;

@@ -297,7 +297,8 @@ class CacheFileIdentityTests(unittest.TestCase):
                 self.assertFalse(self.equal(cached, source))
 
     def source_bytes(self):
-        return bytes(self.header()) + bytes(range(256)) * 25 + b"exact source ending"
+        # Exceed the 256 KiB streaming read buffer so multi-chunk hashing and early EOF are exercised.
+        return bytes(self.header()) + bytes(range(256)) * 1025 + b"exact source ending"
 
     def hash_source(self, source, faults=0):
         buffer = None if source is None else ctypes.create_string_buffer(source)

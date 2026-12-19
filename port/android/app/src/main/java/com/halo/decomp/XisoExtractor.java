@@ -77,6 +77,9 @@ final class XisoExtractor {
     private static final int MAXIMUM_FILES = 256;
     private static final int COPY_BUFFER_SIZE = 1 << 20;
     private static final byte[] VOLUME_MAGIC = "MICROSOFT*XBOX*MEDIA".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CACHE_HEADER_MAGIC = "daeh".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] CACHE_FOOTER_MAGIC = "toof".getBytes(StandardCharsets.US_ASCII);
+    private static final int XBOX_CACHE_VERSION = 5;
 
     /* where the game partition starts: a plain image, and whole-disc images
     (extract-xiso's GLOBAL, XGD3 and XGD1 offsets) */
@@ -128,12 +131,33 @@ final class XisoExtractor {
         buffer.flip();
     }
 
-    private static boolean magicAt(ByteBuffer buffer, int offset) {
-        for (int index = 0; index < VOLUME_MAGIC.length; index++) {
-            if (buffer.get(offset + index) != VOLUME_MAGIC[index])
+    private static boolean bytesAt(ByteBuffer buffer, int offset, byte[] expected) {
+        for (int index = 0; index < expected.length; index++) {
+            if (buffer.get(offset + index) != expected[index])
                 return false;
         }
         return true;
+    }
+
+    private static boolean magicAt(ByteBuffer buffer, int offset) {
+        return bytesAt(buffer, offset, VOLUME_MAGIC);
+    }
+
+    /** verifies ui.map has an original Xbox v5 cache header before extracting */
+    private void validateUiHeader(Entry uiMap) throws IOException {
+        if (uiMap.size < SECTOR_SIZE)
+            throw new ExtractException("The disc image's ui.map is not an original Xbox Halo cache. Use an Xbox Halo disc image, not a PC or Custom Edition image.");
+        ByteBuffer header = ByteBuffer.allocate(SECTOR_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        try {
+            readAt(partition + uiMap.sector * SECTOR_SIZE, header);
+        } catch (ExtractException e) {
+            throw new ExtractException("Could not read ui.map from the disc image (is it complete?).");
+        }
+        if (!bytesAt(header, 0, CACHE_HEADER_MAGIC)
+            || header.getInt(4) != XBOX_CACHE_VERSION
+            || !bytesAt(header, SECTOR_SIZE - 4, CACHE_FOOTER_MAGIC)) {
+            throw new ExtractException("The disc image's ui.map is not an original Xbox Halo cache. Use an Xbox Halo disc image, not a PC or Custom Edition image.");
+        }
     }
 
     /** the partition's volume descriptor: the root directory's sector and size */
@@ -230,13 +254,15 @@ final class XisoExtractor {
         List<Entry> files = new ArrayList<>();
         walk(table, 0, 0, false, files, new int[1]);
         long total = 0;
-        boolean hasUi = false;
+        Entry uiMap = null;
         for (Entry file : files) {
             total += file.size;
-            hasUi |= file.name.equalsIgnoreCase("ui.map");
+            if (uiMap == null && file.name.equalsIgnoreCase("ui.map"))
+                uiMap = file;
         }
-        if (!hasUi)
+        if (uiMap == null)
             throw new ExtractException("The disc image's maps folder has no ui.map: it is not a Halo disc.");
+        validateUiHeader(uiMap);
 
         File partial = new File(destination, "maps.partial");
         File finished = new File(destination, "maps");
