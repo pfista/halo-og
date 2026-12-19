@@ -81,6 +81,23 @@ static void *handle_get(uint32_t handle, int type)
 	return object;
 }
 
+static void *handle_release(uint32_t handle, int type)
+{
+	void *object = NULL;
+
+	if (handle == 0 || handle >= HANDLE_COUNT)
+		return NULL;
+	pthread_mutex_lock(&handle_lock);
+	if (handles[handle].type == type)
+	{
+		object = handles[handle].object;
+		handles[handle].type = _handle_free;
+		handles[handle].object = NULL;
+	}
+	pthread_mutex_unlock(&handle_lock);
+	return object;
+}
+
 /* ---------- general */
 
 int host_sdl_init(uint32_t flags)
@@ -234,6 +251,14 @@ uint32_t host_sdl_gamepad_from_id(uint32_t id)
 	return handle_new(_handle_gamepad, SDL_GetGamepadFromID((SDL_JoystickID)id));
 }
 
+void host_sdl_close_gamepad(uint32_t gamepad)
+{
+	SDL_Gamepad *object = handle_release(gamepad, _handle_gamepad);
+
+	if (object)
+		SDL_CloseGamepad(object);
+}
+
 int host_sdl_gamepad_axis(uint32_t gamepad, int axis)
 {
 	SDL_Gamepad *object = handle_get(gamepad, _handle_gamepad);
@@ -359,6 +384,8 @@ uint32_t host_sdl_open_audio_stream(uint32_t device, const void *spec, uint32_t 
 	struct audio_binding *binding = SDL_calloc(1, sizeof(*binding));
 	SDL_AudioStream *stream;
 
+	if (!binding)
+		return 0;
 	binding->callback = callback;
 	binding->userdata = userdata;
 	pthread_mutex_init(&binding->lock, NULL);
@@ -368,11 +395,23 @@ uint32_t host_sdl_open_audio_stream(uint32_t device, const void *spec, uint32_t 
 		callback ? audio_callback : NULL, binding);
 	if (!stream)
 	{
+		pthread_cond_destroy(&binding->done);
+		pthread_cond_destroy(&binding->requested);
+		pthread_mutex_destroy(&binding->lock);
 		SDL_free(binding);
 		return 0;
 	}
 	/* the device starts paused, so no callback can run before this */
 	binding->handle = handle_new(_handle_audio, stream);
+	if (!binding->handle)
+	{
+		SDL_DestroyAudioStream(stream);
+		pthread_cond_destroy(&binding->done);
+		pthread_cond_destroy(&binding->requested);
+		pthread_mutex_destroy(&binding->lock);
+		SDL_free(binding);
+		return 0;
+	}
 	if (callback && host_native_thread_create(audio_thread, binding, 256 * 1024) != 0)
 		host_fatal("cannot start the audio thread");
 	return binding->handle;

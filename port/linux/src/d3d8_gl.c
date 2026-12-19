@@ -1148,7 +1148,8 @@ static struct render_target_entry *render_target_get(const D3DSurface *surface)
 	return entry;
 }
 
-#ifndef HALO_ANDROID
+static void mip_composites_forget(GLuint texture);
+
 /* Only retire the targets drawn at the screen's scale between frames: the
  * screen-sized ones and the secondary target. Without this, every Native
  * window resize retains another color/depth texture and its FBOs. */
@@ -1178,6 +1179,7 @@ static void screen_render_targets_retire(long old_width)
             while (*bucket && *bucket != entry) bucket = &(*bucket)->next_in_bucket;
             if (*bucket) *bucket = entry->next_in_bucket;
             *link = entry->next;
+            mip_composites_forget(entry->target.texture);
             glDeleteTextures(1, &entry->target.texture);
             free(entry);
         }
@@ -1185,7 +1187,6 @@ static void screen_render_targets_retire(long old_width)
     }
     xgpu_gl_state_invalidate();
 }
-#endif
 
 /* the color target with this physical address that was drawn into latest */
 static struct render_target_entry *render_target_find(unsigned long data)
@@ -1694,9 +1695,7 @@ long halo_screen_commit(void)
 	{
 		platform_log("screen: %ldx%d drawn at %.0fx%.0f", width, SCREEN_HEIGHT,
 			width * scale[0], SCREEN_HEIGHT * scale[1]);
-#ifndef HALO_ANDROID
 		if (device.gl_ready) screen_render_targets_retire(screen_width);
-#endif
 		screen_width = width;
 		screen_scale[0] = scale[0];
 		screen_scale[1] = scale[1];
@@ -2919,6 +2918,29 @@ struct mip_composite
 };
 
 static struct mip_composite *mip_composites;
+
+/* (a composite that copied from a deleted render target copies again, rather
+than take a new texture with the same GL name for it) */
+static void mip_composites_forget(GLuint texture)
+{
+	struct mip_composite *composite;
+
+	for (composite = mip_composites; composite; composite = composite->next)
+	{
+		unsigned long level;
+
+		if (composite->rendered_levels == ~0UL)
+			continue;
+		for (level = 0; level < composite->rendered_levels && level < MIP_COMPOSITE_LEVELS; level++)
+		{
+			if (composite->level_sources[level] == texture)
+			{
+				composite->rendered_levels = ~0UL;
+				break;
+			}
+		}
+	}
+}
 
 #ifdef HALO_ANDROID
 static GLuint framebuffer_get(GLuint color, GLuint depth);
@@ -4842,9 +4864,14 @@ static void immediate_emit(void)
 
 	if (device.immediate_count == device.immediate_capacity)
 	{
-		device.immediate_capacity = device.immediate_capacity ? device.immediate_capacity * 2 : 256;
-		device.immediate_vertices = realloc(device.immediate_vertices,
-			device.immediate_capacity * floats * sizeof(float));
+		unsigned long capacity = device.immediate_capacity ? device.immediate_capacity * 2 : 256;
+		float *vertices = realloc(device.immediate_vertices, capacity * floats * sizeof(float));
+
+		/* (out of memory: the vertex is dropped) */
+		if (!vertices)
+			return;
+		device.immediate_vertices = vertices;
+		device.immediate_capacity = capacity;
 	}
 	memcpy(device.immediate_vertices + device.immediate_count * floats, device.attributes, floats * sizeof(float));
 	device.immediate_count++;

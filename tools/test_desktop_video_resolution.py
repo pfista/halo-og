@@ -190,9 +190,10 @@ struct xgpu_render_target { unsigned long data,width,height;int depth;GLuint tex
 ''' + function(gl, "struct render_target_entry\n") + ";\n" + function(gl, "struct framebuffer_entry\n") + r''';
 static struct render_target_entry *render_targets,*render_target_buckets[RENDER_TARGET_BUCKET_COUNT];
 static struct framebuffer_entry *framebuffers;
-static unsigned textures_deleted,framebuffers_deleted,invalidations;
+static unsigned textures_deleted,framebuffers_deleted,invalidations,composites_forgotten;
 static void glDeleteTextures(int count,const GLuint *id) { assert(count==1 && (*id==11 || *id==12 || *id==15));textures_deleted++; }
 static void glDeleteFramebuffers(int count,const GLuint *id) { assert(count==1 && *id<4);framebuffers_deleted++; }
+static void mip_composites_forget(GLuint texture) { assert(texture==11 || texture==12 || texture==15);composites_forgotten++; }
 static void xgpu_gl_state_invalidate(void) { invalidations++; }
 ''' + function(gl, "static struct render_target_entry **render_target_bucket(") + "\n" + function(gl, "static void screen_render_targets_retire(") + r'''
 static void target(unsigned long data,unsigned long width,unsigned long height,GLuint texture) {
@@ -212,7 +213,7 @@ int main(void) {
     target(4096,640,480,11);target(4096,640,480,12);target(4096,256,256,13);target(8192,854,480,14);
     framebuffer(1,11,12);framebuffer(2,11,0);framebuffer(3,13,12);framebuffer(4,13,14);
     screen_render_targets_retire(640);
-    assert(textures_deleted==3 && framebuffers_deleted==3 && invalidations==1);
+    assert(textures_deleted==3 && framebuffers_deleted==3 && composites_forgotten==3 && invalidations==1);
     assert(!*render_target_bucket(12288) && (*render_target_bucket(16384))->target.texture==16);
     assert(render_targets->target.texture==14 && render_targets->next->target.texture==13 &&
         render_targets->next->next->target.texture==16 && !render_targets->next->next->next);
