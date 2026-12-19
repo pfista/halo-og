@@ -5285,7 +5285,18 @@ static void widget_instance_render_text_box(
 		return;
 	alpha_modifier = widget_instance_get_cumulative_alpha_modifier(widget);
 	bounds = definition->bounds;
-	clip = clip_rect ? *clip_rect : definition->bounds;
+	if (clip_rect)
+	{
+		clip = *clip_rect;
+	}
+	else
+	{
+		clip = definition->bounds;
+		clip.x0 += offset.x;
+		clip.y0 += offset.y;
+		clip.x1 += offset.x;
+		clip.y1 += offset.y;
+	}
 	bounds.x1 += offset.x;
 	bounds.y1 += offset.y;
 	bounds.x0 += offset.x;
@@ -5488,13 +5499,14 @@ static void widget_instance_render_spinner_list(
 					widget_instance_get_cumulative_alpha_modifier(widget);
 				real color_alpha;
 				real_argb_color color;
-				rectangle2d clip = clip_rect ? *clip_rect : definition->bounds;
+				rectangle2d clip;
 
 				bounds = definition->bounds;
 				bounds.x1 += offset.x;
 				bounds.y1 += offset.y;
 				bounds.x0 += offset.x;
 				bounds.y0 += offset.y;
+				clip = clip_rect ? *clip_rect : bounds;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 				/* These runtime selectors retain the original pause button's
 				 * three-pixel text inset. Authored spinner tags are unchanged. */
@@ -6229,25 +6241,17 @@ static void widget_instance_render_recursive(
 		bounds.x1 += offset.x;
 		bounds.y0 += offset.y;
 		bounds.y1 += offset.y;
-		if (clip)
-		{
-			local_clip = *clip;
-			clip = &local_clip;
-			clip->x0 += offset.x;
-			clip->x1 += offset.x;
-			clip->y0 += offset.y;
-			clip->y1 += offset.y;
-		}
 		if (widen_to_screen && clip)
 		{
-			/* widen the clip by the same amount (it is offset-shifted but
-			 * still 640-wide at the edges) so the dim is not clipped back
-			 * to the centered columns */
+			/* widen the clip by the same amount so a full-screen dim is not
+			 * clipped back to the centered 640 columns */
 			long extra = (halo_screen_width() - 640) / 2;
-			if (clip->x0 <= 0)
-				clip->x0 -= (short)extra;
-			if (clip->x1 >= 640)
-				clip->x1 = (short)(clip->x1 + extra);
+			local_clip = *clip;
+			clip = &local_clip;
+			if (clip->x0 <= 0 && clip->x0 > -(short)extra)
+				clip->x0 = -(short)extra;
+			if (clip->x1 >= 640 && clip->x1 < (short)(640 + extra))
+				clip->x1 = (short)(640 + extra);
 		}
 		if (TEST_FLAG(definition->flags, _widget_flash_background_bitmap_bit))
 		{
@@ -6575,6 +6579,7 @@ void render_ui_widgets_fullscreen(
 	short widget_index, pass;
 	short canvas_width = window_bounds->x1 - window_bounds->x0;
 	short canvas_height = window_bounds->y1 - window_bounds->y0;
+	short ui_offset = (short)((halo_screen_width() - 640) / 2);
 
 	if (bink_playback_ui_rendering_inhibited())
 		return;
@@ -6619,15 +6624,16 @@ void render_ui_widgets_fullscreen(
 			if ((shared ? 1 : 0) != pass)
 				continue;
 			definition = ui_widget_definition_get(widget->definition_tag_index);
-			bounds.x0 = bounds.y0 = 0;
-			bounds.x1 = canvas_width;
+			bounds.x0 = (short)(-ui_offset);
+			bounds.y0 = 0;
+			bounds.x1 = (short)(canvas_width - ui_offset);
 			bounds.y1 = canvas_height;
 			if (!shared && (owner_count > 1 ||
 				(local_player_count() > 1 && definition->bounds.y0 == 0 && definition->bounds.y1 == 240 &&
 				 definition->bounds.x0 == 0 && (definition->bounds.x1 == 320 || definition->bounds.x1 == 640))))
 			{
 				rectangle2d viewport, safe_bounds;
-				short local_index, pane = 0;
+				short local_index, pane = 0, pane_width;
 				for (local_index = local_player_get_next(NONE); local_index != NONE &&
 					local_index != widget->local_player_index;
 					local_index = local_player_get_next(local_index))
@@ -6635,19 +6641,20 @@ void render_ui_widgets_fullscreen(
 				if (local_index == NONE)
 					continue;
 				compute_window_bounds(pane, local_player_count(), &viewport, &safe_bounds);
+				pane_width = viewport.x1 - viewport.x0;
 				offset.x = viewport.x0 - window_bounds->x0;
 				offset.y = viewport.y0 - window_bounds->y0;
-				bounds.x1 = viewport.x1 - viewport.x0;
-				bounds.y1 = viewport.y1 - viewport.y0;
 				/* The compositor already adds the fullscreen centering offset.
 				   Replace it with this pane's own margins, keeping its dim
-				   and clipping edges at the pane boundaries. */
-				split_menu_design_width = bounds.x1 < canvas_width ? 320 : 640;
-				split_menu_left_margin = MAX(0, bounds.x1 - split_menu_design_width) / 2;
-				split_menu_right_margin = MAX(0, bounds.x1 - split_menu_design_width) - split_menu_left_margin;
-				offset.x += split_menu_left_margin - (halo_screen_width() - 640) / 2;
-				bounds.x0 -= split_menu_left_margin;
-				bounds.x1 -= split_menu_left_margin;
+				   and clipping edges at the pane boundaries in compositor space. */
+				split_menu_design_width = pane_width < canvas_width ? 320 : 640;
+				split_menu_left_margin = MAX(0, pane_width - split_menu_design_width) / 2;
+				split_menu_right_margin = MAX(0, pane_width - split_menu_design_width) - split_menu_left_margin;
+				offset.x += split_menu_left_margin - ui_offset;
+				bounds.x0 = (short)(viewport.x0 - window_bounds->x0 - ui_offset);
+				bounds.x1 = (short)(viewport.x1 - window_bounds->x0 - ui_offset);
+				bounds.y0 = (short)(viewport.y0 - window_bounds->y0);
+				bounds.y1 = (short)(viewport.y1 - window_bounds->y0);
 			}
 			else if (!shared)
 			{
@@ -6660,16 +6667,12 @@ void render_ui_widgets_fullscreen(
 				if (widget->visible && (width < 640 || height < canvas_height))
 				{
 					rectangle2d dim = { 0, 0, 0, 0 };
-					dim.x0 = -(halo_screen_width() - 640) / 2;
-					dim.x1 = 640 + (halo_screen_width() - 640) / 2;
+					dim.x0 = (short)(-ui_offset);
+					dim.x1 = (short)(canvas_width - ui_offset);
 					dim.y1 = canvas_height;
 					draw_quad(&dim, fast_ftol(128.0f *
 						widget_instance_get_cumulative_alpha_modifier(widget)) << 24);
 				}
-				bounds.x0 -= offset.x;
-				bounds.x1 -= offset.x;
-				bounds.y0 -= offset.y;
-				bounds.y1 -= offset.y;
 			}
 			local_player_index_for_draw_string_and_hack_in_icons =
 				widget->local_player_index == NONE ? 0 : widget->local_player_index;

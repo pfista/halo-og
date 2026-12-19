@@ -738,19 +738,25 @@ rasterizer_draw_string(
 
 			if (!clip)
 			{
+				short ui_offset = (short)halo_screen_ui_offset_units();
+
 				viewport_bounds = render.camera.viewport_bounds;
 				offset_rectangle2d(
 					&viewport_bounds,
-					-render.camera.viewport_bounds.x0,
+					(short)(-render.camera.viewport_bounds.x0 - ui_offset),
 					-render.camera.viewport_bounds.y0);
 			}
 			else
 			{
+				short ui_offset = (short)halo_screen_ui_offset_units();
+				short min_x = (short)(-ui_offset);
+				short max_x = (short)(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0 - ui_offset);
+
 				set_rectangle2d(
 					&viewport_bounds,
-					FLOOR(clip->x0, 0),
+					FLOOR(clip->x0, min_x),
 					FLOOR(clip->y0, 0),
-					MIN(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0, clip->x1),
+					MIN(max_x, clip->x1),
 					MIN(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0, clip->y1));
 			}
 
@@ -862,19 +868,25 @@ rasterizer_draw_unicode_string(
 
 			if (!clip)
 			{
+				short ui_offset = (short)halo_screen_ui_offset_units();
+
 				viewport_bounds = render.camera.viewport_bounds;
 				offset_rectangle2d(
 					&viewport_bounds,
-					-render.camera.viewport_bounds.x0,
+					(short)(-render.camera.viewport_bounds.x0 - ui_offset),
 					-render.camera.viewport_bounds.y0);
 			}
 			else
 			{
+				short ui_offset = (short)halo_screen_ui_offset_units();
+				short min_x = (short)(-ui_offset);
+				short max_x = (short)(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0 - ui_offset);
+
 				set_rectangle2d(
 					&viewport_bounds,
-					FLOOR(clip->x0, 0),
+					FLOOR(clip->x0, min_x),
 					FLOOR(clip->y0, 0),
-					MIN(render.camera.viewport_bounds.x1 - render.camera.viewport_bounds.x0, clip->x1),
+					MIN(max_x, clip->x1),
 					MIN(render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0, clip->y1));
 			}
 
