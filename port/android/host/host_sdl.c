@@ -32,12 +32,13 @@ struct handle
 {
 	int type;
 	void *object;
+	uint32_t refs;
 };
 
 static struct handle handles[HANDLE_COUNT];
 static pthread_mutex_t handle_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static uint32_t handle_new(int type, void *object)
+static uint32_t handle_alloc(int type, void *object, int add_ref)
 {
 	uint32_t index;
 
@@ -49,6 +50,8 @@ static uint32_t handle_new(int type, void *object)
 	{
 		if (handles[index].type == type && handles[index].object == object)
 		{
+			if (add_ref)
+				handles[index].refs++;
 			pthread_mutex_unlock(&handle_lock);
 			return index;
 		}
@@ -59,6 +62,7 @@ static uint32_t handle_new(int type, void *object)
 		{
 			handles[index].type = type;
 			handles[index].object = object;
+			handles[index].refs = 1;
 			pthread_mutex_unlock(&handle_lock);
 			return index;
 		}
@@ -66,6 +70,11 @@ static uint32_t handle_new(int type, void *object)
 	pthread_mutex_unlock(&handle_lock);
 	host_logf(HOST_LOG_ERROR, "out of SDL handles");
 	return 0;
+}
+
+static uint32_t handle_new(int type, void *object)
+{
+	return handle_alloc(type, object, 0);
 }
 
 static void *handle_get(uint32_t handle, int type)
@@ -81,7 +90,7 @@ static void *handle_get(uint32_t handle, int type)
 	return object;
 }
 
-static void *handle_release(uint32_t handle, int type)
+static void *handle_free(uint32_t handle, int type)
 {
 	void *object = NULL;
 
@@ -91,8 +100,16 @@ static void *handle_release(uint32_t handle, int type)
 	if (handles[handle].type == type)
 	{
 		object = handles[handle].object;
-		handles[handle].type = _handle_free;
-		handles[handle].object = NULL;
+		if (handles[handle].refs > 1)
+		{
+			handles[handle].refs--;
+		}
+		else
+		{
+			handles[handle].type = _handle_free;
+			handles[handle].object = NULL;
+			handles[handle].refs = 0;
+		}
 	}
 	pthread_mutex_unlock(&handle_lock);
 	return object;
@@ -239,11 +256,15 @@ int host_sdl_get_gamepads(uint32_t *ids, int capacity)
 uint32_t host_sdl_open_gamepad(uint32_t id)
 {
 	SDL_Gamepad *gamepad = SDL_OpenGamepad((SDL_JoystickID)id);
+	uint32_t handle;
 
 	if (gamepad)
 		host_logf(HOST_LOG_INFO, "gamepad %u: %s (type %d, %04x:%04x)", (unsigned)id, SDL_GetGamepadName(gamepad),
 			(int)SDL_GetGamepadType(gamepad), SDL_GetGamepadVendor(gamepad), SDL_GetGamepadProduct(gamepad));
-	return handle_new(_handle_gamepad, gamepad);
+	handle = handle_alloc(_handle_gamepad, gamepad, 1);
+	if (gamepad && !handle)
+		SDL_CloseGamepad(gamepad);
+	return handle;
 }
 
 uint32_t host_sdl_gamepad_from_id(uint32_t id)
@@ -253,7 +274,7 @@ uint32_t host_sdl_gamepad_from_id(uint32_t id)
 
 void host_sdl_close_gamepad(uint32_t gamepad)
 {
-	SDL_Gamepad *object = handle_release(gamepad, _handle_gamepad);
+	SDL_Gamepad *object = handle_free(gamepad, _handle_gamepad);
 
 	if (object)
 		SDL_CloseGamepad(object);

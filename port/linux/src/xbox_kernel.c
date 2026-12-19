@@ -382,26 +382,33 @@ the structure is large enough to hold a pointer to a recursive mutex. */
 
 static pthread_mutex_t *critical_section_mutex(PRTL_CRITICAL_SECTION section)
 {
-	static pthread_mutex_t creation_lock = PTHREAD_MUTEX_INITIALIZER;
 	pthread_mutex_t **slot = (pthread_mutex_t **)section;
+	pthread_mutex_t *mutex = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
 
-	if (!*slot)
+	if (!mutex)
 	{
-		pthread_mutex_lock(&creation_lock);
-		if (!*slot)
-		{
-			pthread_mutexattr_t attributes;
-			pthread_mutex_t *mutex = malloc(sizeof(*mutex));
+		pthread_mutexattr_t attributes;
+		pthread_mutex_t *created = malloc(sizeof(*created));
+		pthread_mutex_t *expected = NULL;
 
-			pthread_mutexattr_init(&attributes);
-			pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
-			pthread_mutex_init(mutex, &attributes);
-			pthread_mutexattr_destroy(&attributes);
-			*slot = mutex;
+		if (!created)
+			return NULL;
+		pthread_mutexattr_init(&attributes);
+		pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+		pthread_mutex_init(created, &attributes);
+		pthread_mutexattr_destroy(&attributes);
+		if (__atomic_compare_exchange_n(slot, &expected, created, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE))
+		{
+			mutex = created;
 		}
-		pthread_mutex_unlock(&creation_lock);
+		else
+		{
+			pthread_mutex_destroy(created);
+			free(created);
+			mutex = expected;
+		}
 	}
-	return *slot;
+	return mutex;
 }
 
 VOID NTAPI RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION section)
@@ -412,17 +419,25 @@ VOID NTAPI RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION section)
 
 VOID NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION section)
 {
-	pthread_mutex_lock(critical_section_mutex(section));
+	pthread_mutex_t *mutex = critical_section_mutex(section);
+
+	if (mutex)
+		pthread_mutex_lock(mutex);
 }
 
 VOID NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION section)
 {
-	pthread_mutex_unlock(critical_section_mutex(section));
+	pthread_mutex_t *mutex = critical_section_mutex(section);
+
+	if (mutex)
+		pthread_mutex_unlock(mutex);
 }
 
 DWORD NTAPI RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION section)
 {
-	return pthread_mutex_trylock(critical_section_mutex(section)) == 0;
+	pthread_mutex_t *mutex = critical_section_mutex(section);
+
+	return mutex && pthread_mutex_trylock(mutex) == 0;
 }
 
 /* the XDK defines RtlDeleteCriticalSection as a no-op macro */

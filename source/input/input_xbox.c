@@ -262,14 +262,16 @@ static void input_update_keyboard_devices(
 	void);
 static void input_flush_rumble(
 	void);
-static DWORD WINAPI input_keyboard_thread(
-	void *context);
 
 /* ---------- globals */
 
 static struct input_globals input_globals = {0};
 static long gamepad_button_down_times[MAXIMUM_GAMEPADS][NUMBER_OF_GAMEPAD_BUTTONS];
 static long key_down_times[NUMBER_OF_KEYS];
+static word last_rumble_left[MAXIMUM_GAMEPADS];
+static word last_rumble_right[MAXIMUM_GAMEPADS];
+static boolean last_rumble_valid[MAXIMUM_GAMEPADS];
+static volatile long rumble_flush_pending;
 
 static const byte gamepad_analog_button_indices[NUMBER_OF_GAMEPAD_ANALOG_BUTTONS] =
 {
@@ -528,6 +530,8 @@ void input_dispose(
 	short gamepad_index;
 
 	HATCleanup();
+	input_globals.suppressed = TRUE;
+	input_flush_rumble();
 	if (input_globals.keyboard_handle != NULL)
 	{
 		XInputClose(input_globals.keyboard_handle);
@@ -541,7 +545,11 @@ void input_dispose(
 			XInputClose(input_globals.gamepad_handles[gamepad_index]);
 			input_globals.gamepad_handles[gamepad_index] = NULL;
 		}
+		last_rumble_left[gamepad_index] = 0;
+		last_rumble_right[gamepad_index] = 0;
+		last_rumble_valid[gamepad_index] = FALSE;
 	}
+	rumble_flush_pending = 0;
 
 	return;
 }
@@ -700,7 +708,13 @@ void input_vertical_blank_interrupt(
 {
 	if (input_globals.update_event_pending)
 	{
-		SetEvent(input_globals.update_event_handle);
+		/* Defer rumble flush to the main thread in input_frame_begin() so
+		input_globals and SDL gamepad APIs are never touched off-thread. */
+#if defined(__GNUC__) || defined(__clang__)
+		__atomic_store_n(&rumble_flush_pending, 1, __ATOMIC_RELEASE);
+#else
+		rumble_flush_pending = 1;
+#endif
 	}
 
 	input_globals.update_event_pending = !input_globals.update_event_pending;
@@ -755,7 +769,10 @@ void input_update(
 	input_globals.suppressed = FALSE;
 	if (!input_globals.update_thread_started)
 	{
-		ResumeThread(input_globals.update_thread_handle);
+		if (input_globals.update_thread_handle != NULL)
+		{
+			ResumeThread(input_globals.update_thread_handle);
+		}
 		input_globals.update_thread_started = TRUE;
 	}
 
@@ -771,6 +788,18 @@ void input_update(
 void input_frame_begin(
 	void)
 {
+	boolean should_flush_rumble;
+
+#if defined(__GNUC__) || defined(__clang__)
+	should_flush_rumble = __atomic_exchange_n(&rumble_flush_pending, 0, __ATOMIC_ACQ_REL) != 0;
+#else
+	should_flush_rumble = rumble_flush_pending != 0;
+	rumble_flush_pending = 0;
+#endif
+	if (should_flush_rumble)
+	{
+		input_flush_rumble();
+	}
 	input_get_device_states();
 	acquire_input_mutex();
 	input_globals.frame_active = TRUE;
@@ -859,6 +888,9 @@ static void input_get_device_states(
 						input_globals.gamepad_handles[gamepad_index]);
 					XInputClose(input_globals.gamepad_handles[gamepad_index]);
 					input_globals.gamepad_handles[gamepad_index] = NULL;
+					last_rumble_left[gamepad_index] = 0;
+					last_rumble_right[gamepad_index] = 0;
+					last_rumble_valid[gamepad_index] = FALSE;
 				}
 
 				if (TEST_FLAG(insertions, gamepad_index))
@@ -872,6 +904,9 @@ static void input_get_device_states(
 						gamepad_index,
 						XDEVICE_NO_SLOT,
 						NULL);
+					last_rumble_left[gamepad_index] = 0;
+					last_rumble_right[gamepad_index] = 0;
+					last_rumble_valid[gamepad_index] = FALSE;
 					if (input_globals.gamepad_handles[gamepad_index] == NULL)
 					{
 						error(
@@ -1200,12 +1235,27 @@ static void input_flush_rumble(
 		{
 			if (input_globals.gamepad_feedbacks[gamepad_index].Header.dwStatus == ERROR_SUCCESS)
 			{
-				input_globals.gamepad_feedbacks[gamepad_index].Rumble.wLeftMotorSpeed = suppress_rumble
+				word left_speed = suppress_rumble
 					? 0
 					: input_globals.gamepad_rumbler_states[gamepad_index].left_frequency;
-				input_globals.gamepad_feedbacks[gamepad_index].Rumble.wRightMotorSpeed = suppress_rumble
+				word right_speed = suppress_rumble
 					? 0
 					: input_globals.gamepad_rumbler_states[gamepad_index].right_frequency;
+
+				/* Do not flood USB/Bluetooth with 30 Hz zero-rumble writes when
+				rumble is already off. */
+				if (left_speed == 0 && right_speed == 0 &&
+					last_rumble_valid[gamepad_index] &&
+					last_rumble_left[gamepad_index] == 0 &&
+					last_rumble_right[gamepad_index] == 0)
+				{
+					continue;
+				}
+				last_rumble_left[gamepad_index] = left_speed;
+				last_rumble_right[gamepad_index] = right_speed;
+				last_rumble_valid[gamepad_index] = TRUE;
+				input_globals.gamepad_feedbacks[gamepad_index].Rumble.wLeftMotorSpeed = left_speed;
+				input_globals.gamepad_feedbacks[gamepad_index].Rumble.wRightMotorSpeed = right_speed;
 				XInputSetState(
 					input_globals.gamepad_handles[gamepad_index],
 					&input_globals.gamepad_feedbacks[gamepad_index]);
@@ -1218,20 +1268,6 @@ static void input_flush_rumble(
 	}
 
 	return;
-}
-
-static DWORD WINAPI input_keyboard_thread(
-	void *context)
-{
-	for (;;)
-	{
-		WaitForSingleObject(input_globals.update_event_handle, INFINITE);
-		acquire_input_mutex();
-		input_flush_rumble();
-		release_input_mutex();
-	}
-
-	return ERROR_SUCCESS;
 }
 
 boolean input_initialize(
@@ -1250,18 +1286,15 @@ boolean input_initialize(
 		&input_globals.suppressed,
 		0,
 		sizeof(input_globals) - offsetof(struct input_globals, suppressed));
+	csmemset(last_rumble_left, 0, sizeof(last_rumble_left));
+	csmemset(last_rumble_right, 0, sizeof(last_rumble_right));
+	csmemset(last_rumble_valid, 0, sizeof(last_rumble_valid));
+	rumble_flush_pending = 0;
 	XInitDevices(NUMBEROF(device_types), device_types);
 
 	input_globals.update_event_pending = TRUE;
-	input_globals.update_event_handle = CreateEvent(NULL, FALSE, FALSE, NULL);
-	input_globals.update_thread_handle = CreateThread(
-		NULL,
-		0x4000,
-		input_keyboard_thread,
-		NULL,
-		CREATE_SUSPENDED,
-		NULL);
-	SetThreadPriority(input_globals.update_thread_handle, THREAD_PRIORITY_HIGHEST);
+	input_globals.update_event_handle = NULL;
+	input_globals.update_thread_handle = NULL;
 	input_globals.update_thread_started = TRUE;
 	input_globals.keyboard_queue_state = 0;
 

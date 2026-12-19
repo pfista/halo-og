@@ -924,6 +924,12 @@ long scenario_tags_load(
 		if (cache_file_header_verify(&cache_file_globals.header, scenario_name, TRUE))
 		{
 			csmemset(tag_cache_base_address, 0xCD, 0x01600000);
+#if defined(__GNUC__) || defined(__clang__)
+#define CACHE_FLAG_LOAD_ACQUIRE(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#else
+#define CACHE_FLAG_LOAD_ACQUIRE(ptr) (*(volatile boolean *)(ptr))
+#endif
+
 			cache_file_read(
 				NONE,
 				cache_file_globals.header.tag_data_offset,
@@ -931,7 +937,7 @@ long scenario_tags_load(
 				tag_cache_base_address,
 				&read_complete,
 				TRUE);
-			while (!read_complete)
+			while (!CACHE_FLAG_LOAD_ACQUIRE(&read_complete))
 			{
 				SwitchToThread();
 			}
@@ -995,7 +1001,7 @@ boolean scenario_structure_bsp_load(
 			reference->base_address,
 			&read_complete,
 			TRUE);
-		while (!read_complete)
+		while (!CACHE_FLAG_LOAD_ACQUIRE(&read_complete))
 		{
 			SwitchToThread();
 			if (system_milliseconds() - sound_render_time() > 33)

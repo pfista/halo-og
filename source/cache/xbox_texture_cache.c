@@ -193,6 +193,12 @@ enum
 
 /* ---------- macros */
 
+#if defined(__GNUC__) || defined(__clang__)
+#define TEXTURE_ATOMIC_LOAD_ACQUIRE(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#else
+#define TEXTURE_ATOMIC_LOAD_ACQUIRE(ptr) (*(volatile boolean *)(ptr))
+#endif
+
 /* ---------- structures */
 
 struct xbox_texture_cache_globals
@@ -603,7 +609,7 @@ static boolean texture_cache_locked_block_proc(
 		xbox_texture_cache_globals.textures,
 		block_index);
 
-	return !texture->loaded ||
+	return !TEXTURE_ATOMIC_LOAD_ACQUIRE(&texture->loaded) ||
 		IDirect3DBaseTexture8_IsBusy(&texture->hardware_format);
 }
 
@@ -616,14 +622,18 @@ static void texture_cache_delete_block_proc(
 	texture = datum_get(
 		xbox_texture_cache_globals.textures,
 		block_index);
-	do
+	for (;;)
 	{
 		cache_entry = datum_get(
 			xbox_texture_cache_globals.textures,
 			block_index);
+		if (TEXTURE_ATOMIC_LOAD_ACQUIRE(&cache_entry->loaded) &&
+			!IDirect3DBaseTexture8_IsBusy(&cache_entry->hardware_format))
+		{
+			break;
+		}
+		SwitchToThread();
 	}
-	while (!cache_entry->loaded ||
-		IDirect3DBaseTexture8_IsBusy(&cache_entry->hardware_format));
 
 	match_assert(
 		"c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c",
@@ -981,7 +991,7 @@ void *_texture_cache_bitmap_get_hardware_format(
 			lruv_block_touch(
 				xbox_texture_cache_globals.cache,
 				bitmap->cache_block_index);
-			if (block && !texture->loaded)
+			if (block && !TEXTURE_ATOMIC_LOAD_ACQUIRE(&texture->loaded))
 			{
 				if (debug_texture_cache)
 				{
@@ -993,7 +1003,7 @@ void *_texture_cache_bitmap_get_hardware_format(
 			}
 			do
 			{
-				if (texture->loaded)
+				if (TEXTURE_ATOMIC_LOAD_ACQUIRE(&texture->loaded))
 				{
 					if (!texture->used)
 					{

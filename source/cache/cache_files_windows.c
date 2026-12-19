@@ -220,6 +220,13 @@ enum
 /* ---------- macros */
 
 #define CACHE_FILE_BUILD_STRING "01.01.14.2342"
+#if defined(__GNUC__) || defined(__clang__)
+#define CACHE_ATOMIC_LOAD_ACQUIRE(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
+#define CACHE_ATOMIC_STORE_RELEASE(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
+#else
+#define CACHE_ATOMIC_LOAD_ACQUIRE(ptr) (*(volatile boolean *)(ptr))
+#define CACHE_ATOMIC_STORE_RELEASE(ptr, val) (*(volatile boolean *)(ptr) = (val))
+#endif
 
 /* ---------- structures */
 
@@ -1093,7 +1100,7 @@ void cache_file_promote_read(
 		"c:\\halo\\SOURCE\\cache\\cache_files_windows.c",
 		614,
 		request_index>=0 && request_index<MAXIMUM_SIMULTANEOUS_CACHE_REQUESTS);
-	cache_file_globals.requests[request_index].blocking = TRUE;
+	CACHE_ATOMIC_STORE_RELEASE(&cache_file_globals.requests[request_index].blocking, TRUE);
 
 	return;
 }
@@ -1116,7 +1123,7 @@ void cache_file_block_until_not_busy(
 				"c:\\halo\\SOURCE\\cache\\cache_files_windows.c",
 				614,
 				request_index>=0 && request_index<MAXIMUM_SIMULTANEOUS_CACHE_REQUESTS);
-			if (cache_file_globals.requests[request_index].pending)
+			if (CACHE_ATOMIC_LOAD_ACQUIRE(&cache_file_globals.requests[request_index].pending))
 			{
 				busy = TRUE;
 			}
@@ -1205,7 +1212,7 @@ short cache_file_read(
 	{
 		size = (size | (CACHE_FILE_SECTOR_SIZE - 1)) + 1;
 	}
-	*completion_flag_reference = FALSE;
+	CACHE_ATOMIC_STORE_RELEASE(completion_flag_reference, FALSE);
 	memset(
 		&request->overlapped,
 		0,
@@ -1215,9 +1222,9 @@ short cache_file_read(
 	request->overlapped.OffsetHigh = 0;
 	request->overlapped.Offset = offset;
 	request->buffer = buffer;
-	request->pending = TRUE;
 	request->blocking = blocking;
 	request->running = FALSE;
+	CACHE_ATOMIC_STORE_RELEASE(&request->pending, TRUE);
 	cache_file_windows_thread_wake();
 
 	return request_index;
@@ -1481,9 +1488,9 @@ static void CALLBACK cache_file_read_io_completion_routine(
 		"c:\\halo\\SOURCE\\cache\\cache_files_windows.c",
 		1389,
 		finished_request->overlapped.hEvent);
-	*(volatile boolean *)finished_request->overlapped.hEvent = TRUE;
-	finished_request->pending = FALSE;
-	finished_request->running = FALSE;
+	CACHE_ATOMIC_STORE_RELEASE((boolean *)finished_request->overlapped.hEvent, TRUE);
+	CACHE_ATOMIC_STORE_RELEASE(&finished_request->running, FALSE);
+	CACHE_ATOMIC_STORE_RELEASE(&finished_request->pending, FALSE);
 
 	return;
 }
@@ -1511,10 +1518,10 @@ static void cache_file_windows_thread_proc(
 			{
 				struct cache_file_request *request = cache_request_get(request_index);
 
-				if (request->pending &&
-					!request->running &&
+				if (CACHE_ATOMIC_LOAD_ACQUIRE(&request->pending) &&
+					!CACHE_ATOMIC_LOAD_ACQUIRE(&request->running) &&
 					(!best_request ||
-						(best_request->blocking > request->blocking &&
+						(CACHE_ATOMIC_LOAD_ACQUIRE(&best_request->blocking) > CACHE_ATOMIC_LOAD_ACQUIRE(&request->blocking) &&
 						best_request->overlapped.Offset > request->overlapped.Offset)))
 				{
 					best_request = request;
@@ -1531,7 +1538,7 @@ static void cache_file_windows_thread_proc(
 				"c:\\halo\\SOURCE\\cache\\cache_files_windows.c",
 				1327,
 				!best_request->running);
-			best_request->running = TRUE;
+			CACHE_ATOMIC_STORE_RELEASE(&best_request->running, TRUE);
 			cached_map_issue_async_read(
 				file,
 				&best_request->overlapped,
@@ -1972,18 +1979,19 @@ static short cache_request_next_free_index(
 			request_index < MAXIMUM_SIMULTANEOUS_CACHE_REQUESTS;
 			request_index++)
 		{
-			if (!cache_request_get(request_index)->pending)
+			if (!CACHE_ATOMIC_LOAD_ACQUIRE(&cache_request_get(request_index)->pending))
 			{
 				return request_index;
 			}
 		}
 
-		/* every request slot is busy: remember that we blocked and scan again
-		until the elevator thread retires one of them */
+		/* every request slot is busy: remember that we blocked and yield until
+		the elevator thread retires one of them */
 		if (!out_of_requests)
 		{
 			out_of_requests = TRUE;
 		}
+		SwitchToThread();
 	}
 
 	return NONE;
@@ -2010,10 +2018,12 @@ static void cache_requests_flush(
 		request_index < MAXIMUM_SIMULTANEOUS_CACHE_REQUESTS;
 		request_index++)
 	{
-		volatile struct cache_file_request *request = cache_request_get(request_index);
+		struct cache_file_request *request = cache_request_get(request_index);
 
-		while (request->pending)
-			;
+		while (CACHE_ATOMIC_LOAD_ACQUIRE(&request->pending))
+		{
+			SwitchToThread();
+		}
 	}
 
 	return;

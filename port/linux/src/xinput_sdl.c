@@ -65,6 +65,93 @@ static struct controller keyboard_device;
 static DWORD reported_gamepads = 0;
 static BOOL reported_keyboard = FALSE;
 
+struct rumble_state
+{
+	WORD desired_left;
+	WORD desired_right;
+	BOOL dirty;
+	WORD applied_left;
+	WORD applied_right;
+	SDL_Gamepad *applied_gamepad;
+	Uint64 last_applied_ms;
+};
+static pthread_mutex_t rumble_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct rumble_state rumble_states[PORT_COUNT];
+
+#define RUMBLE_DURATION_MS 100
+#define RUMBLE_REFRESH_MS 50
+
+static void rumble_reset_port(int port)
+{
+	if (port < 0 || port >= PORT_COUNT)
+		return;
+	pthread_mutex_lock(&rumble_lock);
+	memset(&rumble_states[port], 0, sizeof(rumble_states[port]));
+	pthread_mutex_unlock(&rumble_lock);
+}
+
+/* Called strictly on the main thread during XInputGetState() after SDL events
+are pumped. Avoids off-thread SDL gamepad calls and skips redundant zero-rumble
+writes when motors are already stopped. */
+static void rumble_apply_port(int port, SDL_Gamepad *gamepad)
+{
+	WORD left, right;
+	BOOL should_send = FALSE;
+	Uint32 duration = 0;
+	Uint64 now;
+
+	if (port < 0 || port >= PORT_COUNT)
+		return;
+	if (!gamepad)
+	{
+		pthread_mutex_lock(&rumble_lock);
+		rumble_states[port].applied_gamepad = NULL;
+		rumble_states[port].applied_left = 0;
+		rumble_states[port].applied_right = 0;
+		rumble_states[port].last_applied_ms = 0;
+		pthread_mutex_unlock(&rumble_lock);
+		return;
+	}
+	now = SDL_GetTicks();
+	pthread_mutex_lock(&rumble_lock);
+	if (rumble_states[port].applied_gamepad != gamepad)
+	{
+		rumble_states[port].applied_gamepad = gamepad;
+		rumble_states[port].applied_left = 0;
+		rumble_states[port].applied_right = 0;
+		rumble_states[port].last_applied_ms = 0;
+	}
+	left = rumble_states[port].desired_left;
+	right = rumble_states[port].desired_right;
+	if (left == 0 && right == 0)
+	{
+		if (rumble_states[port].applied_left != 0 || rumble_states[port].applied_right != 0)
+		{
+			should_send = TRUE;
+			duration = 0;
+		}
+	}
+	else if (rumble_states[port].dirty ||
+		left != rumble_states[port].applied_left ||
+		right != rumble_states[port].applied_right ||
+		now - rumble_states[port].last_applied_ms >= RUMBLE_REFRESH_MS)
+	{
+		should_send = TRUE;
+		duration = RUMBLE_DURATION_MS;
+	}
+	rumble_states[port].dirty = FALSE;
+	if (should_send)
+	{
+		rumble_states[port].applied_left = left;
+		rumble_states[port].applied_right = right;
+		rumble_states[port].last_applied_ms = now;
+	}
+	pthread_mutex_unlock(&rumble_lock);
+
+	if (should_send)
+		SDL_RumbleGamepad(gamepad, left, right, duration);
+}
+
 /* ---------- mouse */
 
 static pthread_mutex_t mouse_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -764,6 +851,7 @@ HANDLE WINAPI XInputOpen(PXPP_DEVICE_TYPE device_type, DWORD port, DWORD slot,
 		controller_physical_axis_flags[port] = 0;
 		memset(&menu_navigation_states[port], 0, sizeof(menu_navigation_states[port]));
 		menu_navigation_valid[port] = FALSE;
+		rumble_reset_port((int)port);
 		return (HANDLE)&controllers[port];
 	}
 	if (device_type == XDEVICE_TYPE_DEBUG_KEYBOARD && port == 0)
@@ -778,7 +866,16 @@ HANDLE WINAPI XInputOpen(PXPP_DEVICE_TYPE device_type, DWORD port, DWORD slot,
 VOID WINAPI XInputClose(HANDLE device)
 {
 	struct controller *controller = (struct controller *)device;
+	int port;
 
+	for (port = 0; port < PORT_COUNT; port++)
+	{
+		if (controller == &controllers[port])
+		{
+			rumble_reset_port(port);
+			break;
+		}
+	}
 	if (controller)
 		controller->open = FALSE;
 }
@@ -824,6 +921,9 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 	controller_physical_axis_flags[port] = 0;
 	platform_pump_events();
 	count = sdl_gamepads(gamepads);
+#ifndef CONTROLLER_BACKEND_FIXTURE
+	rumble_apply_port(port, port < count ? gamepads[port] : NULL);
+#endif
 	if (port == 0)
 	{
 		struct platform_input_state input;
@@ -896,22 +996,20 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 DWORD WINAPI XInputSetState(HANDLE device, PXINPUT_FEEDBACK feedback)
 {
 	int port = controller_port(device);
-	SDL_Gamepad *gamepads[PORT_COUNT];
-	int count;
 
 	if (!feedback)
 		return ERROR_INVALID_PARAMETER;
 	feedback->Header.dwStatus = ERROR_SUCCESS;
 	if (port < 0)
 		return ERROR_DEVICE_NOT_CONNECTED;
-	count = sdl_gamepads(gamepads);
-	if (port < count)
-	{
-		/* the game refreshes the motors every frame; rumble a little longer
-		than that so they do not stutter */
-		SDL_RumbleGamepad(gamepads[port], feedback->Rumble.wLeftMotorSpeed,
-			feedback->Rumble.wRightMotorSpeed, 100);
-	}
+	/* Record desired motor speeds without touching SDL off-thread. The main
+	thread applies changes during XInputGetState() and suppresses repeated
+	zero-rumble writes when motors are already stopped. */
+	pthread_mutex_lock(&rumble_lock);
+	rumble_states[port].desired_left = feedback->Rumble.wLeftMotorSpeed;
+	rumble_states[port].desired_right = feedback->Rumble.wRightMotorSpeed;
+	rumble_states[port].dirty = TRUE;
+	pthread_mutex_unlock(&rumble_lock);
 	return ERROR_SUCCESS;
 }
 

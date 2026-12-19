@@ -46,6 +46,7 @@ enum
 #define DEFAULT_STACK_SIZE (1024 * 1024)
 
 static struct guest_thread main_thread;
+static volatile int thread_lifecycle_lock[1];
 
 uintptr_t __guest_get_tp(void)
 {
@@ -94,18 +95,26 @@ void __guest_thread_start(unsigned int handle)
 {
 	struct guest_thread *thread = (struct guest_thread *)handle;
 	void *result;
+	int detached;
 
 	host_set_tp(handle);
 	thread->pthread.tid = __syscall(SYS_gettid);
 	result = thread->start(thread->argument);
 	thread->pthread.result = result;
-	if (a_cas(&thread->state, _thread_running, _thread_exited) == _thread_detached)
+	/* Hold thread_lifecycle_lock across state transition and futex wake so
+	pthread_join/pthread_detach cannot free thread before __wake finishes. */
+	__lock(thread_lifecycle_lock);
+	detached = (thread->state == _thread_detached);
+	if (!detached)
 	{
-		thread_free(thread);
-	}
-	else
-	{
+		thread->state = _thread_exited;
 		__wake(&thread->state, -1, 1);
+	}
+	__unlock(thread_lifecycle_lock);
+	if (detached)
+	{
+		a_dec(&libc.threads_minus_1);
+		thread_free(thread);
 	}
 	host_set_tp(0);
 }
@@ -165,10 +174,21 @@ int pthread_join(pthread_t handle, void **result)
 	struct guest_thread *thread = (struct guest_thread *)handle;
 	int state;
 
-	while ((state = thread->state) != _thread_exited)
+	for (;;)
 	{
+		__lock(thread_lifecycle_lock);
+		state = thread->state;
+		if (state == _thread_exited)
+		{
+			__unlock(thread_lifecycle_lock);
+			break;
+		}
 		if (state == _thread_detached)
+		{
+			__unlock(thread_lifecycle_lock);
 			return EINVAL;
+		}
+		__unlock(thread_lifecycle_lock);
 		__wait(&thread->state, 0, state, 1);
 	}
 	if (result)
@@ -181,8 +201,20 @@ int pthread_join(pthread_t handle, void **result)
 int pthread_detach(pthread_t handle)
 {
 	struct guest_thread *thread = (struct guest_thread *)handle;
+	int exited = 0;
 
-	if (a_cas(&thread->state, _thread_running, _thread_detached) == _thread_exited)
+	__lock(thread_lifecycle_lock);
+	if (thread->state == _thread_exited)
+	{
+		exited = 1;
+	}
+	else if (thread->state == _thread_running)
+	{
+		thread->state = _thread_detached;
+		thread->pthread.detach_state = DT_DETACHED;
+	}
+	__unlock(thread_lifecycle_lock);
+	if (exited)
 	{
 		a_dec(&libc.threads_minus_1);
 		thread_free(thread);
