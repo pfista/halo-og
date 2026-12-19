@@ -45,6 +45,12 @@ KCP_DIR = Path("port/third_party/kcp")
 MUSL_VERSION = "1.2.5"
 MUSL_DIR = THIRD_PARTY / f"musl-{MUSL_VERSION}"
 MUSL_URL = f"https://musl.libc.org/releases/musl-{MUSL_VERSION}.tar.gz"
+MUSL_SHA256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4"
+MUSL_URLS = (
+    MUSL_URL,
+    f"https://deb.debian.org/debian/pool/main/m/musl/musl_{MUSL_VERSION}.orig.tar.gz",
+    f"https://sources.buildroot.net/musl/musl-{MUSL_VERSION}.tar.gz",
+)
 SDL_TAG = "release-3.4.16"
 SDL_DIR = THIRD_PARTY / "SDL3"
 SDL_URL = "https://github.com/libsdl-org/SDL.git"
@@ -170,9 +176,28 @@ def fetch_third_party() -> None:
     """Download musl and SDL3 (configure time, once)."""
     THIRD_PARTY.mkdir(parents=True, exist_ok=True)
     if not MUSL_DIR.is_dir():
-        print(f"Downloading {MUSL_URL}")
         archive = THIRD_PARTY / f"musl-{MUSL_VERSION}.tar.gz"
-        subprocess.run(["curl", "-sSfL", "-o", str(archive), MUSL_URL], check=True)
+        last_error: Optional[Exception] = None
+        for url in MUSL_URLS:
+            print(f"Downloading {url}")
+            try:
+                subprocess.run(
+                    ["curl", "-sSfL", "--connect-timeout", "10", "--max-time", "60",
+                     "--retry", "2", "--retry-all-errors", "--retry-delay", "2",
+                     "-o", str(archive), url],
+                    check=True,
+                )
+                actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+                if actual != MUSL_SHA256:
+                    raise OSError(f"musl checksum mismatch from {url}: {actual} != {MUSL_SHA256}")
+                last_error = None
+                break
+            except (subprocess.CalledProcessError, OSError) as error:
+                last_error = error
+                if archive.exists():
+                    archive.unlink()
+        if last_error is not None:
+            raise last_error
         subprocess.run(["tar", "xzf", archive.name], cwd=THIRD_PARTY, check=True)
         archive.unlink()
     if not SDL_DIR.is_dir():

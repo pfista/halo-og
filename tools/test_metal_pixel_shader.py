@@ -8,6 +8,7 @@ also saves representative MSL for a native Metal compiler/parity harness.
 import argparse
 import ctypes
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,9 +102,11 @@ class PixelEmitterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory(prefix="halo-metal-pixel-test-")
-        cls.library_path = Path(cls.temporary.name) / "pixel.dylib"
+        is_darwin = sys.platform == "darwin"
+        cls.library_path = Path(cls.temporary.name) / ("pixel.dylib" if is_darwin else "pixel.so")
+        shared_flags = ["-dynamiclib"] if is_darwin else ["-shared", "-fPIC"]
         subprocess.run(
-            ["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-dynamiclib",
+            ["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", *shared_flags,
              "-DXGPU_SHADER_STANDALONE=1", "-DHALO_ANDROID=1", "-Iport/linux/src",
              "port/linux/src/nv2a_psh.c", "port/macos/metal-poc/shader_text.c",
              "-o", str(cls.library_path)], cwd=ROOT, check=True,

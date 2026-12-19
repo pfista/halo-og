@@ -277,6 +277,27 @@ def audit_ipa(ipa_path, *, adhoc=True, expected_sha=None, check_macho=True, expe
             )
 
 
+def _write_ipa_zip(stage_root, destination):
+    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        payload = stage_root / 'Payload'
+        entries = [payload, *sorted(payload.rglob('*'))]
+        for entry in entries:
+            rel = entry.relative_to(stage_root).as_posix()
+            st = entry.lstat()
+            if stat.S_ISLNK(st.st_mode):
+                raise RuntimeError(f'Unexpected symlink while writing IPA: {rel}')
+            if entry.is_dir():
+                info = zipfile.ZipInfo(rel + '/')
+                info.external_attr = (st.st_mode & 0xFFFF) << 16
+                archive.writestr(info, b'')
+            else:
+                info = zipfile.ZipInfo.from_file(entry, rel)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (st.st_mode & 0xFFFF) << 16
+                with entry.open('rb') as stream:
+                    archive.writestr(info, stream.read(), compress_type=zipfile.ZIP_DEFLATED)
+
+
 def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, entitlements=None, check_macho=True):
     app = Path(app)
     output = Path(output).resolve()
@@ -318,7 +339,7 @@ def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, e
         if staged_ipa.exists():
             staged_ipa.unlink()
         try:
-            run('zip', '-qry', staged_ipa, 'Payload', cwd=stage_root)
+            _write_ipa_zip(stage_root, staged_ipa)
             audit_ipa(staged_ipa, adhoc=adhoc, check_macho=False)
             staged_ipa.replace(output)
         except Exception:

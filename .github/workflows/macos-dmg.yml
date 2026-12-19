@@ -98,6 +98,11 @@ jobs:
             build/macos/sdl3
             build/macos/downloads
           key: macos-sdl-${{ steps.compiler.outputs.id }}-${{ hashFiles('port/macos/dependencies.json', 'tools/macos_sdl.py') }}
+      # musl and SDL3 sources fetched by configure.py for the ARM guest
+      - uses: actions/cache@v4
+        with:
+          path: build/android/third_party
+          key: macos-third-party-${{ hashFiles('tools/android_build.py') }}
       - name: Public toolchain
         # The image has Homebrew's python3 and cmake; the last lines say
         # which, since nothing here pins them. ccache is its own macOS
