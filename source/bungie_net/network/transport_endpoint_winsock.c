@@ -1759,10 +1759,12 @@ static SOCKET create_socket(
 			winsock_error_to_string(WSAGetLastError());
 		}
 
-#ifndef HALO_WINDOWS
+#if !defined(HALO_WINDOWS) && !defined(HALO_MACOS) && !defined(HALO_IOS) && !defined(__APPLE__)
 		/* Linux (and Android) grow a stream socket's buffers as far as the
 		connection needs, to several megabytes; setting a size would fix them,
-		at no more than the system's limit (about 416 KB by default) */
+		at no more than the system's limit (about 416 KB by default).
+		Windows and Darwin (macOS/iOS) do not auto-grow loopback TCP buffers
+		to 1 MB, so size them explicitly there. */
 		if (socket_type != SOCK_STREAM)
 		{
 #endif
@@ -1803,7 +1805,7 @@ static SOCKET create_socket(
 		{
 			winsock_error_to_string(WSAGetLastError());
 		}
-#ifndef HALO_WINDOWS
+#if !defined(HALO_WINDOWS) && !defined(HALO_MACOS) && !defined(HALO_IOS) && !defined(__APPLE__)
 		}
 #endif
 	}

@@ -67,7 +67,25 @@ enum
 	MAXIMUM_BROADCAST_TARGETS = 256,
 	/* a system link game's other machines (include/halo_port_limits.h) */
 	P2P_BROADCAST_PEERS = 127,
+	/* fast direct-indexed cache of bound IPv4 local ports by descriptor */
+	SOCKET_PORT_CACHE_SIZE = 1024,
 };
+
+/* cached local IPv4 port (network byte order) for each socket descriptor;
+0 means unbound or unknown (cleared on socket open, accept, and close) */
+static unsigned short cached_socket_ports[SOCKET_PORT_CACHE_SIZE];
+
+static void socket_port_cache_set(int fd, unsigned short port)
+{
+	if (fd >= 0 && fd < SOCKET_PORT_CACHE_SIZE)
+		__atomic_store_n(&cached_socket_ports[fd], port, __ATOMIC_RELEASE);
+}
+
+static void socket_port_cache_clear(int fd)
+{
+	if (fd >= 0 && fd < SOCKET_PORT_CACHE_SIZE)
+		__atomic_store_n(&cached_socket_ports[fd], 0, __ATOMIC_RELEASE);
+}
 
 /* network.address and network.broadcast, read once (net_settings_read),
 in network byte order */
@@ -256,6 +274,7 @@ static void note_socket_port(SOCKET socket, int listening)
 	{
 		return;
 	}
+	socket_port_cache_set((int)socket, bound.sin_port);
 	posix_socket_getsockopt((int)socket, SOL_SOCKET, SO_TYPE, &type, &type_length);
 	/* (one bound to this machine alone, as the telnet console's, is not for
 	peers to reach, and is not hosting; its port is still no stand-in's) */
@@ -319,15 +338,7 @@ static int is_private_address(unsigned long address)
 (source/networking/network_game_protocol.h), in network byte order */
 #define SEARCH_PORT_NETWORK_ORDER 0x1e14
 
-/* the socket the last datagram came in on, and whether it is the server's
-(one getsockname for each socket, not each datagram) */
-static int search_socket_cached = -1, search_socket_is_server;
-
-static void remote_searcher_socket_closed(int socket)
-{
-	if (socket == search_socket_cached)
-		search_socket_cached = -1;
-}
+static unsigned short socket_port(SOCKET socket);
 
 /* this machine's address, looked up again every 10 seconds */
 static unsigned long cached_title_address(void)
@@ -356,16 +367,7 @@ static void remote_searcher_heard(int socket, const struct sockaddr *address, co
 		return;
 	}
 	/* only searches: datagrams to the game server's port */
-	if (socket != search_socket_cached)
-	{
-		struct sockaddr_in bound;
-		int length = sizeof(bound);
-
-		search_socket_cached = socket;
-		search_socket_is_server = posix_socket_getsockname(socket, &bound, &length) == 0 &&
-			bound.sin_port == SEARCH_PORT_NETWORK_ORDER;
-	}
-	if (!search_socket_is_server)
+	if (socket_port((SOCKET)socket) != SEARCH_PORT_NETWORK_ORDER)
 		return;
 	ip = ((const struct sockaddr_in *)address)->sin_addr.s_addr;
 	host = halo_ws_ntohl(ip);
@@ -421,14 +423,24 @@ static int remote_searcher_targets(unsigned long *targets, int maximum_count)
 }
 
 /* the local port the game's socket is bound to (network byte order), or 0
-if it is not yet */
+if it is not yet; cached per descriptor to avoid per-packet getsockname() */
 static unsigned short socket_port(SOCKET socket)
 {
+	int fd = (int)socket;
 	struct sockaddr_in bound;
 	int length = sizeof(bound);
 
-	if (posix_socket_getsockname((int)socket, &bound, &length) < 0 || bound.sin_family != AF_INET)
+	if (fd >= 0 && fd < SOCKET_PORT_CACHE_SIZE)
+	{
+		unsigned short cached = __atomic_load_n(&cached_socket_ports[fd], __ATOMIC_ACQUIRE);
+
+		if (cached)
+			return cached;
+	}
+	if (posix_socket_getsockname(fd, &bound, &length) < 0 || bound.sin_family != AF_INET)
 		return 0;
+	if (bound.sin_port)
+		socket_port_cache_set(fd, bound.sin_port);
 	return bound.sin_port;
 }
 
@@ -518,6 +530,7 @@ SOCKET WSAAPI halo_ws_socket(int family, int type, int protocol)
 		WSASetLastError(posix_socket_last_error());
 		return INVALID_SOCKET;
 	}
+	socket_port_cache_clear(result);
 	/* (the game's connections: every tick's messages go at once) */
 	if (type == SOCK_STREAM)
 		posix_socket_set_nodelay(result);
@@ -528,10 +541,12 @@ int WSAAPI halo_ws_closesocket(SOCKET socket)
 {
 	int type = SOCK_STREAM;
 	int type_length = sizeof(type);
+	unsigned short datagram_port;
 
 	posix_socket_getsockopt((int)socket, SOL_SOCKET, SO_TYPE, &type, &type_length);
-	remote_searcher_socket_closed((int)socket);
-	p2p_socket_closed((int)socket, type == SOCK_DGRAM ? socket_port(socket) : 0);
+	datagram_port = type == SOCK_DGRAM ? socket_port(socket) : 0;
+	socket_port_cache_clear((int)socket);
+	p2p_socket_closed((int)socket, datagram_port);
 	delayed_closed((int)socket);
 	return winsock_result(posix_socket_close((int)socket));
 }
@@ -628,6 +643,7 @@ SOCKET WSAAPI halo_ws_accept(SOCKET socket, struct sockaddr *address, int *addre
 		WSASetLastError(posix_socket_last_error());
 		return INVALID_SOCKET;
 	}
+	socket_port_cache_clear(result);
 	posix_socket_set_nodelay(result);
 	peer_incoming_address(1, address, address_length);
 	return (SOCKET)result;
