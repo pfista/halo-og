@@ -92,16 +92,26 @@ void memory_watch_protect(unsigned long address, unsigned long size)
 	last = page_index(address + size - 1);
 	if (last >= WATCH_PAGE_COUNT)
 		last = WATCH_PAGE_COUNT - 1;
-	for (page = first; page <= last; page++)
+	/* Coalesce contiguous unprotected page runs into single VirtualProtect calls. */
+	page = first;
+	while (page <= last)
 	{
-		if (page_protected[page] != 1)
-		{
-			DWORD previous;
+		unsigned long run_start, run_end;
+		DWORD previous;
 
+		while (page <= last && page_protected[page] == 1)
+			page++;
+		if (page > last)
+			break;
+		run_start = page;
+		while (page <= last && page_protected[page] != 1)
+		{
 			page_protected[page] = 1;
-			VirtualProtect((void *)(PLATFORM_CONTIGUOUS_BASE + page * WATCH_PAGE_SIZE), WATCH_PAGE_SIZE,
-				PAGE_READONLY, &previous);
+			page++;
 		}
+		run_end = page;
+		VirtualProtect((void *)(PLATFORM_CONTIGUOUS_BASE + run_start * WATCH_PAGE_SIZE),
+			(run_end - run_start) * WATCH_PAGE_SIZE, PAGE_READONLY, &previous);
 	}
 }
 
@@ -143,10 +153,29 @@ void memory_watch_prepare_write(void *address, unsigned long size)
 	last = page_index((unsigned long)address + size - 1);
 	if (last >= WATCH_PAGE_COUNT)
 		last = WATCH_PAGE_COUNT - 1;
-	for (page = first; page <= last; page++)
+	/* Coalesce contiguous watched page runs into single VirtualProtect calls. */
+	page = first;
+	while (page <= last)
 	{
-		if (page_protected[page] == 1)
-			mark_written(page);
+		unsigned long run_start, run_end;
+		LONG generation;
+		DWORD previous;
+
+		while (page <= last && page_protected[page] != 1)
+			page++;
+		if (page > last)
+			break;
+		run_start = page;
+		generation = InterlockedIncrement(&current_generation);
+		while (page <= last && page_protected[page] == 1)
+		{
+			page_generation[page] = generation;
+			page_protected[page] = 2;
+			page++;
+		}
+		run_end = page;
+		VirtualProtect((void *)(PLATFORM_CONTIGUOUS_BASE + run_start * WATCH_PAGE_SIZE),
+			(run_end - run_start) * WATCH_PAGE_SIZE, PAGE_READWRITE, &previous);
 	}
 }
 

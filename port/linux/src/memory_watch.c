@@ -55,6 +55,8 @@ static struct sigaction previous_actions[CRASH_SIGNAL_COUNT];
 here (one installed after this file's, which took this file's as its
 previous) gets the default action instead of a loop */
 static volatile sig_atomic_t crash_chaining = 0;
+static unsigned long watch_frame_counter = 0;
+#define WATCH_HANDLER_RECHECK_INTERVAL 300UL
 
 static unsigned long page_index(unsigned long address)
 {
@@ -244,6 +246,7 @@ to the one that is; TRUE if SIGSEGV's is this file's */
 static BOOL crash_handlers_install(void)
 {
 	struct sigaction action, current;
+	BOOL segv_installed = FALSE;
 	int index;
 
 	memset(&action, 0, sizeof(action));
@@ -255,14 +258,18 @@ static BOOL crash_handlers_install(void)
 	for (index = 0; index < CRASH_SIGNAL_COUNT; index++)
 	{
 		if (crash_handler_installed(crash_signals[index], &current))
+		{
+			if (crash_signals[index] == SIGSEGV)
+				segv_installed = TRUE;
 			continue;
+		}
 		previous_actions[index] = current;
 		sigaction(crash_signals[index], &action, NULL);
 		/* (a handler chained to that jumped out of the signal, instead of
 		returning, left the chaining unfinished) */
 		crash_chaining = 0;
 	}
-	return crash_handler_installed(SIGSEGV, &current);
+	return segv_installed ? TRUE : crash_handler_installed(SIGSEGV, &current);
 }
 
 /* at the renderer's device (d3d8_gl.c), before any page is protected; and
@@ -272,6 +279,7 @@ pages' faults, and crash or hang at the first write to a texture: the
 handler goes in again, chained to that one */
 void memory_watch_initialize(void)
 {
+	watch_frame_counter = 0;
 	watch_active = crash_handlers_install();
 }
 
@@ -295,13 +303,25 @@ void memory_watch_protect(unsigned long address, unsigned long size)
 	last = page_index(address + size - 1);
 	if (last >= WATCH_PAGE_COUNT)
 		last = WATCH_PAGE_COUNT - 1;
-	for (page = first; page <= last; page++)
+	/* Coalesce contiguous unprotected page runs into single mprotect calls. */
+	page = first;
+	while (page <= last)
 	{
-		if (page_protected[page] != 1)
+		unsigned long run_start, run_end;
+
+		while (page <= last && page_protected[page] == 1)
+			page++;
+		if (page > last)
+			break;
+		run_start = page;
+		while (page <= last && page_protected[page] != 1)
 		{
 			page_protected[page] = 1;
-			mprotect((void *)(PLATFORM_CONTIGUOUS_BASE + page * WATCH_PAGE_SIZE), WATCH_PAGE_SIZE, PROT_READ);
+			page++;
 		}
+		run_end = page;
+		mprotect((void *)(PLATFORM_CONTIGUOUS_BASE + run_start * WATCH_PAGE_SIZE),
+			(run_end - run_start) * WATCH_PAGE_SIZE, PROT_READ);
 	}
 }
 
@@ -343,10 +363,27 @@ void memory_watch_prepare_write(void *address, unsigned long size)
 	last = page_index((unsigned long)address + size - 1);
 	if (last >= WATCH_PAGE_COUNT)
 		last = WATCH_PAGE_COUNT - 1;
-	for (page = first; page <= last; page++)
+	/* Coalesce contiguous watched page runs into single mprotect calls. */
+	page = first;
+	while (page <= last)
 	{
-		if (page_protected[page] == 1)
-			mark_written(page);
+		unsigned long run_start, run_end, generation;
+
+		while (page <= last && page_protected[page] != 1)
+			page++;
+		if (page > last)
+			break;
+		run_start = page;
+		generation = __sync_add_and_fetch(&current_generation, 1);
+		while (page <= last && page_protected[page] == 1)
+		{
+			page_generation[page] = generation;
+			page_protected[page] = 2;
+			page++;
+		}
+		run_end = page;
+		mprotect((void *)(PLATFORM_CONTIGUOUS_BASE + run_start * WATCH_PAGE_SIZE),
+			(run_end - run_start) * WATCH_PAGE_SIZE, PROT_READ | PROT_WRITE);
 	}
 }
 
@@ -368,9 +405,15 @@ void memory_watch_forget(void *address, unsigned long size)
 	}
 }
 
-/* Audio and input libraries can install handlers after the renderer starts. */
+/* Audio and input libraries can install handlers after the renderer starts,
+and a foreign handler that longjmps out of crash_chain leaves crash_chaining set.
+Re-verify on the first frame, after any chained jump, and only periodically
+thereafter instead of issuing 5 sigaction() syscalls every single frame. */
 void memory_watch_begin_frame(void)
 {
-	if (watch_active)
+	if (!watch_active)
+		return;
+	if (crash_chaining || (watch_frame_counter % WATCH_HANDLER_RECHECK_INTERVAL) == 0)
 		crash_handlers_install();
+	watch_frame_counter++;
 }

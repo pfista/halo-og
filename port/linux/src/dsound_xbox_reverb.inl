@@ -159,6 +159,10 @@ static struct
 	float lines[XBOX_REVERB_LINES][2476];
 	float loops[2][XBOX_REVERB_LOOP_SIZE];
 	unsigned long position;
+	/* per-buffer ring indices maintained in lockstep with position % size */
+	long input_pos, loop_pos;
+	long comb_pos[XBOX_REVERB_CHANNELS];
+	long line_pos[XBOX_REVERB_LINES];
 	/* the filters' last outputs */
 	float line_state[XBOX_REVERB_LINES], chain_state[XBOX_REVERB_CHAIN - 1], loop_state[2];
 } xbox_reverb;
@@ -340,6 +344,18 @@ static void xbox_reverb_update(const DSI3DL2LISTENER *properties, unsigned long 
 	xbox_reverb.fade = xbox_reverb.silent ? 0 : XBOX_REVERB_FADE_FRAMES;
 }
 
+static void xbox_reverb_sync_positions(void)
+{
+	int index;
+
+	xbox_reverb.input_pos = (long)(xbox_reverb.position % XBOX_REVERB_INPUT_SIZE);
+	xbox_reverb.loop_pos = (long)(xbox_reverb.position % XBOX_REVERB_LOOP_SIZE);
+	for (index = 0; index < XBOX_REVERB_CHANNELS; index++)
+		xbox_reverb.comb_pos[index] = (long)(xbox_reverb.position % (unsigned long)xbox_reverb_comb_sizes[index]);
+	for (index = 0; index < XBOX_REVERB_LINES; index++)
+		xbox_reverb.line_pos[index] = (long)(xbox_reverb.position % (unsigned long)xbox_reverb_line_lengths[index]);
+}
+
 static void xbox_reverb_clear(void)
 {
 	memset(xbox_reverb.input, 0, sizeof(xbox_reverb.input));
@@ -356,12 +372,14 @@ static void xbox_reverb_clear(void)
 	xbox_reverb.fade = 0;
 	xbox_reverb.silent = TRUE;
 	xbox_reverb.quiet = 0;
+	xbox_reverb_sync_positions();
 }
 
 static void xbox_reverb_initialize(void)
 {
 	xbox_reverb.silent = TRUE;
 	xbox_reverb.level = reverb_enabled ? 1.0f : 0.0f;
+	xbox_reverb_sync_positions();
 	xbox_reverb_update(&environment, environment_serial);
 	xbox_reverb.delays_from = xbox_reverb.to;
 	xbox_reverb.delay_hold = xbox_reverb.delay_fade = 0;
@@ -390,28 +408,46 @@ static float xbox_reverb_blend(float from, float to, float fade)
 
 /* the sample of a delay line size long that went in delay samples ago: as
 the DSP's, a delay of a block (16 samples) or more, and one longer than the
-line wrapping round it */
+line wrapping round it. Since (((delay - 16) % size) + 16) % size == delay % size
+for all delay >= 16, exact branch/subtraction wraparound produces bit-identical
+ring indices without per-tap integer division. */
+static float xbox_reverb_tap_pos(const float *line, long size, long position, long delay)
+{
+	long index;
+
+	if (delay < 16)
+		delay = 16;
+	if (delay >= size)
+	{
+		delay -= size;
+		if (delay >= size)
+			delay %= size;
+	}
+	index = position - delay;
+	if (index < 0)
+		index += size;
+	return line[index];
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
 static float xbox_reverb_tap(const float *line, long size, long delay)
 {
-	long position = (long)(xbox_reverb.position % (unsigned long)size);
-
-	delay = delay < 16 ? 16 : (delay - 16) % size + 16;
-	/* The block-minimum wrap can leave delay up to size + 15. Reduce it
-	before subtracting so the ring index cannot become negative. */
-	return line[(position - delay % size + size) % size];
+	return xbox_reverb_tap_pos(line, size, (long)(xbox_reverb.position % (unsigned long)size), delay);
 }
 
 /* the tap crossfaded from the from delay to the to delay by fade (0 to 1) */
-static float xbox_reverb_read(const float *line, long size, long from, long to, float fade)
+static float xbox_reverb_read_pos(const float *line, long size, long position, long from, long to, float fade)
 {
-	float sample = xbox_reverb_tap(line, size, from);
+	float sample = xbox_reverb_tap_pos(line, size, position, from);
 
-	return from == to ? sample : sample + (xbox_reverb_tap(line, size, to) - sample) * fade;
+	return from == to ? sample : sample + (xbox_reverb_tap_pos(line, size, position, to) - sample) * fade;
 }
 
-static void xbox_reverb_write(float *line, long size, float value)
+static void xbox_reverb_write_pos(float *line, long position, float value)
 {
-	line[xbox_reverb.position % (unsigned long)size] = flush_denormal(value);
+	line[position] = flush_denormal(value);
 }
 
 static float xbox_reverb_filter(struct xbox_reverb_filter from, struct xbox_reverb_filter to, float fade, float *state, float x)
@@ -427,35 +463,39 @@ static void xbox_reverb_frame(float input, float fade, float *channels)
 	const struct xbox_reverb_parameters *from = &xbox_reverb.from, *to = &xbox_reverb.to, *dfrom = &xbox_reverb.delays_from;
 	/* (the delays' own crossfade: none while they are held) */
 	float dfade = xbox_reverb.delay_hold ? 0.0f : 1.0f - (float)xbox_reverb.delay_fade / XBOX_REVERB_FADE_FRAMES;
-	float onset[2 * XBOX_REVERB_LINES], taps[XBOX_REVERB_LINES], chain[XBOX_REVERB_CHAIN][2], sums[2], loops[2];
+	float onset[XBOX_REVERB_LINES], taps[XBOX_REVERB_LINES], chain[XBOX_REVERB_CHAIN][2], sums[2], loops[2];
 	float reflections, network_input, loop_input, mean = 0.0f, late_gain;
+	long input_pos = xbox_reverb.input_pos;
+	long loop_pos = xbox_reverb.loop_pos;
 	int index;
 
 	/* the reflections: each channel's comb */
-	reflections = xbox_reverb_read(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, dfrom->reflections_delay, to->reflections_delay, dfade);
+	reflections = xbox_reverb_read_pos(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, input_pos, dfrom->reflections_delay, to->reflections_delay, dfade);
 	for (index = 0; index < XBOX_REVERB_CHANNELS; index++)
 	{
-		float value = reflections + xbox_reverb_read(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE,
+		float value = reflections + xbox_reverb_read_pos(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, input_pos,
 			dfrom->reflection_taps[index], to->reflection_taps[index], dfade) +
-			xbox_reverb_comb_gains[index] * xbox_reverb_read(xbox_reverb.combs[index], xbox_reverb_comb_sizes[index],
-			dfrom->comb_delays[index], to->comb_delays[index], dfade);
+			xbox_reverb_comb_gains[index] * xbox_reverb_read_pos(xbox_reverb.combs[index], xbox_reverb_comb_sizes[index],
+			xbox_reverb.comb_pos[index], dfrom->comb_delays[index], to->comb_delays[index], dfade);
 
-		xbox_reverb_write(xbox_reverb.combs[index], xbox_reverb_comb_sizes[index], value);
+		xbox_reverb_write_pos(xbox_reverb.combs[index], xbox_reverb.comb_pos[index], value);
 		channels[index] = value * xbox_reverb_blend(from->reflections_gains[index], to->reflections_gains[index], fade);
 	}
 
-	/* the lines' ends, with the input's onset taps in pairs */
-	for (index = 0; index < 2 * XBOX_REVERB_LINES; index++)
+	/* the lines' ends, with the input's four onset taps reused across both pairs */
+	for (index = 0; index < XBOX_REVERB_LINES; index++)
 	{
-		long tap = xbox_reverb_onset_taps[index % XBOX_REVERB_LINES];
+		long tap = xbox_reverb_onset_taps[index];
 
-		onset[index] = xbox_reverb_read(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, dfrom->late_delay + tap, to->late_delay + tap, dfade);
+		onset[index] = xbox_reverb_read_pos(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, input_pos, dfrom->late_delay + tap, to->late_delay + tap, dfade);
 	}
 	for (index = 0; index < XBOX_REVERB_LINES; index++)
 	{
-		taps[index] = xbox_reverb_tap(xbox_reverb.lines[index], xbox_reverb_line_lengths[index], xbox_reverb_line_lengths[index]) +
-			xbox_reverb_blend(from->onset_gains[2 * index], to->onset_gains[2 * index], fade) * onset[2 * index] +
-			xbox_reverb_blend(from->onset_gains[2 * index + 1], to->onset_gains[2 * index + 1], fade) * onset[2 * index + 1];
+		int pair_base = (2 * index) & (XBOX_REVERB_LINES - 1);
+
+		taps[index] = xbox_reverb.lines[index][xbox_reverb.line_pos[index]] +
+			xbox_reverb_blend(from->onset_gains[2 * index], to->onset_gains[2 * index], fade) * onset[pair_base] +
+			xbox_reverb_blend(from->onset_gains[2 * index + 1], to->onset_gains[2 * index + 1], fade) * onset[pair_base + 1];
 		mean += 0.5f * taps[index];
 	}
 
@@ -464,8 +504,8 @@ static void xbox_reverb_frame(float input, float fade, float *channels)
 	{
 		const float *line = index ? xbox_reverb.chain[index - 1] : xbox_reverb.input;
 
-		chain[index][0] = xbox_reverb_read(line, XBOX_REVERB_INPUT_SIZE, dfrom->chain[index][0], to->chain[index][0], dfade);
-		chain[index][1] = xbox_reverb_read(line, XBOX_REVERB_INPUT_SIZE, dfrom->chain[index][1], to->chain[index][1], dfade);
+		chain[index][0] = xbox_reverb_read_pos(line, XBOX_REVERB_INPUT_SIZE, input_pos, dfrom->chain[index][0], to->chain[index][0], dfade);
+		chain[index][1] = xbox_reverb_read_pos(line, XBOX_REVERB_INPUT_SIZE, input_pos, dfrom->chain[index][1], to->chain[index][1], dfade);
 	}
 	sums[0] = chain[0][1] + chain[1][0] + chain[2][0] + chain[3][1];
 	sums[1] = chain[0][0] + chain[1][1] + chain[2][1] + chain[3][0];
@@ -474,25 +514,39 @@ static void xbox_reverb_frame(float input, float fade, float *channels)
 	for (index = 0; index < 2; index++)
 	{
 		loops[index] = loop_input * sums[index] +
-			xbox_reverb_read(xbox_reverb.loops[index], XBOX_REVERB_LOOP_SIZE, dfrom->loop_length, to->loop_length, dfade);
-		xbox_reverb_write(xbox_reverb.loops[index], XBOX_REVERB_LOOP_SIZE,
+			xbox_reverb_read_pos(xbox_reverb.loops[index], XBOX_REVERB_LOOP_SIZE, loop_pos, dfrom->loop_length, to->loop_length, dfade);
+		xbox_reverb_write_pos(xbox_reverb.loops[index], loop_pos,
 			xbox_reverb_filter(from->loop_filter, to->loop_filter, fade, &xbox_reverb.loop_state[index], loops[index]));
 	}
 	for (index = 0; index < XBOX_REVERB_CHAIN - 1; index++)
 	{
-		xbox_reverb_write(xbox_reverb.chain[index], XBOX_REVERB_INPUT_SIZE,
+		xbox_reverb_write_pos(xbox_reverb.chain[index], input_pos,
 			xbox_reverb_filter(from->chain_filter, to->chain_filter, fade, &xbox_reverb.chain_state[index], chain[index][1]));
 	}
 
 	/* the network: a Householder reflection of the lines' ends, decayed */
 	for (index = 0; index < XBOX_REVERB_LINES; index++)
 	{
-		xbox_reverb_write(xbox_reverb.lines[index], xbox_reverb_line_lengths[index],
+		xbox_reverb_write_pos(xbox_reverb.lines[index], xbox_reverb.line_pos[index],
 			xbox_reverb_filter(from->lines[index], to->lines[index], fade, &xbox_reverb.line_state[index],
 			taps[index] - mean + network_input));
 	}
-	xbox_reverb_write(xbox_reverb.input, XBOX_REVERB_INPUT_SIZE, input);
+	xbox_reverb_write_pos(xbox_reverb.input, input_pos, input);
 	xbox_reverb.position++;
+	if (++xbox_reverb.input_pos == XBOX_REVERB_INPUT_SIZE)
+		xbox_reverb.input_pos = 0;
+	if (++xbox_reverb.loop_pos == XBOX_REVERB_LOOP_SIZE)
+		xbox_reverb.loop_pos = 0;
+	for (index = 0; index < XBOX_REVERB_CHANNELS; index++)
+	{
+		if (++xbox_reverb.comb_pos[index] == xbox_reverb_comb_sizes[index])
+			xbox_reverb.comb_pos[index] = 0;
+	}
+	for (index = 0; index < XBOX_REVERB_LINES; index++)
+	{
+		if (++xbox_reverb.line_pos[index] == xbox_reverb_line_lengths[index])
+			xbox_reverb.line_pos[index] = 0;
+	}
 
 	late_gain = xbox_reverb_blend(from->late_gain, to->late_gain, fade);
 	for (index = 0; index < XBOX_REVERB_CHANNELS; index++)

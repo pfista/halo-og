@@ -9,7 +9,11 @@ musl provides.
 #include "guest_host.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
+
+typedef uint32_t __attribute__((aligned(1), may_alias)) guest_unaligned_u32;
+typedef uint64_t __attribute__((aligned(1), may_alias)) guest_unaligned_u64;
 
 /* Darwin's combined sine and cosine, which clang substitutes for
 sin()/cos() pairs of the same argument */
@@ -55,30 +59,82 @@ __attribute__((no_builtin)) void __bzero(void *buffer, size_t size)
 __attribute__((no_builtin)) void memset_pattern4(void *buffer, const void *pattern, size_t size)
 {
 	unsigned char *out = buffer;
+	const unsigned char *pat = pattern;
+	unsigned char tail[4];
+	guest_unaligned_u32 p32;
+	uint64_t p64;
+	guest_unaligned_u32 *halves = (guest_unaligned_u32 *)&p64;
 	size_t index;
 
+	if (!size)
+		return;
+	p32 = *(const guest_unaligned_u32 *)pat;
+	halves[0] = p32;
+	halves[1] = p32;
+	*(guest_unaligned_u32 *)tail = p32;
+	while (size >= 8)
+	{
+		*(guest_unaligned_u64 *)out = p64;
+		out += 8;
+		size -= 8;
+	}
+	if (size >= 4)
+	{
+		*(guest_unaligned_u32 *)out = p32;
+		out += 4;
+		size -= 4;
+	}
 	for (index = 0; index < size; index++)
-		out[index] = ((const unsigned char *)pattern)[index & 3];
+		out[index] = tail[index];
 }
 
 /* no_builtin: the loop must not become a call to itself */
 __attribute__((no_builtin)) void memset_pattern8(void *buffer, const void *pattern, size_t size)
 {
 	unsigned char *out = buffer;
+	const unsigned char *pat = pattern;
+	unsigned char tail[8];
+	guest_unaligned_u64 p64;
 	size_t index;
 
+	if (!size)
+		return;
+	p64 = *(const guest_unaligned_u64 *)pat;
+	*(guest_unaligned_u64 *)tail = p64;
+	while (size >= 8)
+	{
+		*(guest_unaligned_u64 *)out = p64;
+		out += 8;
+		size -= 8;
+	}
 	for (index = 0; index < size; index++)
-		out[index] = ((const unsigned char *)pattern)[index & 7];
+		out[index] = tail[index];
 }
 
 /* no_builtin: the loop must not become a call to itself */
 __attribute__((no_builtin)) void memset_pattern16(void *buffer, const void *pattern, size_t size)
 {
 	unsigned char *out = buffer;
+	const unsigned char *pat = pattern;
+	unsigned char tail[16];
+	guest_unaligned_u64 lo, hi;
 	size_t index;
 
+	if (!size)
+		return;
+	lo = *(const guest_unaligned_u64 *)pat;
+	hi = *(const guest_unaligned_u64 *)(pat + 8);
+	*(guest_unaligned_u64 *)tail = lo;
+	*(guest_unaligned_u64 *)(tail + 8) = hi;
+	while (size >= 16)
+	{
+		*(guest_unaligned_u64 *)out = lo;
+		*(guest_unaligned_u64 *)(out + 8) = hi;
+		out += 16;
+		size -= 16;
+	}
 	for (index = 0; index < size; index++)
-		out[index] = ((const unsigned char *)pattern)[index & 15];
+		out[index] = tail[index];
 }
 
 void __stack_chk_fail(void)
