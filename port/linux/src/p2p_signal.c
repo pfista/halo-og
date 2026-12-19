@@ -1185,8 +1185,11 @@ void p2p_signal_update(const int *read, int read_count, const int *write, int wr
 		case _broker_connecting:
 			if (list_holds(write, write_count, broker->socket))
 				broker_connected(broker);
-			else if (elapsed(broker->state_time, CONNECT_TIMEOUT))
+			else if (list_holds(read, read_count, broker->socket) ||
+				elapsed(broker->state_time, CONNECT_TIMEOUT))
+			{
 				broker_close(broker, 1);
+			}
 			break;
 		case _broker_awaiting_acknowledgement:
 			if (elapsed(broker->state_time, CONNECT_TIMEOUT))

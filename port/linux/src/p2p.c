@@ -1697,13 +1697,21 @@ int p2p_local_candidates(struct p2p_candidate *candidates, int maximum_count)
 	return count;
 }
 
+/* Proceed as soon as any STUN server has mapped our public address, or once
+every server has exhausted its attempts (offline / LAN-only). A dead secondary
+STUN server must not stall joining for 3+ seconds. */
 static int stun_settled(void)
 {
 	int index;
 
 	for (index = 0; index < p2p.stun_count; index++)
 	{
-		if (!p2p.stun[index].has_mapped && p2p.stun[index].attempts < STUN_ATTEMPTS)
+		if (p2p.stun[index].has_mapped)
+			return 1;
+	}
+	for (index = 0; index < p2p.stun_count; index++)
+	{
+		if (p2p.stun[index].attempts < STUN_ATTEMPTS)
 			return 0;
 	}
 	return 1;
@@ -2836,8 +2844,10 @@ static void update_joining(void)
 
 	if (p2p.join_requested)
 	{
-		/* the offer carries the public address, if there is one */
+		/* Start MQTT broker connection in parallel with STUN so signalling
+		is ready as soon as a public address arrives. */
 		p2p.stun_started = 1;
+		p2p_signal_start();
 		if (!stun_settled())
 			return;
 		p2p.join_requested = 0;
@@ -2845,7 +2855,6 @@ static void update_joining(void)
 		p2p.join_time = p2p_now();
 		p2p_hex(p2p.join_host, P2P_IDENTIFIER_SIZE, name);
 		platform_log("Internet play: joining %s's game", name);
-		p2p_signal_start();
 		p2p_signal_join(p2p.join_host_hash, p2p.join_token);
 	}
 	else if (p2p.joining && elapsed(p2p.join_time, JOIN_TIMEOUT))
@@ -3252,9 +3261,9 @@ static void *p2p_thread(void *unused)
 	/* the sockets waited for, and those that are ready (the same order,
 	which posix_socket_select keeps), and whose each is: its kind in the low
 	byte, its index above */
-	static int read[MAXIMUM_SOCKETS], write[MAXIMUM_SOCKETS];
-	static int asked_read[MAXIMUM_SOCKETS], asked_write[MAXIMUM_SOCKETS];
-	static int read_owners[MAXIMUM_SOCKETS], write_owners[MAXIMUM_SOCKETS];
+	static int read[MAXIMUM_SOCKETS], write[MAXIMUM_SOCKETS], error[MAXIMUM_SOCKETS];
+	static int asked_read[MAXIMUM_SOCKETS], asked_write[MAXIMUM_SOCKETS], asked_error[MAXIMUM_SOCKETS];
+	static int read_owners[MAXIMUM_SOCKETS], write_owners[MAXIMUM_SOCKETS], error_owners[MAXIMUM_SOCKETS];
 
 	(void)unused;
 	pthread_mutex_lock(&p2p_lock);
@@ -3265,7 +3274,7 @@ static void *p2p_thread(void *unused)
 	for (;;)
 	{
 		int read_count = 0, write_count = 0, error_count = 0;
-		int asked_read_count, asked_write_count;
+		int asked_read_count, asked_write_count, asked_error_count;
 		/* KCP's clock needs a pass every LOOP_INTERVAL while it carries
 		streams; otherwise the thread can sleep longer */
 		int wait = LOOP_INTERVAL * 5;
@@ -3340,6 +3349,11 @@ static void *p2p_thread(void *unused)
 				{
 					write_owners[write_count] = _owner_stream | index << 8;
 					write[write_count++] = stream->socket;
+					if (stream->state == _stream_connecting)
+					{
+						error_owners[error_count] = _owner_stream | index << 8;
+						error[error_count++] = stream->socket;
+					}
 				}
 			}
 		}
@@ -3350,20 +3364,29 @@ static void *p2p_thread(void *unused)
 		for (index = asked_read_count; index < read_count; index++)
 			read_owners[index] = _owner_signal;
 		for (index = asked_write_count; index < write_count; index++)
+		{
 			write_owners[index] = _owner_signal;
+			if (error_count < MAXIMUM_SOCKETS)
+			{
+				error_owners[error_count] = _owner_signal;
+				error[error_count++] = write[index];
+			}
+		}
 		asked_read_count = read_count;
 		asked_write_count = write_count;
+		asked_error_count = error_count;
 		memcpy(asked_read, read, sizeof(*read) * (size_t)read_count);
 		memcpy(asked_write, write, sizeof(*write) * (size_t)write_count);
+		memcpy(asked_error, error, sizeof(*error) * (size_t)error_count);
 
 		if ((p2p.join_requested || dns_has_pending()) && wait > LOOP_INTERVAL)
 			wait = LOOP_INTERVAL;
 		pthread_mutex_unlock(&p2p_lock);
 		waited = p2p_now();
-		if (posix_socket_select(read, &read_count, write, &write_count, NULL, &error_count, 0,
+		if (posix_socket_select(read, &read_count, write, &write_count, error, &error_count, 0,
 			wait * 1000, 0) < 0)
 		{
-			read_count = write_count = 0;
+			read_count = write_count = error_count = 0;
 		}
 		pthread_mutex_lock(&p2p_lock);
 		/* (the wait lasted far longer than asked: what the sockets report is
@@ -3371,6 +3394,7 @@ static void *p2p_thread(void *unused)
 		if (network_resumed(waited, wait))
 		{
 			read_count = write_count = 0;
+			error_count = 0;
 			dns_invalidate_all();
 		}
 
@@ -3427,7 +3451,34 @@ static void *p2p_thread(void *unused)
 				stream_writeable(&p2p.streams[entry]);
 			}
 		}
-		/* a connection to the game that failed is in neither list */
+		for (index = 0, asked = 0; index < error_count; index++)
+		{
+			int socket = error[index];
+			int owner, entry;
+
+			while (asked < asked_error_count && asked_error[asked] != socket)
+				asked++;
+			if (asked == asked_error_count)
+				break;
+			owner = error_owners[asked++];
+			entry = owner >> 8;
+			if ((owner & 255) == _owner_stream && p2p.streams[entry].used &&
+				p2p.streams[entry].socket == socket)
+			{
+				stream_local_closed(&p2p.streams[entry]);
+			}
+			else if ((owner & 255) == _owner_signal)
+			{
+				int present = 0;
+				int check;
+
+				for (check = 0; check < read_count; check++)
+					present |= read[check] == socket;
+				if (!present && read_count < MAXIMUM_SOCKETS)
+					read[read_count++] = socket;
+			}
+		}
+		/* a connection to the game that failed is closed above or timed out */
 		for (index = 0; index < MAXIMUM_STREAMS; index++)
 		{
 			struct stream *stream = &p2p.streams[index];

@@ -337,21 +337,33 @@ int posix_socket_select(int *read, int *read_count, int *write, int *write_count
 {
 	/* poll, which takes any descriptor (select none from FD_SETSIZE on,
 	which a process allowed more files has), with select's readiness: read
-	for data, the end or an error, write for room or an error, error for
-	urgent data or (as Winsock's) a connect that failed */
+	for data, the end or an error, write for room (and not a failed connect),
+	error for urgent data or (as Winsock's) a connect that failed.
+	Each distinct descriptor is merged into one pollfd entry: Darwin's
+	kqueue-backed poll() drops events when a descriptor appears twice. */
 	static const short events[3] = { POLLIN, POLLOUT, POLLPRI };
-	static const short ready[3] = { POLLIN | POLLHUP | POLLERR, POLLOUT | POLLERR, POLLPRI | POLLERR };
-	/* (larger sets, as internet play's thread waits on, in a buffer each
+	/* (larger sets, as internet play's thread waits on, in buffers each
 	thread keeps: not one allocation each time) */
 	static __thread struct pollfd *buffer;
+	static __thread int *map_buffer;
+	static __thread int *error_buffer;
+	static __thread unsigned char *check_buffer;
 	static __thread int buffer_size;
 	int *lists[3] = { read, write, error };
 	int *counts[3] = { read_count, write_count, error_count };
 	struct pollfd stack[256];
+	int stack_map[256];
+	int stack_errors[256];
+	unsigned char stack_check[256];
+	short fast_slot[1024];
 	struct pollfd *descriptors = stack;
+	int *slot_map = stack_map;
+	int *slot_errors = stack_errors;
+	unsigned char *slot_check = stack_check;
 	long long milliseconds = (long long)timeout_seconds * 1000 + ((long long)timeout_microseconds + 999) / 1000;
 	int total = 0;
-	int list, index;
+	int unique = 0;
+	int list, index, pos;
 	int result;
 
 	for (list = 0; list < 3; list++)
@@ -366,30 +378,76 @@ int posix_socket_select(int *read, int *read_count, int *write, int *write_count
 		if (total > buffer_size)
 		{
 			struct pollfd *larger = realloc(buffer, sizeof(*buffer) * (size_t)total);
+			int *larger_map = larger ? realloc(map_buffer, sizeof(*map_buffer) * (size_t)total) : NULL;
+			int *larger_err = larger_map ? realloc(error_buffer, sizeof(*error_buffer) * (size_t)total) : NULL;
+			unsigned char *larger_chk = larger_err ? realloc(check_buffer, sizeof(*check_buffer) * (size_t)total) : NULL;
 
-			if (!larger)
+			if (larger)
+				buffer = larger;
+			if (larger_map)
+				map_buffer = larger_map;
+			if (larger_err)
+				error_buffer = larger_err;
+			if (larger_chk)
+				check_buffer = larger_chk;
+			if (!larger || !larger_map || !larger_err || !larger_chk)
 			{
 				errno = ENOMEM;
 				return fail();
 			}
-			buffer = larger;
 			buffer_size = total;
 		}
 		descriptors = buffer;
+		slot_map = map_buffer;
+		slot_errors = error_buffer;
+		slot_check = check_buffer;
 	}
-	total = 0;
+	memset(fast_slot, -1, sizeof(fast_slot));
+	pos = 0;
 	for (list = 0; list < 3; list++)
 	{
-		for (index = 0; lists[list] && index < *counts[list]; index++, total++)
+		for (index = 0; lists[list] && index < *counts[list]; index++, pos++)
 		{
-			descriptors[total].fd = lists[list][index];
-			descriptors[total].events = events[list];
-			descriptors[total].revents = 0;
+			int fd = lists[list][index];
+			int slot = -1;
+
+			if (fd >= 0 && fd < (int)(sizeof(fast_slot) / sizeof(*fast_slot)))
+			{
+				slot = fast_slot[fd];
+			}
+			else
+			{
+				int scan;
+
+				for (scan = 0; scan < unique; scan++)
+				{
+					if (descriptors[scan].fd == fd)
+					{
+						slot = scan;
+						break;
+					}
+				}
+			}
+			if (slot < 0)
+			{
+				slot = unique++;
+				descriptors[slot].fd = fd;
+				descriptors[slot].events = 0;
+				descriptors[slot].revents = 0;
+				slot_errors[slot] = 0;
+				slot_check[slot] = 0;
+				if (fd >= 0 && fd < (int)(sizeof(fast_slot) / sizeof(*fast_slot)))
+					fast_slot[fd] = (short)slot;
+			}
+			descriptors[slot].events |= events[list];
+			if (list > 0)
+				slot_check[slot] = 1;
+			slot_map[pos] = slot;
 		}
 	}
-	result = poll(descriptors, (nfds_t)total, infinite ? -1 :
+	result = poll(descriptors, (nfds_t)unique, infinite ? -1 :
 		(int)(milliseconds < 0 ? 0 : milliseconds > INT_MAX ? INT_MAX : milliseconds));
-	for (index = 0; index < total && result > 0; index++)
+	for (index = 0; index < unique && result > 0; index++)
 	{
 		/* (as select fails on a descriptor that is not open) */
 		if (descriptors[index].revents & POLLNVAL)
@@ -400,30 +458,64 @@ int posix_socket_select(int *read, int *read_count, int *write, int *write_count
 	}
 	if (result < 0)
 		return fail();
+	/* Inspect SO_ERROR once per unique descriptor in the write/error sets:
+	getsockopt(SO_ERROR) clears the pending error in the kernel, and on
+	Darwin a refused non-blocking connect reports POLLHUP without POLLERR
+	or POLLOUT. */
+	for (index = 0; index < unique; index++)
+	{
+		if (slot_check[index] && (descriptors[index].revents & (POLLOUT | POLLERR | POLLHUP)))
+		{
+			int pending = 0;
+			socklen_t length = sizeof(pending);
+
+			if (getsockopt(descriptors[index].fd, SOL_SOCKET, SO_ERROR, &pending, &length) == 0 && pending)
+				slot_errors[index] = pending;
+		}
+	}
 	result = 0;
-	total = 0;
+	pos = 0;
 	for (list = 0; list < 3; list++)
 	{
 		int kept = 0;
 
-		for (index = 0; lists[list] && index < *counts[list]; index++, total++)
+		for (index = 0; lists[list] && index < *counts[list]; index++, pos++)
 		{
 			int descriptor = lists[list][index];
-			int pending = 0;
-			socklen_t length = sizeof(pending);
+			int slot = slot_map[pos];
+			short revents = descriptors[slot].revents;
+			int pending = slot_errors[slot];
 
-			if (!(descriptors[total].revents & ready[list]))
-				continue;
-			/* Winsock reports a socket writeable once its connect has
-			succeeded; one whose connect failed is not (it is in the error
-			set), where POSIX reports it writeable with the failure in
-			SO_ERROR. The game takes writeable as connected
-			(connect_endpoint). */
-			if (list == 1 && getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &pending, &length) == 0 && pending)
+			if (list == 0)
 			{
-				errno = pending;
-				fail();
-				continue;
+				if (!(revents & (POLLIN | POLLHUP | POLLERR)) && !pending)
+					continue;
+			}
+			else if (list == 1)
+			{
+				/* Winsock reports a socket writeable once its connect has
+				succeeded; one whose connect failed is not (it is in the error
+				set), where POSIX reports it writeable or hung up with the
+				failure in SO_ERROR. The game takes writeable as connected
+				(connect_endpoint). */
+				if (pending)
+				{
+					errno = pending;
+					fail();
+					continue;
+				}
+				if ((revents & POLLERR) || !(revents & POLLOUT))
+					continue;
+			}
+			else
+			{
+				/* Urgent data (not Darwin's EOF POLLPRI+POLLHUP) or a socket
+				error / failed non-blocking connect. */
+				if (!pending && !(revents & POLLERR) &&
+					!((revents & POLLPRI) && !(revents & POLLHUP)))
+				{
+					continue;
+				}
 			}
 			lists[list][kept++] = descriptor;
 		}
