@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <vector>
 extern "C" {
 #include "host.h"
@@ -90,6 +91,11 @@ struct Texture {
     uint32_t usage = HALO_METAL_SHADER_READ | HALO_METAL_RENDER_TARGET;
     uint32_t depth = 1;
     std::vector<uint32_t> subresources{0};
+    // 1-to-1 copy-on-write aliasing for full-texture same-descriptor copies
+    // (notably back_buffer -> history_buffer at Present). While paired, both
+    // textures share `object` and keep the detached backing in `cow_spare`.
+    uint32_t cow_peer = 0;
+    id<MTLTexture> cow_spare = nil;
 };
 struct Program {
     id<MTLFunction> vertex, fragment;
@@ -195,6 +201,7 @@ struct Context {
     halo_metal_ref active_query = {};
     HaloMetalDrawEncoder *draw_encoder;
     std::map<uint64_t, id<MTLRenderPipelineState>> clear_pipelines;
+    std::array<id<MTLDepthStencilState>, 4> clear_depth_states{};
     std::map<SamplerKey, id<MTLSamplerState>> samplers;
     Metrics metrics;
     uint64_t submitted = 0, completed = 0;
@@ -330,11 +337,138 @@ template<typename T> T record(const HaloMetalPacketView &packet, size_t position
     check(packet.read(position,result));
     return result;
 }
+template<typename T>
+struct ResourceOverlay {
+    const std::map<uint32_t, T> &base;
+    // Engaged optional = created/mutated entry; nullopt = erased in this packet.
+    std::map<uint32_t, std::optional<T>> delta;
+    size_t live_count;
+
+    explicit ResourceOverlay(const std::map<uint32_t, T> &base) : base(base), live_count(base.size()) {}
+    size_t size() const { return live_count; }
+    bool contains(uint32_t resource_id) const {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) return it->second.has_value();
+        return base.find(resource_id) != base.end();
+    }
+    const T *find_const(uint32_t resource_id) const {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) return it->second ? &*it->second : nullptr;
+        auto bit = base.find(resource_id);
+        return bit != base.end() ? &bit->second : nullptr;
+    }
+    T *find_mut(uint32_t resource_id) {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) return it->second ? &*it->second : nullptr;
+        auto bit = base.find(resource_id);
+        if (bit == base.end()) return nullptr;
+        auto [inserted, _] = delta.emplace(resource_id, bit->second);
+        return &*inserted->second;
+    }
+    void insert(uint32_t resource_id, T value) {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) {
+            if (!it->second.has_value()) live_count++;
+            it->second = std::move(value);
+        } else {
+            if (base.find(resource_id) == base.end()) live_count++;
+            delta.emplace(resource_id, std::move(value));
+        }
+    }
+    void erase(uint32_t resource_id) {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) {
+            if (it->second.has_value()) {
+                it->second.reset();
+                live_count--;
+            }
+        } else if (base.find(resource_id) != base.end()) {
+            delta.emplace(resource_id, std::nullopt);
+            live_count--;
+        }
+    }
+};
+struct GenerationOverlay {
+    const std::map<uint32_t, uint32_t> &base;
+    std::map<uint32_t, uint32_t> delta;
+
+    explicit GenerationOverlay(const std::map<uint32_t, uint32_t> &base) : base(base) {}
+    uint32_t get(uint32_t resource_id) const {
+        auto it = delta.find(resource_id);
+        if (it != delta.end()) return it->second;
+        auto bit = base.find(resource_id);
+        return bit != base.end() ? bit->second : 0;
+    }
+    void set(uint32_t resource_id, uint32_t generation) { delta[resource_id] = generation; }
+};
 Texture &resource(std::map<uint32_t, Texture> &textures, halo_metal_ref ref) {
     auto found = textures.find(ref.id);
     check(ref.id && ref.generation && found != textures.end() && found->second.generation == ref.generation,
         HALO_METAL_STALE_RESOURCE);
     return found->second;
+}
+const Texture &resource_const(const ResourceOverlay<Texture> &textures, halo_metal_ref ref) {
+    const Texture *found = ref.id ? textures.find_const(ref.id) : nullptr;
+    check(ref.id && ref.generation && found && found->generation == ref.generation,
+        HALO_METAL_STALE_RESOURCE);
+    return *found;
+}
+Texture &resource_mut(ResourceOverlay<Texture> &textures, halo_metal_ref ref) {
+    Texture *found = ref.id ? textures.find_mut(ref.id) : nullptr;
+    check(ref.id && ref.generation && found && found->generation == ref.generation,
+        HALO_METAL_STALE_RESOURCE);
+    return *found;
+}
+const Texture *texture_find_const(const std::map<uint32_t, Texture> &textures, uint32_t resource_id) {
+    auto found = textures.find(resource_id);
+    return found != textures.end() ? &found->second : nullptr;
+}
+Texture *texture_find_mut(std::map<uint32_t, Texture> &textures, uint32_t resource_id) {
+    auto found = textures.find(resource_id);
+    return found != textures.end() ? &found->second : nullptr;
+}
+const Texture *texture_find_const(const ResourceOverlay<Texture> &textures, uint32_t resource_id) {
+    return textures.find_const(resource_id);
+}
+Texture *texture_find_mut(ResourceOverlay<Texture> &textures, uint32_t resource_id) {
+    return textures.find_mut(resource_id);
+}
+template<typename TextureMap>
+void cow_detach(TextureMap &textures, uint32_t resource_id, id<MTLCommandBuffer> buffer, bool preserve_contents) {
+    const Texture *existing = texture_find_const(textures, resource_id);
+    if (!existing || !existing->cow_peer) return;
+    Texture *self = texture_find_mut(textures, resource_id);
+    const uint32_t peer_id = self->cow_peer;
+    Texture *peer = texture_find_mut(textures, peer_id);
+    id<MTLTexture> shared = self->object;
+    id<MTLTexture> spare = self->cow_spare;
+    self->cow_peer = 0;
+    self->cow_spare = nil;
+    if (peer) {
+        peer->cow_peer = 0;
+        peer->cow_spare = nil;
+    }
+    if (spare) {
+        if (preserve_contents && buffer) {
+            auto blit = [buffer blitCommandEncoder];
+            check(blit != nil, HALO_METAL_GPU_ERROR);
+            [blit copyFromTexture:shared sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                sourceSize:MTLSizeMake(self->width, self->height, 1)
+                toTexture:spare destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+            [blit endEncoding];
+            if (context.metrics.enabled) context.metrics.subresource_copies++;
+        }
+        self->object = spare;
+    }
+}
+template<typename TextureMap>
+void cow_unlink_for_delete(TextureMap &textures, uint32_t resource_id) {
+    const Texture *self = texture_find_const(textures, resource_id);
+    if (!self || !self->cow_peer) return;
+    if (Texture *peer = texture_find_mut(textures, self->cow_peer)) {
+        peer->cow_peer = 0;
+        peer->cow_spare = nil;
+    }
 }
 bool full(const Texture &texture, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     return x == 0 && y == 0 && w == texture.width && h == texture.height;
@@ -368,7 +502,7 @@ void subresource_rectangle(const Texture &texture, uint32_t mip, uint32_t slice,
     uint32_t width = dimension(texture.width,mip), height = dimension(texture.height,mip);
     check(w && h && x <= width && y <= height && w <= width - x && h <= height - y);
 }
-void validate_copy_subresource(halo_metal_copy_subresource c, Texture &source, Texture &destination) {
+void validate_copy_subresource(halo_metal_copy_subresource c, const Texture &source, Texture &destination) {
     check(!c.reserved && c.planes == HALO_METAL_COLOR &&
         c.source.id != c.destination.id);
     check(source.type == HALO_METAL_TEXTURE_2D && destination.type == HALO_METAL_TEXTURE_2D &&
@@ -381,6 +515,44 @@ void validate_copy_subresource(halo_metal_copy_subresource c, Texture &source, T
     initialized(destination,HALO_METAL_COLOR,
         full_subresource(destination,c.destination_mip,c.destination_x,c.destination_y,c.width,c.height),
         c.destination_mip,c.destination_slice);
+}
+bool can_cow_alias(const halo_metal_copy_subresource &c, const Texture &source, const Texture &destination) {
+    return source.type == HALO_METAL_TEXTURE_2D && destination.type == HALO_METAL_TEXTURE_2D &&
+        source.mip_levels == 1 && destination.mip_levels == 1 &&
+        source.depth == 1 && destination.depth == 1 &&
+        source.format == destination.format &&
+        source.width == destination.width && source.height == destination.height &&
+        source.usage == destination.usage &&
+        source.object.pixelFormat == destination.object.pixelFormat &&
+        !c.source_mip && !c.source_slice && !c.source_x && !c.source_y &&
+        !c.destination_mip && !c.destination_slice && !c.destination_x && !c.destination_y &&
+        c.width == source.width && c.height == source.height;
+}
+template<typename TextureMap>
+bool cow_copy_subresource(TextureMap &textures, const halo_metal_copy_subresource &c, id<MTLCommandBuffer> buffer) {
+    const Texture *source = texture_find_const(textures, c.source.id);
+    const Texture *destination = texture_find_const(textures, c.destination.id);
+    check(source && destination, HALO_METAL_STALE_RESOURCE);
+    if (can_cow_alias(c, *source, *destination) &&
+        (!source->cow_peer || source->cow_peer == c.destination.id)) {
+        if (source->cow_peer == c.destination.id) return true;
+        if (destination->cow_peer) cow_detach(textures, c.destination.id, buffer, false);
+        Texture *s_mut = texture_find_mut(textures, c.source.id);
+        Texture *d_mut = texture_find_mut(textures, c.destination.id);
+        check(s_mut && d_mut, HALO_METAL_STALE_RESOURCE);
+        id<MTLTexture> spare = d_mut->object;
+        d_mut->object = s_mut->object;
+        s_mut->cow_peer = c.destination.id;
+        d_mut->cow_peer = c.source.id;
+        s_mut->cow_spare = spare;
+        d_mut->cow_spare = spare;
+        return true;
+    }
+    const bool full_overwrite = destination->type == HALO_METAL_TEXTURE_2D &&
+        destination->mip_levels == 1 &&
+        full_subresource(*destination, c.destination_mip, c.destination_x, c.destination_y, c.width, c.height);
+    cow_detach(textures, c.destination.id, buffer, !full_overwrite);
+    return false;
 }
 void inline_range(size_t position, uint32_t command_bytes, size_t fixed,
                   uint32_t offset, uint64_t bytes, uint32_t alignment = 1) {
@@ -473,22 +645,42 @@ Program &program(std::map<uint32_t, Program> &programs, halo_metal_ref ref) {
         HALO_METAL_STALE_RESOURCE);
     return found->second;
 }
+const Program &program(const ResourceOverlay<Program> &programs, halo_metal_ref ref) {
+    const Program *found = ref.id ? programs.find_const(ref.id) : nullptr;
+    check(ref.id && ref.generation && found && found->generation == ref.generation,
+        HALO_METAL_STALE_RESOURCE);
+    return *found;
+}
 Visibility &visibility(std::map<uint32_t, Visibility> &queries, halo_metal_ref ref) {
     auto found = queries.find(ref.id);
     check(ref.id && ref.generation && found != queries.end() && found->second.generation == ref.generation,
         HALO_METAL_STALE_RESOURCE);
     return found->second;
 }
+Visibility &visibility(ResourceOverlay<Visibility> &queries, halo_metal_ref ref) {
+    Visibility *found = ref.id ? queries.find_mut(ref.id) : nullptr;
+    check(ref.id && ref.generation && found && found->generation == ref.generation,
+        HALO_METAL_STALE_RESOURCE);
+    return *found;
+}
+const Visibility &visibility_const(const ResourceOverlay<Visibility> &queries, halo_metal_ref ref) {
+    const Visibility *found = ref.id ? queries.find_const(ref.id) : nullptr;
+    check(ref.id && ref.generation && found && found->generation == ref.generation,
+        HALO_METAL_STALE_RESOURCE);
+    return *found;
+}
 bool same_ref(halo_metal_ref a, halo_metal_ref b) {
     return a.id == b.id && a.generation == b.generation;
 }
-void begin_visibility(std::map<uint32_t, Visibility> &queries, halo_metal_ref &active, halo_metal_ref ref) {
+template<typename QueryMap>
+void begin_visibility(QueryMap &queries, halo_metal_ref &active, halo_metal_ref ref) {
     auto &query = visibility(queries,ref);
     check(!active.id && !query.begun);
     query.words.clear(); query.begun = true; query.ended = false; query.end_sequence = 0;
     active = ref;
 }
-void end_visibility(std::map<uint32_t, Visibility> &queries, halo_metal_ref &active,
+template<typename QueryMap>
+void end_visibility(QueryMap &queries, halo_metal_ref &active,
                     halo_metal_ref ref, uint64_t sequence) {
     auto &query = visibility(queries,ref);
     check(same_ref(active,ref) && query.begun && query.version != UINT32_MAX);
@@ -878,7 +1070,7 @@ void validate_uniform_block(const HaloMetalPacketView &packet, uint32_t offset, 
 }
 HaloMetalPreparedDraw *prepare_draw(const HaloMetalPacketView &packet, size_t position, halo_metal_draw c,
                           id<MTLBuffer> __strong &input_buffer,
-                          std::map<uint32_t, Texture> &textures, std::map<uint32_t, Program> &programs,
+                          ResourceOverlay<Texture> &textures, const ResourceOverlay<Program> &programs,
                           Visibility *query, uint32_t alpha_border_mask = 0, uint32_t volume_border_mask = 0,
                           uint32_t command_index = UINT32_MAX, uint32_t compact_bytes = 0,
                           std::shared_ptr<const HaloMetalGeometry> geometry = {},
@@ -942,18 +1134,23 @@ HaloMetalPreparedDraw *prepare_draw(const HaloMetalPacketView &packet, size_t po
     draw.primitive = (MTLPrimitiveType)c.primitive; draw.state = c.state;
     draw.alphaBorderMask = alpha_border_mask;
     draw.volumeBorderMask = volume_border_mask;
-    Texture *color = nullptr, *depth = nullptr;
+    Texture *color = nullptr;
+    const Texture *depth = nullptr;
     if (c.color.id) {
-        color = &resource(textures,c.color); check(target(*color) && color->format != HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
-        check(color->initialized & HALO_METAL_COLOR,HALO_METAL_UNDEFINED_CONTENT); draw.color = color->object;
+        const auto &color_check = resource_const(textures,c.color);
+        check(target(color_check) && color_check.format != HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
+        check(color_check.initialized & HALO_METAL_COLOR,HALO_METAL_UNDEFINED_CONTENT);
+        cow_detach(textures,c.color.id,nil,true);
+        color = &resource_mut(textures,c.color); draw.color = color->object;
     } else check(!c.color.generation);
     if (c.depth_stencil.id) {
-        depth = &resource(textures,c.depth_stencil); check(target(*depth) && depth->format == HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
+        depth = &resource_const(textures,c.depth_stencil);
+        check(target(*depth) && depth->format == HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
         check((depth->initialized & 6) == 6,HALO_METAL_UNDEFINED_CONTENT); draw.depthStencil = depth->object;
     } else check(!c.depth_stencil.generation);
     for (unsigned i = 0; i < 4; i++) {
         if (c.textures[i].id) {
-            auto &t = resource(textures,c.textures[i]); check(t.usage & HALO_METAL_SHADER_READ,HALO_METAL_UNSUPPORTED);
+            const auto &t = resource_const(textures,c.textures[i]); check(t.usage & HALO_METAL_SHADER_READ,HALO_METAL_UNSUPPORTED);
             const auto &s = c.samplers[i];
             if (t.type == HALO_METAL_TEXTURE_3D) {
                 check(s.max_anisotropy == 1,HALO_METAL_UNSUPPORTED);
@@ -1046,14 +1243,14 @@ HaloMetalPreparedDraw *prepare_draw(const HaloMetalPacketView &packet, size_t po
             error.code == HaloMetalDrawPipelineFailure ? HALO_METAL_GPU_ERROR : HALO_METAL_INVALID,UINT32_MAX};
     }
     for (unsigned i = 0; i < 4; i++) if (used & (1u << i)) {
-        auto &t = resource(textures,c.textures[i]);
+        const auto &t = resource_const(textures,c.textures[i]);
         for (uint32_t initialized : t.subresources) check(initialized & HALO_METAL_COLOR,HALO_METAL_UNDEFINED_CONTENT);
     }
     if (color && c.state.color_write_mask) initialized(*color,HALO_METAL_COLOR,false);
     uint32_t written = (c.state.depth_enabled && c.state.depth_write) ? HALO_METAL_DEPTH : 0;
     if (c.state.stencil_enabled && c.state.stencil_write_mask &&
         (c.state.stencil_fail != 1 || c.state.stencil_depth_fail != 1 || c.state.stencil_pass != 1)) written |= HALO_METAL_STENCIL;
-    if (depth && written) initialized(*depth,written,false);
+    if (depth && written) initialized(resource_mut(textures,c.depth_stencil),written,false);
     if (query) query->words.push_back(draw.visibilityBuffer);
     return prepared_draw;
 }
@@ -1136,14 +1333,14 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
     check(header.magic == HALO_METAL_MAGIC && header.abi_version == HALO_METAL_ABI_VERSION &&
         header.byte_size == packet.size() && header.command_count && header.command_count <= 65536 &&
         header.frame_sequence > context.submitted);
-    auto textures = context.textures;
-    auto generations = context.generations;
-    auto programs = context.programs;
-    auto program_generations = context.program_generations;
-    auto queries = context.queries;
-    auto query_generations = context.query_generations;
-    auto geometry = context.geometry;
-    auto geometry_generations = context.geometry_generations;
+    ResourceOverlay<Texture> textures(context.textures);
+    GenerationOverlay generations(context.generations);
+    ResourceOverlay<Program> programs(context.programs);
+    GenerationOverlay program_generations(context.program_generations);
+    ResourceOverlay<Visibility> queries(context.queries);
+    GenerationOverlay query_generations(context.query_generations);
+    ResourceOverlay<Geometry> geometry(context.geometry);
+    GenerationOverlay geometry_generations(context.geometry_generations);
     UniformDefinitions uniforms; // Never survives this packet's preflight.
     size_t geometry_bytes = context.geometry_bytes;
     auto active_query = context.active_query;
@@ -1161,36 +1358,43 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                         c.width <= 8192 && c.height <= 8192 && c.resource.id && c.resource.generation && textures.size() < 4096);
                     format(c.format);
                     check(!compressed(c.format),HALO_METAL_UNSUPPORTED);
-                    check(!textures.count(c.resource.id) && c.resource.generation > generations[c.resource.id], HALO_METAL_STALE_RESOURCE);
+                    check(!textures.contains(c.resource.id) && c.resource.generation > generations.get(c.resource.id), HALO_METAL_STALE_RESOURCE);
                     halo_metal_create_ex ex{{HALO_METAL_CREATE_TEXTURE_EX,sizeof(halo_metal_create_ex)},c.resource,
                         c.format,c.width,c.height,1,HALO_METAL_TEXTURE_2D,1,3,0};
-                    Texture t = make_texture(ex); textures.emplace(c.resource.id,t); prepared.textures.emplace(position,t);
-                    generations[c.resource.id] = c.resource.generation;
+                    Texture t = make_texture(ex); textures.insert(c.resource.id,t); prepared.textures.emplace(position,t);
+                    generations.set(c.resource.id, c.resource.generation);
                     break;
                 }
                 case HALO_METAL_CREATE_TEXTURE_EX: {
                     auto c = record<halo_metal_create_ex>(packet,position);
                     check(command.byte_size == sizeof(c) && textures.size() < 4096);
-                    check(!textures.count(c.resource.id) && c.resource.generation > generations[c.resource.id],HALO_METAL_STALE_RESOURCE);
-                    Texture t = make_texture(c); textures.emplace(c.resource.id,t); prepared.textures.emplace(position,t);
-                    generations[c.resource.id] = c.resource.generation; break;
+                    check(!textures.contains(c.resource.id) && c.resource.generation > generations.get(c.resource.id),HALO_METAL_STALE_RESOURCE);
+                    Texture t = make_texture(c); textures.insert(c.resource.id,t); prepared.textures.emplace(position,t);
+                    generations.set(c.resource.id, c.resource.generation); break;
                 }
                 case HALO_METAL_DELETE_TEXTURE: {
                     auto c = record<halo_metal_delete>(packet, position);
-                    check(command.byte_size == sizeof(c)); resource(textures, c.resource);
+                    check(command.byte_size == sizeof(c)); resource_const(textures, c.resource);
+                    cow_unlink_for_delete(textures, c.resource.id);
                     textures.erase(c.resource.id); break;
                 }
                 case HALO_METAL_UPLOAD: {
                     auto c = record<halo_metal_upload>(packet, position);
                     check(command.byte_size >= sizeof(c) && !c.reserved);
-                    auto &t = resource(textures, c.resource);
+                    auto &t = resource_mut(textures, c.resource);
                     check(t.type == HALO_METAL_TEXTURE_2D && t.mip_levels == 1 &&
                         t.format != HALO_METAL_DEPTH32_STENCIL8 && !compressed(t.format),HALO_METAL_UNSUPPORTED);
-                    validate_upload(packet,position,sizeof(c),extended_upload(c),t); break;
+                    auto ex = extended_upload(c);
+                    validate_upload(packet,position,sizeof(c),ex,t);
+                    const bool full_overwrite = !ex.x && !ex.y && !ex.z && ex.width == t.width && ex.height == t.height && ex.depth == 1;
+                    cow_detach(textures, c.resource.id, nil, !full_overwrite); break;
                 }
                 case HALO_METAL_UPLOAD_EX: {
                     auto c = record<halo_metal_upload_ex>(packet,position);
-                    auto &t = resource(textures,c.resource); validate_upload(packet,position,sizeof(c),c,t); break;
+                    auto &t = resource_mut(textures,c.resource); validate_upload(packet,position,sizeof(c),c,t);
+                    const bool full_overwrite = t.type == HALO_METAL_TEXTURE_2D && t.mip_levels == 1 &&
+                        !c.x && !c.y && !c.z && c.width == t.width && c.height == t.height && c.depth == 1;
+                    cow_detach(textures, c.resource.id, nil, !full_overwrite); break;
                 }
                 case HALO_METAL_CLEAR:
                 case HALO_METAL_CLEAR_CHANNELS: {
@@ -1207,58 +1411,66 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                     for (float value : c.rgba) check(std::isfinite(value));
                     check(std::isfinite(c.depth) && c.depth >= 0 && c.depth <= 1);
                     Texture *color = nullptr, *depth = nullptr;
+                    bool full_color_overwrite = false;
                     if (c.planes & HALO_METAL_COLOR) {
-                        color = &resource(textures,c.color);
+                        color = &resource_mut(textures,c.color);
                         check(target(*color) && color->format != HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
                         rectangle(*color,c.x,c.y,c.width,c.height);
-                        initialized(*color,HALO_METAL_COLOR,mask == 15 && full(*color,c.x,c.y,c.width,c.height));
+                        full_color_overwrite = mask == 15 && full(*color,c.x,c.y,c.width,c.height);
+                        initialized(*color,HALO_METAL_COLOR,full_color_overwrite);
                     } else check(!c.color.id && !c.color.generation);
                     if (c.planes & (HALO_METAL_DEPTH | HALO_METAL_STENCIL)) {
-                        depth = &resource(textures,c.depth_stencil);
+                        depth = &resource_mut(textures,c.depth_stencil);
                         check(target(*depth) && depth->format == HALO_METAL_DEPTH32_STENCIL8,HALO_METAL_UNSUPPORTED);
                         rectangle(*depth,c.x,c.y,c.width,c.height);
                         check(!color || (color->width <= depth->width && color->height <= depth->height));
                         initialized(*depth,c.planes & 6,full(*depth,c.x,c.y,c.width,c.height));
                     } else check(!c.depth_stencil.id && !c.depth_stencil.generation);
+                    if (color) cow_detach(textures, c.color.id, nil, !full_color_overwrite);
                     break;
                 }
                 case HALO_METAL_COPY: {
                     auto c = record<halo_metal_copy>(packet, position);
                     check(command.byte_size == sizeof(c) && c.source.id != c.destination.id);
-                    auto &source = resource(textures,c.source); auto &destination = resource(textures,c.destination);
+                    const auto &source = resource_const(textures,c.source); auto &destination = resource_mut(textures,c.destination);
                     check(target(source) && target(destination) && source.format == destination.format &&
                         source.format != HALO_METAL_DEPTH32_STENCIL8, HALO_METAL_UNSUPPORTED);
                     check(source.initialized & HALO_METAL_COLOR, HALO_METAL_UNDEFINED_CONTENT);
                     rectangle(source,c.source_x,c.source_y,c.width,c.height);
                     rectangle(destination,c.destination_x,c.destination_y,c.width,c.height);
-                    initialized(destination,HALO_METAL_COLOR,full(destination,c.destination_x,c.destination_y,c.width,c.height));
+                    const bool full_overwrite = full(destination,c.destination_x,c.destination_y,c.width,c.height);
+                    initialized(destination,HALO_METAL_COLOR,full_overwrite);
+                    cow_detach(textures, c.destination.id, nil, !full_overwrite);
                     break;
                 }
                 case HALO_METAL_COPY_SUBRESOURCE: {
                     auto c = record<halo_metal_copy_subresource>(packet,position);
                     check(command.byte_size == sizeof(c));
-                    auto &source = resource(textures,c.source); auto &destination = resource(textures,c.destination);
-                    validate_copy_subresource(c,source,destination); break;
+                    const auto &source = resource_const(textures,c.source); auto &destination = resource_mut(textures,c.destination);
+                    validate_copy_subresource(c,source,destination);
+                    cow_copy_subresource(textures, c, nil); break;
                 }
                 case HALO_METAL_FXAA: {
                     auto c = record<halo_metal_fxaa>(packet,position);
                     check(command.byte_size == sizeof(c) && context.fxaa_enabled && !active_query.id,
                         HALO_METAL_UNSUPPORTED);
-                    auto &t = resource(textures,c.source);
+                    auto &t = resource_mut(textures,c.source);
                     check(target(t) && (t.usage & HALO_METAL_SHADER_READ) &&
                         (t.format == HALO_METAL_RGBA8 || t.format == HALO_METAL_BGRA8),HALO_METAL_UNSUPPORTED);
                     rectangle(t,c.x,c.y,c.width,c.height);
                     initialized(t,HALO_METAL_COLOR,false);
-                    prepared.fxaa.emplace(position,prepare_fxaa(t)); break;
+                    cow_detach(textures, c.source.id, nil, true);
+                    prepared.fxaa.emplace(position,prepare_fxaa(resource_const(textures,c.source))); break;
                 }
                 case HALO_METAL_PRESENT: {
                     auto c = record<halo_metal_present>(packet, position);
                     check(command.byte_size == sizeof(c) && context.layer && !active_query.id &&
                         i + 1 == header.command_count, HALO_METAL_UNSUPPORTED);
-                    auto &t = resource(textures,c.source);
+                    const auto &t = resource_const(textures,c.source);
                     const CGSize layer_size = context.layer.drawableSize;
                     const bool minimized = layer_size.width <= 0 || layer_size.height <= 0;
-                    check(target(t) && (t.initialized & HALO_METAL_COLOR) && t.format == HALO_METAL_BGRA8 &&
+                    check(target(t) && (t.initialized & HALO_METAL_COLOR) && (t.usage & HALO_METAL_SHADER_READ) &&
+                        t.format == HALO_METAL_BGRA8 &&
                         (minimized || (layer_size.width == t.width && layer_size.height == t.height)), HALO_METAL_UNSUPPORTED);
                     prepared.presented = true; break;
                 }
@@ -1273,7 +1485,7 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                     check(command.byte_size == sizeof(c) && context.layer && !active_query.id &&
                         i + 1 == header.command_count && !c.reserved &&
                         !(c.display_flags & ~HALO_METAL_DISPLAY_VSYNC),HALO_METAL_UNSUPPORTED);
-                    auto &t = resource(textures,c.source);
+                    const auto &t = resource_const(textures,c.source);
                     check(target(t) && (t.initialized & HALO_METAL_COLOR) && (t.usage & HALO_METAL_SHADER_READ) &&
                         t.format != HALO_METAL_DEPTH32_STENCIL8,
                         HALO_METAL_UNSUPPORTED);
@@ -1293,10 +1505,10 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                     check(c.vertex_source_size <= 4u * 1024u * 1024u && c.fragment_source_size <= 4u * 1024u * 1024u);
                     inline_range(position,command.byte_size,sizeof(c),c.vertex_source_offset,c.vertex_source_size,16);
                     inline_range(position,command.byte_size,sizeof(c),c.fragment_source_offset,c.fragment_source_size,16);
-                    check(!programs.count(c.resource.id) && c.resource.generation > program_generations[c.resource.id],HALO_METAL_STALE_RESOURCE);
+                    check(!programs.contains(c.resource.id) && c.resource.generation > program_generations.get(c.resource.id),HALO_METAL_STALE_RESOURCE);
                     Program p = compile_program(prepared,packet,c,i);
-                    programs.emplace(c.resource.id,p); prepared.programs.emplace(position,p);
-                    program_generations[c.resource.id] = c.resource.generation; break;
+                    programs.insert(c.resource.id,p); prepared.programs.emplace(position,p);
+                    program_generations.set(c.resource.id, c.resource.generation); break;
                 }
                 case HALO_METAL_DELETE_PROGRAM: {
                     auto c = record<halo_metal_delete>(packet,position);
@@ -1308,7 +1520,7 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                     check(command.byte_size >= sizeof(c) && !c.reserved[0] && !c.reserved[1] &&
                         c.resource.id && c.resource.id <= 2048 && c.resource.generation &&
                         c.vertex_count && c.index_count && c.vertex_bytes && geometry.size() < 2048);
-                    check(!geometry.count(c.resource.id) && c.resource.generation > geometry_generations[c.resource.id],HALO_METAL_STALE_RESOURCE);
+                    check(!geometry.contains(c.resource.id) && c.resource.generation > geometry_generations.get(c.resource.id),HALO_METAL_STALE_RESOURCE);
                     inline_range(position,command.byte_size,sizeof(c),c.vertices_offset,c.vertex_bytes,16);
                     inline_range(position,command.byte_size,sizeof(c),c.indices_offset,uint64_t(c.index_count) * 4,16);
                     const uint64_t bytes = uint64_t(c.vertex_bytes) + uint64_t(c.index_count) * 4;
@@ -1322,17 +1534,17 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                         c.vertex_count,packet.data() + c.indices_offset,c.index_count,c.packed_mask);
                     check(bool(input),HALO_METAL_MEMORY);
                     Geometry value{c.resource.generation,input};
-                    geometry.emplace(c.resource.id,value); geometry_bytes += input->bytes();
-                    geometry_generations[c.resource.id] = c.resource.generation;
+                    geometry.insert(c.resource.id,value); geometry_bytes += input->bytes();
+                    geometry_generations.set(c.resource.id, c.resource.generation);
                     prepared.geometry.emplace(position,PreparedGeometry{value}); break;
                 }
                 case HALO_METAL_DELETE_GEOMETRY: {
                     check(context.geometry_cache_enabled,HALO_METAL_UNSUPPORTED);
                     auto c = record<halo_metal_delete>(packet,position);
-                    auto found = geometry.find(c.resource.id);
-                    check(command.byte_size == sizeof(c) && found != geometry.end() &&
-                        found->second.generation == c.resource.generation,HALO_METAL_STALE_RESOURCE);
-                    geometry_bytes -= found->second.input->bytes(); geometry.erase(found); break;
+                    const Geometry *found = geometry.find_const(c.resource.id);
+                    check(command.byte_size == sizeof(c) && found &&
+                        found->generation == c.resource.generation,HALO_METAL_STALE_RESOURCE);
+                    geometry_bytes -= found->input->bytes(); geometry.erase(c.resource.id); break;
                 }
                 case HALO_METAL_DEFINE_UNIFORMS: {
                     check(context.uniform_sharing_enabled,HALO_METAL_UNSUPPORTED);
@@ -1382,12 +1594,12 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                     if (command.opcode == HALO_METAL_DRAW_GEOMETRY) {
                         check(context.geometry_cache_enabled && context.compact_vertices_enabled,HALO_METAL_UNSUPPORTED);
                         auto extended = record<halo_metal_draw_geometry>(packet,position);
-                        auto found = geometry.find(extended.geometry.id);
-                        check(command.byte_size >= sizeof(extended) && found != geometry.end() &&
-                            found->second.generation == extended.geometry.generation,HALO_METAL_STALE_RESOURCE);
+                        const Geometry *found = geometry.find_const(extended.geometry.id);
+                        check(command.byte_size >= sizeof(extended) && found &&
+                            found->generation == extended.geometry.generation,HALO_METAL_STALE_RESOURCE);
                         check(extended.volume_stage_mask <= 15 && extended.alpha_stage_mask <= 15 &&
                             !(extended.volume_stage_mask & extended.alpha_stage_mask));
-                        geometry_input = found->second.input;
+                        geometry_input = found->input;
                         compact_bytes = geometry_input->vertexBytes();
                         volume_mask = extended.volume_stage_mask; mask = extended.alpha_stage_mask;
                     }
@@ -1402,10 +1614,10 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                         if (input_kind == HALO_METAL_INPUT_GEOMETRY) {
                             check(context.geometry_cache_enabled && context.compact_vertices_enabled,HALO_METAL_UNSUPPORTED);
                             check(!extended.vertex_bytes);
-                            auto found = geometry.find(extended.geometry.id);
-                            check(found != geometry.end() && found->second.generation == extended.geometry.generation,
+                            const Geometry *found = geometry.find_const(extended.geometry.id);
+                            check(found && found->generation == extended.geometry.generation,
                                 HALO_METAL_STALE_RESOURCE);
-                            geometry_input = found->second.input; compact_bytes = geometry_input->vertexBytes();
+                            geometry_input = found->input; compact_bytes = geometry_input->vertexBytes();
                         } else {
                             check(!extended.geometry.id && !extended.geometry.generation);
                             if (input_kind == HALO_METAL_INPUT_COMPACT) {
@@ -1426,13 +1638,13 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
 #if TARGET_OS_IOS
                     check(c.mode != HALO_METAL_VISIBILITY_COUNTING || context.visibility_counting_enabled,HALO_METAL_UNSUPPORTED);
 #endif
-                    check(!queries.count(c.resource.id) && c.resource.generation > query_generations[c.resource.id],HALO_METAL_STALE_RESOURCE);
-                    queries.emplace(c.resource.id,Visibility{c.resource.generation,c.mode,0,false,false,0,{}});
-                    query_generations[c.resource.id] = c.resource.generation; break;
+                    check(!queries.contains(c.resource.id) && c.resource.generation > query_generations.get(c.resource.id),HALO_METAL_STALE_RESOURCE);
+                    queries.insert(c.resource.id,Visibility{c.resource.generation,c.mode,0,false,false,0,{}});
+                    query_generations.set(c.resource.id, c.resource.generation); break;
                 }
                 case HALO_METAL_DELETE_VISIBILITY: {
                     auto c = record<halo_metal_visibility>(packet,position);
-                    check(command.byte_size == sizeof(c)); visibility(queries,c.resource);
+                    check(command.byte_size == sizeof(c)); visibility_const(queries,c.resource);
                     check(!same_ref(active_query,c.resource)); queries.erase(c.resource.id); break;
                 }
                 case HALO_METAL_BEGIN_VISIBILITY:
@@ -1492,6 +1704,25 @@ id<MTLRenderPipelineState> clear_pipeline(uint32_t color_format, uint32_t planes
     check(result != nil, HALO_METAL_GPU_ERROR);
     context.clear_pipelines.emplace(key,result); return result;
 }
+id<MTLDepthStencilState> clear_depth_state(uint32_t planes) {
+    const size_t key = ((planes & HALO_METAL_DEPTH) ? 1u : 0u) |
+                       ((planes & HALO_METAL_STENCIL) ? 2u : 0u);
+    if (context.clear_depth_states[key]) return context.clear_depth_states[key];
+    auto state = [MTLDepthStencilDescriptor new];
+    state.depthCompareFunction = MTLCompareFunctionAlways;
+    state.depthWriteEnabled = (planes & HALO_METAL_DEPTH) != 0;
+    if (planes & HALO_METAL_STENCIL) {
+        auto stencil = [MTLStencilDescriptor new];
+        stencil.stencilCompareFunction = MTLCompareFunctionAlways;
+        stencil.depthStencilPassOperation = MTLStencilOperationReplace;
+        stencil.readMask = stencil.writeMask = 255;
+        state.frontFaceStencil = state.backFaceStencil = stencil;
+    }
+    auto depth_state = [context.device newDepthStencilStateWithDescriptor:state];
+    check(depth_state != nil, HALO_METAL_GPU_ERROR);
+    context.clear_depth_states[key] = depth_state;
+    return depth_state;
+}
 void mark_clear_initialized(const halo_metal_clear &c, uint32_t mask) {
     if (c.color.id) {
         auto &color = resource(context.textures,c.color);
@@ -1528,15 +1759,7 @@ void clear(id<MTLCommandBuffer> buffer, halo_metal_clear c, uint32_t mask = 15) 
     auto encoder = [buffer renderCommandEncoderWithDescriptor:pass]; check(encoder != nil, HALO_METAL_GPU_ERROR);
     if (!whole) {
         [encoder setRenderPipelineState:clear_pipeline(color ? color->format : 0,c.planes,mask)];
-        auto state = [MTLDepthStencilDescriptor new]; state.depthCompareFunction = MTLCompareFunctionAlways;
-        state.depthWriteEnabled = (c.planes & HALO_METAL_DEPTH) != 0;
-        if (c.planes & HALO_METAL_STENCIL) {
-            auto stencil = [MTLStencilDescriptor new]; stencil.stencilCompareFunction = MTLCompareFunctionAlways;
-            stencil.depthStencilPassOperation = MTLStencilOperationReplace;
-            stencil.readMask = stencil.writeMask = 255; state.frontFaceStencil = state.backFaceStencil = stencil;
-        }
-        auto depth_state = [context.device newDepthStencilStateWithDescriptor:state]; check(depth_state != nil,HALO_METAL_GPU_ERROR);
-        [encoder setDepthStencilState:depth_state];
+        [encoder setDepthStencilState:clear_depth_state(c.planes)];
         [encoder setStencilReferenceValue:c.stencil];
         const Texture &t = color ? *color : *depth;
         [encoder setViewport:MTLViewport{0,0,(double)t.width,(double)t.height,0,1}];
@@ -1709,6 +1932,24 @@ void log_skipped_present(const char *reason) {
         context.presentation_skipped_logged = true;
     }
 }
+void ensure_present_pipeline(uint32_t index) {
+    if (context.present_pipeline) return;
+    NSError *error = nil;
+    auto options = [MTLCompileOptions new];
+    auto library = [context.device newLibraryWithSource:present_source options:options error:&error];
+    check(library != nil, HALO_METAL_GPU_ERROR, index);
+    auto descriptor = [MTLRenderPipelineDescriptor new];
+    descriptor.vertexFunction = [library newFunctionWithName:@"present_vertex"];
+    descriptor.fragmentFunction = [library newFunctionWithName:@"present_fragment"];
+    descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    context.present_pipeline = [context.device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    check(context.present_pipeline != nil, HALO_METAL_GPU_ERROR, index);
+    auto sampler = [MTLSamplerDescriptor new];
+    sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterLinear;
+    sampler.sAddressMode = sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    context.present_sampler = [context.device newSamplerStateWithDescriptor:sampler];
+    check(context.present_sampler != nil, HALO_METAL_GPU_ERROR, index);
+}
 bool present_scaled(id<MTLCommandBuffer> buffer, const Texture &t,uint32_t flags,uint32_t index) {
     apply_display_sync(context.layer, flags);
     const CGSize layer_size = context.layer.drawableSize;
@@ -1716,23 +1957,7 @@ bool present_scaled(id<MTLCommandBuffer> buffer, const Texture &t,uint32_t flags
         log_skipped_present("zero drawableSize");
         return false;
     }
-    if (!context.present_pipeline) {
-        NSError *error=nil;
-        auto options=[MTLCompileOptions new];
-        auto library=[context.device newLibraryWithSource:present_source options:options error:&error];
-        check(library != nil,HALO_METAL_GPU_ERROR,index);
-        auto descriptor=[MTLRenderPipelineDescriptor new];
-        descriptor.vertexFunction=[library newFunctionWithName:@"present_vertex"];
-        descriptor.fragmentFunction=[library newFunctionWithName:@"present_fragment"];
-        descriptor.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
-        context.present_pipeline=[context.device newRenderPipelineStateWithDescriptor:descriptor error:&error];
-        check(context.present_pipeline != nil,HALO_METAL_GPU_ERROR,index);
-        auto sampler=[MTLSamplerDescriptor new];
-        sampler.minFilter=sampler.magFilter=MTLSamplerMinMagFilterLinear;
-        sampler.sAddressMode=sampler.tAddressMode=MTLSamplerAddressModeClampToEdge;
-        context.present_sampler=[context.device newSamplerStateWithDescriptor:sampler];
-        check(context.present_sampler != nil,HALO_METAL_GPU_ERROR,index);
-    }
+    ensure_present_pipeline(index);
     uint64_t drawable_started = metrics_start();
     auto drawable=[context.layer nextDrawable];
     context.metrics.drawable_wait_ns += metrics_elapsed(drawable_started);
@@ -1752,11 +1977,12 @@ bool present_scaled(id<MTLCommandBuffer> buffer, const Texture &t,uint32_t flags
         return false;
     }
     context.presentation_skipped_logged = false;
+    const bool fills_drawable = width == pixel_width && height == pixel_height;
     auto pass=[MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture=drawable.texture;
-    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].loadAction=fills_drawable ? MTLLoadActionDontCare : MTLLoadActionClear;
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
-    pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,1);
+    if (!fills_drawable) pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,1);
     auto encoder=[buffer renderCommandEncoderWithDescriptor:pass];check(encoder != nil,HALO_METAL_GPU_ERROR,index);
     [encoder setRenderPipelineState:context.present_pipeline];
     [encoder setViewport:MTLViewport{double((pixel_width-width)/2),double((pixel_height-height)/2),double(width),double(height),0,1}];
@@ -1882,21 +2108,34 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
                 context.generations[c.resource.id] = c.resource.generation; break;
             }
             case HALO_METAL_DELETE_TEXTURE: {
-                auto c = record<halo_metal_delete>(packet,position); context.textures.erase(c.resource.id); break;
+                auto c = record<halo_metal_delete>(packet,position);
+                cow_unlink_for_delete(context.textures, c.resource.id);
+                context.textures.erase(c.resource.id); break;
             }
             case HALO_METAL_UPLOAD: {
-                auto c = record<halo_metal_upload>(packet,position); auto &t = resource(context.textures,c.resource);
-                upload(buffer,packet,extended_upload(c),t); break;
+                auto c = record<halo_metal_upload>(packet,position); auto ex = extended_upload(c);
+                auto &t = resource(context.textures,c.resource);
+                const bool full_overwrite = !ex.x && !ex.y && !ex.z && ex.width == t.width && ex.height == t.height && ex.depth == 1;
+                cow_detach(context.textures, c.resource.id, buffer, !full_overwrite);
+                upload(buffer,packet,ex,resource(context.textures,c.resource)); break;
             }
             case HALO_METAL_UPLOAD_EX: {
                 auto c = record<halo_metal_upload_ex>(packet,position); auto &t = resource(context.textures,c.resource);
-                upload(buffer,packet,c,t); break;
+                const bool full_overwrite = t.type == HALO_METAL_TEXTURE_2D && t.mip_levels == 1 &&
+                    !c.x && !c.y && !c.z && c.width == t.width && c.height == t.height && c.depth == 1;
+                cow_detach(context.textures, c.resource.id, buffer, !full_overwrite);
+                upload(buffer,packet,c,resource(context.textures,c.resource)); break;
             }
             case HALO_METAL_CLEAR:
             case HALO_METAL_CLEAR_CHANNELS: {
                 auto c = record<halo_metal_clear>(packet,position);
                 const uint32_t mask = command.opcode == HALO_METAL_CLEAR_CHANNELS ?
                     record<halo_metal_clear_channels>(packet,position).color_write_mask : 15;
+                if (c.color.id) {
+                    auto &color = resource(context.textures, c.color);
+                    cow_detach(context.textures, c.color.id, buffer,
+                        !(mask == 15 && full(color, c.x, c.y, c.width, c.height)));
+                }
                 initial_draw_pass = clear_before_draw(packet,prepared,i,position,c,mask,initial_draw_position);
                 if (initial_draw_pass) mark_clear_initialized(c,mask);
                 else clear(buffer,c,mask);
@@ -1915,29 +2154,36 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
                 break;
             }
             case HALO_METAL_COPY: {
-                auto c = record<halo_metal_copy>(packet,position); auto &s = resource(context.textures,c.source); auto &d = resource(context.textures,c.destination);
+                auto c = record<halo_metal_copy>(packet,position);
+                const bool full_overwrite = full(resource(context.textures,c.destination),c.destination_x,c.destination_y,c.width,c.height);
+                cow_detach(context.textures, c.destination.id, buffer, !full_overwrite);
+                auto &s = resource(context.textures,c.source); auto &d = resource(context.textures,c.destination);
                 auto blit = [buffer blitCommandEncoder];
                 check(blit != nil,HALO_METAL_GPU_ERROR,i);
                 [blit copyFromTexture:s.object sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(c.source_x,c.source_y,0)
                     sourceSize:MTLSizeMake(c.width,c.height,1) toTexture:d.object destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(c.destination_x,c.destination_y,0)];
-                [blit endEncoding]; initialized(d,HALO_METAL_COLOR,full(d,c.destination_x,c.destination_y,c.width,c.height)); break;
+                [blit endEncoding]; initialized(d,HALO_METAL_COLOR,full_overwrite); break;
             }
             case HALO_METAL_COPY_SUBRESOURCE: {
                 auto c = record<halo_metal_copy_subresource>(packet,position);
-                auto &s = resource(context.textures,c.source); auto &d = resource(context.textures,c.destination);
-                auto blit = [buffer blitCommandEncoder]; check(blit != nil,HALO_METAL_GPU_ERROR,i);
-                [blit copyFromTexture:s.object sourceSlice:c.source_slice sourceLevel:c.source_mip
-                    sourceOrigin:MTLOriginMake(c.source_x,c.source_y,0) sourceSize:MTLSizeMake(c.width,c.height,1)
-                    toTexture:d.object destinationSlice:c.destination_slice destinationLevel:c.destination_mip
-                    destinationOrigin:MTLOriginMake(c.destination_x,c.destination_y,0)];
-                [blit endEncoding];
-                if (context.metrics.enabled) context.metrics.subresource_copies++;
+                if (!cow_copy_subresource(context.textures, c, buffer)) {
+                    auto &s = resource(context.textures,c.source); auto &d = resource(context.textures,c.destination);
+                    auto blit = [buffer blitCommandEncoder]; check(blit != nil,HALO_METAL_GPU_ERROR,i);
+                    [blit copyFromTexture:s.object sourceSlice:c.source_slice sourceLevel:c.source_mip
+                        sourceOrigin:MTLOriginMake(c.source_x,c.source_y,0) sourceSize:MTLSizeMake(c.width,c.height,1)
+                        toTexture:d.object destinationSlice:c.destination_slice destinationLevel:c.destination_mip
+                        destinationOrigin:MTLOriginMake(c.destination_x,c.destination_y,0)];
+                    [blit endEncoding];
+                    if (context.metrics.enabled) context.metrics.subresource_copies++;
+                }
+                auto &d = resource(context.textures,c.destination);
                 initialized(d,HALO_METAL_COLOR,
                     full_subresource(d,c.destination_mip,c.destination_x,c.destination_y,c.width,c.height),
                     c.destination_mip,c.destination_slice); break;
             }
             case HALO_METAL_FXAA: {
                 auto c = record<halo_metal_fxaa>(packet,position);
+                cow_detach(context.textures, c.source.id, buffer, true);
                 fxaa(buffer,resource(context.textures,c.source),c,prepared.fxaa.at(position)); break;
             }
             case HALO_METAL_PRESENT: {
@@ -1948,6 +2194,7 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
                     prepared.presented = false;
                     break;
                 }
+                ensure_present_pipeline(i);
                 uint64_t drawable_started = metrics_start();
                 auto drawable = [context.layer nextDrawable];
                 context.metrics.drawable_wait_ns += metrics_elapsed(drawable_started);
@@ -1958,11 +2205,19 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
                 }
                 check(drawable.texture.width == t.width && drawable.texture.height == t.height && drawable.texture.pixelFormat == t.object.pixelFormat,HALO_METAL_GPU_ERROR,i);
                 context.presentation_skipped_logged = false;
-                auto blit = [buffer blitCommandEncoder];
-                check(blit != nil,HALO_METAL_GPU_ERROR,i);
-                [blit copyFromTexture:t.object sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
-                    sourceSize:MTLSizeMake(t.width,t.height,1) toTexture:drawable.texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0,0,0)];
-                [blit endEncoding]; present_drawable(buffer, drawable);
+                auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = drawable.texture;
+                pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                auto encoder = [buffer renderCommandEncoderWithDescriptor:pass];
+                check(encoder != nil, HALO_METAL_GPU_ERROR, i);
+                [encoder setRenderPipelineState:context.present_pipeline];
+                [encoder setViewport:MTLViewport{0, 0, double(t.width), double(t.height), 0, 1}];
+                [encoder setFragmentTexture:t.object atIndex:0];
+                [encoder setFragmentSamplerState:context.present_sampler atIndex:0];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+                [encoder endEncoding];
+                present_drawable(buffer, drawable);
                 if (context.metrics.enabled) context.metrics.frames++;
                 break;
             }
@@ -1997,8 +2252,13 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
             case HALO_METAL_DRAW_GEOMETRY:
             case HALO_METAL_DRAW_UNIFORM_REFS: {
                 auto c = record<halo_metal_draw>(packet,position); NSError *error = nil;
+                if (c.color.id && resource(context.textures, c.color).cow_peer) {
+                    [context.draw_encoder endEncoding];
+                    cow_detach(context.textures, c.color.id, buffer, true);
+                }
                 HaloMetalPreparedDraw *prepared_draw = prepared.draws.at(position);
                 const HaloMetalDraw &draw = [prepared_draw draw];
+                check(!c.color.id || resource(context.textures, c.color).object == draw.color, HALO_METAL_GPU_ERROR, i);
                 check(!initial_draw_pass || initial_draw_position == position,HALO_METAL_GPU_ERROR,i);
                 check([context.draw_encoder encodePreparedPacketDraw:prepared_draw commandBuffer:buffer reusePass:YES
                     initialPass:initial_draw_pass error:&error],HALO_METAL_GPU_ERROR,i);
@@ -2117,7 +2377,7 @@ extern "C" int host_metal_initialize(uint32_t window,uint32_t flags,uint32_t out
             if (context.metrics.enabled) host_logf(HOST_LOG_INFO,"Native Metal submission mode: %s",
                 context.async_submit_enabled ? "async":"synchronous");
             if (layer) {
-                layer.device = device; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.framebufferOnly = NO;
+                layer.device = device; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.framebufferOnly = YES;
                 CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
                 if (srgb) {
                     layer.colorspace = srgb;
