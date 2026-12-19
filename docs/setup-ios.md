@@ -7,17 +7,19 @@ PC, Custom Edition, Anniversary, and MCC files do not work.
 
 ## Install Halo OG
 
-GitHub Releases does not publish a signed `.ipa` yet. On a physical iPhone,
-Halo OG requires `com.apple.developer.kernel.extended-virtual-addressing`
+Halo OG distributes a data-free `.ipa` for sideloading rather than an App Store
+build. On a physical iPhone, Halo OG requires
+`com.apple.developer.kernel.extended-virtual-addressing`
 ([Halo.entitlements](../port/ios/Halo.entitlements)), which Apple currently
 rejects for free Personal Team Apple IDs — you need a paid Apple Developer
 account or signing certificate that supports Extended Virtual Addressing.
 
 1. **Sideload or build:**
-   - **Sideload (Mac or Windows):** Once `.ipa` packages are published (or from
-     an unsigned local build via `python3 tools/ios_build.py --platform device --no-bundle-maps`),
-     install with free **Sideloadly**, **SideStore**, or **AltStore Classic**
-     signed with your Apple Developer account.
+   - **Sideload (Mac or Windows):** Download `Halo-OG-ios-arm64.ipa` from a
+     published release or CI artifact (or package one locally with
+     `python3 tools/ios_build.py --ipa`), then install it with free
+     **Sideloadly**, **SideStore**, or **AltStore Classic** signed with your
+     Apple Developer account.
    - **Xcode (Mac):** Complete [Apple build setup](apple-build.md) and follow
      the [iPhone build and install steps](../port/ios/README.md#build). Pass
      `--no-bundle-maps` if you prefer to copy `maps/` separately below.

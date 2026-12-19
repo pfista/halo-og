@@ -14,8 +14,7 @@ name: macOS DMG
 # - the only checks are of what a player would download and whether the
 #   compiled game runs under the Mac host. The other Apple tests in tools/
 #   are run by hand (docs/apple-build.md, "Validation");
-# - the iPhone app is not built here. It is built locally
-#   (port/ios/README.md).
+# - the iPhone IPA is built in ios-ipa.yml so this job stays under a minute.
 on:
   push:
     branches: [main]

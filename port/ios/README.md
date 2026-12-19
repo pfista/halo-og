@@ -41,11 +41,15 @@ provided by this repository. Outputs:
 - `build/ios/device/Release-iphoneos/Halo.app`
 - `build/ios/device/HaloIOS.xcodeproj` (select the **Halo** scheme)
 
-Omit `--sign` and `--team` for an unsigned compile check. To use the Xcode UI,
-open the generated project, choose your team under Signing & Capabilities,
-select your connected iPhone, and run **Halo**. Use Release configuration for
-performance testing. Rerunning the build script regenerates the project from
-source, so pass your team and bundle ID on subsequent signed command-line builds.
+Omit `--sign` and `--team` for an unsigned compile check. Pass `--ipa` (and
+optionally `--ipa-output PATH`) to package a data-free, ad-hoc-signed
+`Halo-OG-ios-arm64.ipa` carrying `Halo.entitlements` metadata for sideloading
+tools (no game data, Team ID, or provisioning profile is included). To use the
+Xcode UI, open the generated project, choose your team under Signing &
+Capabilities, select your connected iPhone, and run **Halo**. Use Release
+configuration for performance testing. Rerunning the build script regenerates
+the project from source, so pass your team and bundle ID on subsequent signed
+command-line builds.
 
 `--host-only` reuses the compiled game image for signing/UI-only changes. Omit it
 when game sources, compiler code or generated bridges change. `--platform both`

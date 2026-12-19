@@ -27,16 +27,21 @@ from tools.release_changelog import (format_changelog, generate_changelog, playe
 
 REPOSITORY = "pfista/halo-og"
 DMG = "Halo-OG-macos-arm64.dmg"
+IPA = "Halo-OG-ios-arm64.ipa"
 WORKFLOWS = {
     "macos-dmg.yml": {"halo-macos-arm64-dmg": DMG},
+    "ios-ipa.yml": {"halo-ios-arm64-ipa": IPA},
     "build.yml": {f"halo-{platform}-release": f"halo-{platform}-release.zip"
                   for platform in ("windows", "linux", "android")},
 }
-# The checks CI keeps run inside these two workflows (the Mac job's own, and
+# The checks CI keeps run inside these workflows (the Apple jobs' own, and
 # build.yml's checks jobs), so a successful run of each is the regression gate.
 MAC_FILES = {DMG, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
-ASSETS = {DMG, "macos-README.txt", "macos-BuildInfo.txt", "SHA256SUMS",
-          "provenance.json", *(f"halo-{p}-release.zip" for p in ("windows", "linux", "android"))}
+IOS_FILES = {IPA, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
+ASSETS = {DMG, "macos-README.txt", "macos-BuildInfo.txt",
+          IPA, "ios-README.txt", "ios-BuildInfo.txt",
+          "SHA256SUMS", "provenance.json",
+          *(f"halo-{p}-release.zip" for p in ("windows", "linux", "android"))}
 # The Windows and Linux games already installed read a release's notes into a
 # buffer of this many bytes, and find no update at all, in this release or a
 # later one, while one of the five newest releases has notes that do not fit.
@@ -198,7 +203,7 @@ def validate_zip(path):
             if (not item.filename or item.filename in names or name.is_absolute()
                     or ".." in name.parts or "\\" in item.filename or ":" in item.filename
                     or stat.S_ISLNK(mode)
-                    or name.suffix.lower() in {".map", ".iso", ".xiso", ".xbe", ".p12", ".pfx", ".pem"}):
+                    or name.suffix.lower() in {".map", ".iso", ".xiso", ".xbe", ".p12", ".pfx", ".pem", ".mobileprovision"}):
                 raise RuntimeError("Unsafe or restricted file in build archive: " + item.filename)
             names.add(item.filename)
         if not names or archive.testzip() is not None:
@@ -219,6 +224,29 @@ def collect_mac(archive_path, directory, sha):
                 shutil.copyfileobj(input_file, output)
         if archive.read("SHA256SUMS").decode().strip() != f"{digest(directory / DMG)}  {DMG}":
             raise RuntimeError("The packaged DMG does not match its CI checksum")
+
+
+def check_ios_ipa(path):
+    names = validate_zip(path)
+    if ("Payload/Halo.app/Halo" not in names or "Payload/Halo.app/Info.plist" not in names
+            or any("GameData" in PurePosixPath(name).parts for name in names)):
+        raise RuntimeError("Incomplete or unsafe iOS IPA bundle")
+
+
+def collect_ios(archive_path, directory, sha):
+    if validate_zip(archive_path) != IOS_FILES:
+        raise RuntimeError("Unexpected files in iOS IPA artifact")
+    with zipfile.ZipFile(archive_path) as archive:
+        build_info = archive.read("BuildInfo.txt").decode()
+        if f"Source: {sha}\n" not in build_info:
+            raise RuntimeError("The packaged iOS BuildInfo source does not match CI")
+        for source, target in ((IPA, IPA), ("README.txt", "ios-README.txt"),
+                               ("BuildInfo.txt", "ios-BuildInfo.txt")):
+            with archive.open(source) as input_file, (directory / target).open("xb") as output:
+                shutil.copyfileobj(input_file, output)
+        if archive.read("SHA256SUMS").decode().strip() != f"{digest(directory / IPA)}  {IPA}":
+            raise RuntimeError("The packaged IPA does not match its CI checksum")
+    check_ios_ipa(directory / IPA)
 
 
 def check_platform_archive(path, name, *, source_sha=None, source_stamp=None):
@@ -248,6 +276,7 @@ def _notes(record, listed=None):
     source = f"{url}/blob/{record['sha']}"
     downloads = f"{url}/releases/download/{quote(record['tag'], safe='')}"
     platforms = (("macOS (Apple Silicon)", DMG),
+                 ("iOS (iPhone, sideload)", IPA),
                  ("Windows", "halo-windows-release.zip"),
                  ("Linux", "halo-linux-release.zip"),
                  ("Android", "halo-android-release.zip"))
@@ -268,8 +297,9 @@ def _notes(record, listed=None):
             "Mac, Windows, Linux and Android download recordings automatically in the background; "
             "restart after their first installation.\n\n"
             "The Mac app is ad-hoc signed and unnotarized; read `macos-README.txt` before first launch. "
+            f"The iOS IPA is sideloaded with your own Apple signing identity; see the [iOS setup guide]({source}/docs/setup-ios.md). "
             f"Linux needs [32-bit runtime dependencies]({source}/port/linux/README.md#requirements).\n\n"
-            f"All four builds use source [{record['sha']}]({url}/commit/{record['sha']}) "
+            f"All five builds use source [{record['sha']}]({url}/commit/{record['sha']}) "
             f"and network protocol **{record['network_protocol']}**; players should use this same release. "
             "Checksums and CI provenance are attached. Physical cross-platform and "
             "Internet/NAT play still need testing.\n")
@@ -332,6 +362,8 @@ def prepare(api, repository, sha, tag, directory):
                 raise RuntimeError("Downloaded artifact checksum does not match GitHub")
             if workflow == "macos-dmg.yml":
                 collect_mac(archive, directory, sha)
+            elif workflow == "ios-ipa.yml":
+                collect_ios(archive, directory, sha)
             else:
                 check_platform_archive(archive, artifact["name"], source_sha=sha, source_stamp=record["source_date"])
                 shutil.copyfile(archive, directory / output)
@@ -373,6 +405,7 @@ def verify_candidate(api, repository, sha, tag, directory):
     for name, checksum in record["files"].items():
         if digest(directory / name) != checksum:
             raise RuntimeError("Prepared asset changed: " + name)
+    check_ios_ipa(directory / IPA)
     for platform in ("windows", "linux", "android"):
         name = f"halo-{platform}-release"
         check_platform_archive(directory / (name + ".zip"), name,

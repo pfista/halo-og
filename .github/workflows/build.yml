@@ -259,6 +259,7 @@ jobs:
           tools.test_release_discovery tools.test_desktop_update_records tools.test_update_install
           tools.test_save_migration
           tools.test_testing_release tools.test_release_changelog tools.test_macos_release_publish
+          tools.test_ios_ipa
           tools.test_vision_guardrails tools.test_release_build tools.test_additive_zsprite_shader
           tools.test_metal_pixel_shader tools.test_metal_vertex_shader
           tools.test_macos_renderer_build tools.test_linux_link_check

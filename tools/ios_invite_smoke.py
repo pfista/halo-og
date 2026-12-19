@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
         ROOT / "port/macos/host/host_invite.c", LIBRARY, "-lobjc", "-lm", *flags,
         "-o", app / "Halo")
     info = (ROOT / "port/ios/Info.plist.in").read_text().replace("@HALO_BUNDLE_IDENTIFIER@", BUNDLE_ID)
-    info = info.replace("@HALO_OG_VERSION@", "0.0.1")
+    info = info.replace("@HALO_OG_VERSION@", "0.0.1").replace("@HALO_BUILD_NUMBER@", "1")
     (app / "Info.plist").write_text(info)
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)

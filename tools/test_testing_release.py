@@ -55,6 +55,15 @@ class FixtureAPI:
                     files = {release.DMG: data, "README.txt": "Apple Silicon, macOS 26",
                              "BuildInfo.txt": "Source: " + SHA + "\n",
                              "SHA256SUMS": hashlib.sha256(data).hexdigest() + "  " + release.DMG + "\n"}
+                elif workflow == "ios-ipa.yml":
+                    ipa_path = root / f"{artifact_id}.ipa"
+                    with zipfile.ZipFile(ipa_path, "w") as ipa_archive:
+                        ipa_archive.writestr("Payload/Halo.app/Halo", b"synthetic ios binary")
+                        ipa_archive.writestr("Payload/Halo.app/Info.plist", b"synthetic plist")
+                    data = ipa_path.read_bytes()
+                    files = {release.IPA: data, "README.txt": "Apple Silicon, iOS 26",
+                             "BuildInfo.txt": "Source: " + SHA + "\n",
+                             "SHA256SUMS": hashlib.sha256(data).hexdigest() + "  " + release.IPA + "\n"}
                 elif "windows" in name:
                     files = {"halo.exe": DESKTOP_BINARY + name.encode() + b".zip", "SDL3.dll": b"synthetic dll"}
                 elif "linux" in name:
@@ -137,7 +146,7 @@ class TestingReleaseTests(unittest.TestCase):
         self.assertEqual(record["overview"], OVERVIEW)
         self.assertEqual(record["network_protocol"], 11)
         self.assertEqual(record["source_date"], DATE)
-        self.assertEqual(len(record["artifacts"]), 4)
+        self.assertEqual(len(record["artifacts"]), 5)
         self.assertEqual(release.verify_candidate(self.api, release.REPOSITORY, SHA, TAG, self.directory), record)
         self.assertEqual({p.name for p in self.directory.iterdir()}, release.ASSETS | {"release-notes.md"})
 
@@ -183,10 +192,10 @@ class TestingReleaseTests(unittest.TestCase):
         self.prepare()
         notes = (self.directory / "release-notes.md").read_text()
         source = f"https://github.com/{release.REPOSITORY}/blob/{SHA}"
-        for path in ("README.md", "docs/playtesting.md", "port/linux/README.md#requirements"):
+        for path in ("README.md", "docs/playtesting.md", "docs/setup-ios.md", "port/linux/README.md#requirements"):
             self.assertIn(f"({source}/{path})", notes)
         self.assertIn("| Platform | Download |", notes)
-        for asset in (release.DMG, "halo-windows-release.zip", "halo-linux-release.zip", "halo-android-release.zip"):
+        for asset in (release.DMG, release.IPA, "halo-windows-release.zip", "halo-linux-release.zip", "halo-android-release.zip"):
             self.assertIn(f"[{asset}](https://github.com/{release.REPOSITORY}/releases/download/{TAG}/{asset})", notes)
         self.assertIn("automatically download approved complete community maps", notes)
         self.assertNotIn("all 40", notes)
@@ -552,6 +561,29 @@ class TestingReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, expected):
                     release.collect_mac(archive_path, destination, SHA)
 
+    def test_ios_buildinfo_checksum_and_bundle_contents_are_checked(self):
+        ios_archive = self.api.archives[self.api.artifacts["halo-ios-arm64-ipa"]["id"]]
+        for filename, value, expected in (("BuildInfo.txt", "Source: wrong\n", "BuildInfo"),
+                                          ("SHA256SUMS", "wrong\n", "checksum")):
+            with self.subTest(filename=filename):
+                archive_path = self.root / ("ios-" + filename + ".zip")
+                with zipfile.ZipFile(ios_archive) as original, zipfile.ZipFile(archive_path, "w") as output:
+                    for name in original.namelist():
+                        output.writestr(name, value if name == filename else original.read(name))
+                destination = self.root / ("ios-" + filename)
+                destination.mkdir()
+                with self.assertRaisesRegex(RuntimeError, expected):
+                    release.collect_ios(archive_path, destination, SHA)
+        for bad_entry in ("Payload/Halo.app/GameData/maps/ui.map", "Payload/Halo.app/embedded.mobileprovision"):
+            with self.subTest(bad_entry=bad_entry):
+                bad_ipa = self.root / ("bad-" + Path(bad_entry).name + ".ipa")
+                with zipfile.ZipFile(bad_ipa, "w") as archive:
+                    archive.writestr("Payload/Halo.app/Halo", b"bin")
+                    archive.writestr("Payload/Halo.app/Info.plist", b"plist")
+                    archive.writestr(bad_entry, b"forbidden")
+                with self.assertRaises(RuntimeError):
+                    release.check_ios_ipa(bad_ipa)
+
     def test_legacy_mac_filename_cannot_be_published_as_the_renamed_app(self):
         legacy = "Halo-CE-Universal-macos-arm64.dmg"
         archive_path = self.root / "legacy-mac.zip"
@@ -567,7 +599,7 @@ class TestingReleaseTests(unittest.TestCase):
         self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_restricted_and_escaping_archive_entries_are_rejected(self):
-        for name in ("../escape", "/absolute", "maps/ui.map", "disc.ISO", "signing.p12"):
+        for name in ("../escape", "/absolute", "maps/ui.map", "disc.ISO", "signing.p12", "embedded.mobileprovision"):
             with self.subTest(name=name):
                 path = self.root / "unsafe.zip"
                 with zipfile.ZipFile(path, "w") as archive:

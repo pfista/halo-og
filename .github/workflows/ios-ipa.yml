@@ -1,0 +1,142 @@
+name: iOS IPA
+
+# The sideloadable iPhone IPA, built without bundled game data or personal
+# signing credentials. Main's run makes the IPA that a testing release
+# publishes (tools/testing_release.py looks for it under this file's name).
+#
+# Runs on the owner's paid Namespace Mac runner alongside macos-dmg.yml, with
+# the same owner-only guard and ccache/third-party caching.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'services/game-directory/**'
+      - '.github/workflows/game-directory.yml'
+  pull_request:
+    paths:
+      - 'source/**'
+      - 'port/**'
+      - 'tools/**'
+      - 'configure.py'
+      - '.github/workflows/ios-ipa.yml'
+      - '!**.md'
+      - '!port/windows/**'
+      - '!port/android/app/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    # A Namespace Mac runner, paid for by the repository's owner, so only the
+    # owner starts it (docs/apple-build.md, "Who can start the Mac jobs").
+    if: >-
+      ${{ github.repository == 'pfista/halo-og' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: namespace-profile-macos
+    timeout-minutes: 20
+    env:
+      HALO_MACOS_LLVM_BIN: /opt/homebrew/opt/llvm@22/bin
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v4
+      - name: Homebrew downloads
+        uses: namespacelabs/nscloud-cache-action@v1
+        with:
+          cache: brew
+      - name: Compiler version
+        id: compiler
+        run: |
+          if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          fi
+          echo "id=$(xcrun --sdk iphoneos clang --version | shasum -a 256 | cut -c 1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: ccache-ios-${{ github.sha }}
+          restore-keys: ccache-ios-
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/android/third_party
+            build/ios/sdl3-iphoneos
+          key: ios-third-party-${{ steps.compiler.outputs.id }}-${{ hashFiles('tools/android_build.py', 'tools/ios_build.py') }}
+          restore-keys: ios-third-party-
+      - name: Public toolchain
+        run: |
+          test "$(uname -m)" = arm64
+          brew install llvm@22 lld@22 ninja
+          printf '%s\n' /opt/homebrew/opt/lld@22/bin >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/tools"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/ccache.tar.gz" \
+            https://github.com/ccache/ccache/releases/download/v4.10.2/ccache-4.10.2-darwin.tar.gz
+          echo "d90514fff15943a8607e84e3f42d45f823915a92f99984f3fc88202f6295d1e8  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP/tools" --strip-components=1 ccache-4.10.2-darwin/ccache
+          printf '%s\n' "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+          if [ -d /Applications/Xcode.app/Contents/Developer ]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          fi
+          python3 --version && cmake --version | head -n 1 && clang --version | head -n 1 && xcode-select -p
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Prepare dependencies
+        run: python3 tools/macos_setup.py --ios
+      - name: Build sideloadable IPA without bundled game data
+        run: |
+          ccache --zero-stats > /dev/null
+          python3 tools/ios_build.py --ipa \
+            --ipa-output dist/ios/Halo-OG-ios-arm64.ipa \
+            --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+            --compiler-launcher ccache
+          ccache --show-stats
+      - name: Verify IPA and record download details
+        run: |
+          python3 -m unittest tools.test_ios_ipa tools.test_mobile_invites
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.ios_build import IPA_FILENAME, audit_ipa
+
+          output = Path("dist/ios")
+          ipa = output / IPA_FILENAME
+          info, build_info = audit_ipa(ipa, adhoc=True, expected_sha=os.environ["GITHUB_SHA"])
+          (output / "BuildInfo.txt").write_text(build_info)
+          notes = (
+              "Halo OG - iOS CI build\n\n"
+              f"Requires Apple Silicon iPhone and iOS {info['MinimumOSVersion']} or later.\n"
+              "Sideload Halo-OG-ios-arm64.ipa with your own Apple signing identity (for example Sideloadly, SideStore or AltStore Classic).\n"
+              "Provisioning requires Extended Virtual Addressing (com.apple.developer.kernel.extended-virtual-addressing); a paid Apple Developer account was required in testing.\n"
+              "Supply your own original Xbox Halo: Combat Evolved (USA NTSC 01.10.12.2276) maps separately after installing.\n"
+              "Open the app once, then copy your extracted maps/ folder into On My iPhone -> Halo OG -> GameData via Files or USB (Finder / Apple Devices).\n"
+              "No game maps, disc images, personal certificates or provisioning profiles are included.\n"
+              "This IPA is ad-hoc signed only to preserve the required entitlement metadata for sideloading.\n"
+              f"Setup, controls and joining games: https://github.com/pfista/halo-og/blob/{os.environ['GITHUB_SHA']}/docs/setup-ios.md\n\n"
+              + build_info
+          )
+          (output / "README.txt").write_text(notes)
+          with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+              summary.write("## iOS download\n\nDownload **halo-ios-arm64-ipa** from this run's Artifacts.\n\n")
+              summary.write("```text\n" + notes + "```\n")
+          PY
+          (cd dist/ios && shasum -a 256 Halo-OG-ios-arm64.ipa > SHA256SUMS)
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: halo-ios-arm64-ipa
+          path: dist/ios/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ github.ref == 'refs/heads/main' && 14 || 3 }}

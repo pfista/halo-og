@@ -248,10 +248,15 @@ job under: a step that adds ten seconds to every run can double what each run
 costs. Every push to an open pull request that touches those folders is a
 run, so push to one in batches.
 
-The iPhone app is not built in CI. Build it on your own Mac
-([iPhone guide](../port/ios/README.md#build)). Nothing in CI compiles the
-iPhone game image or app, so a change that breaks only the iPhone build shows
-when someone next builds it.
+The iPhone IPA is built separately in
+[`ios-ipa.yml`](../.github/workflows/ios-ipa.yml), also on
+`namespace-profile-macos` with the same owner-only guard and ccache/third-party
+caching. It packages a data-free, ad-hoc-signed `Halo-OG-ios-arm64.ipa`
+(carrying `Halo.entitlements` metadata for sideloading, with no personal Team ID
+or provisioning profile) and audits the Mach-O binary, `Info.plist`, license
+notices, and zip contents before uploading `halo-ios-arm64-ipa`. Testing
+releases collect `Halo-OG-ios-arm64.ipa` from `main`'s `ios-ipa.yml` run
+alongside the Mac, Windows, Linux, and Android builds.
 
 ### Who can start the Mac jobs
 
@@ -261,9 +266,10 @@ account. This repository is public, so they are set up to start only for the
 owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
 everyone.
 
-Two jobs use the Mac runner: `dmg` in `macos-dmg.yml`, and the Mac leg of the
-matrix in `community-toolchain.yml`, a workflow that runs only when started by
-hand. Each has the same condition, and starts only when all of these hold:
+Three jobs use the Mac runner: `dmg` in `macos-dmg.yml`, `ipa` in `ios-ipa.yml`,
+and the Mac leg of the matrix in `community-toolchain.yml`, a workflow that runs
+only when started by hand. Each has the same condition, and starts only when all
+of these hold:
 
 - the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
   a runner they do not have;
