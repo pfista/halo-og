@@ -790,6 +790,30 @@ long light_new_unattached(
 	return light_index;
 }
 
+/* port: query the interpolated attachment marker pose so projected beams match
+their rendered model and lens flare during Smooth Motion (otherwise a tick-old
+headlight lags behind and falls inside a reversing vehicle). */
+static void light_get_attachment_pose(
+	struct light_datum const *light,
+	real_point3d *position,
+	real_vector3d *forward,
+	real_vector3d *up)
+{
+	struct object_marker markers[1];
+
+	if (object_get_marker_by_name(
+		light->object_index,
+		object_get_attachment_marker_name(light->object_index,
+			light->attachment_marker_index),
+		markers,
+		1) > 0)
+	{
+		*position = markers[0].matrix.position;
+		*forward = markers[0].matrix.forward;
+		*up = markers[0].matrix.up;
+	}
+}
+
 void lights_preprocess_scene(
 	void)
 {
@@ -1013,19 +1037,11 @@ void lights_preprocess_scene(
 							view moved every frame */
 							if (!centered && halo_interpolation_enabled())
 							{
-								struct object_marker markers[1];
-
-								if (object_get_marker_by_name(
-									light->object_index,
-									object_get_attachment_marker_name(light->object_index,
-										light->attachment_marker_index),
-									markers,
-									1) > 0)
-								{
-									light_parameters.position = markers[0].matrix.position;
-									light_parameters.forward = markers[0].matrix.forward;
-									light_parameters.up = markers[0].matrix.up;
-								}
+								light_get_attachment_pose(
+									light,
+									&light_parameters.position,
+									&light_parameters.forward,
+									&light_parameters.up);
 							}
 							adjusted = TRUE;
 						}
@@ -1037,6 +1053,18 @@ void lights_preprocess_scene(
 								object_get_attachment_marker_name(
 									light->object_index,
 									light->attachment_marker_index),
+								&light_parameters.position,
+								&light_parameters.forward,
+								&light_parameters.up);
+						}
+						else if (halo_interpolation_enabled()
+							&& object
+							&& object->object.type == _object_type_vehicle)
+						{
+							/* port: vehicle models and flares draw at their interpolated
+							pose; keep projected headlights on the same attachment marker */
+							light_get_attachment_pose(
+								light,
 								&light_parameters.position,
 								&light_parameters.forward,
 								&light_parameters.up);
