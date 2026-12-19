@@ -124,6 +124,16 @@ static void upnp_remove_left_forwardings(void)
 	}
 }
 
+/* forget the cached router (on Wi-Fi/router switch or request failure) so the
+next forwarding discovers the current gateway freshly */
+static void upnp_reset_router(void)
+{
+	if (!upnp.found)
+		return;
+	FreeUPNPUrls(&upnp.urls);
+	memset(&upnp, 0, sizeof(upnp));
+}
+
 /* the router, looked for until it is found (the machine may have moved to
 another network since); 1 if there is one */
 static int upnp_find_router(char *error, int error_size)
@@ -191,46 +201,59 @@ int posix_upnp_forward_udp(unsigned short port, unsigned short preferred_port, p
 	char external_text[8];
 	char address_text[64];
 	unsigned int parts[4];
-	unsigned short try_port = swap_short(preferred_port ? preferred_port : port);
-	int attempt;
-	int result = 0;
+	int discovery_pass;
 
 #ifndef _WIN32
 	/* miniupnpc writes to its connections without MSG_NOSIGNAL: a router
 	that closes one as it is written to must not end the game */
 	signal(SIGPIPE, SIG_IGN);
 #endif
-	if (!upnp_find_router(error, error_size))
-		return 0;
-	address_text[0] = 0;
-	if (UPNP_GetExternalIPAddress(upnp.urls.controlURL, upnp.data.first.servicetype, address_text) != UPNPCOMMAND_SUCCESS ||
-		sscanf(address_text, "%u.%u.%u.%u", &parts[0], &parts[1], &parts[2], &parts[3]) != 4 ||
-		parts[0] > 255 || parts[1] > 255 || parts[2] > 255 || parts[3] > 255 || parts[0] == 0)
-	{
-		snprintf(error, (size_t)error_size, "the router did not say its internet address");
-		return 0;
-	}
 	snprintf(internal_text, sizeof(internal_text), "%u", (unsigned int)swap_short(port));
-	for (attempt = 0; attempt < PORT_ATTEMPTS; attempt++)
+	for (discovery_pass = 0; discovery_pass < 2; discovery_pass++)
 	{
-		snprintf(external_text, sizeof(external_text), "%u", (unsigned int)try_port);
-		result = upnp_add(external_text, internal_text);
-		/* 718 ConflictInMappingEntry: another machine has that port; 724
-		SamePortValuesRequired: this one only */
-		if (result != 718 || attempt + 1 == PORT_ATTEMPTS)
-			break;
-		posix_random_bytes(&try_port, sizeof(try_port));
-		try_port = (unsigned short)(49152 + try_port % 16384);
+		unsigned short try_port = swap_short(preferred_port ? preferred_port : port);
+		int was_cached = upnp.found;
+		int attempt;
+		int result = 0;
+
+		if (!upnp_find_router(error, error_size))
+			return 0;
+		address_text[0] = 0;
+		if (UPNP_GetExternalIPAddress(upnp.urls.controlURL, upnp.data.first.servicetype, address_text) != UPNPCOMMAND_SUCCESS ||
+			sscanf(address_text, "%u.%u.%u.%u", &parts[0], &parts[1], &parts[2], &parts[3]) != 4 ||
+			parts[0] > 255 || parts[1] > 255 || parts[2] > 255 || parts[3] > 255 || parts[0] == 0)
+		{
+			upnp_reset_router();
+			if (was_cached && discovery_pass == 0)
+				continue;
+			snprintf(error, (size_t)error_size, "the router did not say its internet address");
+			return 0;
+		}
+		for (attempt = 0; attempt < PORT_ATTEMPTS; attempt++)
+		{
+			snprintf(external_text, sizeof(external_text), "%u", (unsigned int)try_port);
+			result = upnp_add(external_text, internal_text);
+			/* 718 ConflictInMappingEntry: another machine has that port; 724
+			SamePortValuesRequired: this one only */
+			if (result != 718 || attempt + 1 == PORT_ATTEMPTS)
+				break;
+			posix_random_bytes(&try_port, sizeof(try_port));
+			try_port = (unsigned short)(49152 + try_port % 16384);
+		}
+		if (result != UPNPCOMMAND_SUCCESS)
+		{
+			upnp_reset_router();
+			if (was_cached && discovery_pass == 0)
+				continue;
+			snprintf(error, (size_t)error_size, "the router refused to forward a port (%d: %s)", result,
+				strupnperror(result) ? strupnperror(result) : "unknown");
+			return 0;
+		}
+		*external_address = (posix_ulong)(parts[0] | parts[1] << 8 | parts[2] << 16 | (posix_ulong)parts[3] << 24);
+		*external_port = swap_short(try_port);
+		return 1;
 	}
-	if (result != UPNPCOMMAND_SUCCESS)
-	{
-		snprintf(error, (size_t)error_size, "the router refused to forward a port (%d: %s)", result,
-			strupnperror(result) ? strupnperror(result) : "unknown");
-		return 0;
-	}
-	*external_address = (posix_ulong)(parts[0] | parts[1] << 8 | parts[2] << 16 | (posix_ulong)parts[3] << 24);
-	*external_port = swap_short(try_port);
-	return 1;
+	return 0;
 }
 
 void posix_upnp_stop_forwarding_udp(unsigned short external_port)
@@ -240,5 +263,9 @@ void posix_upnp_stop_forwarding_udp(unsigned short external_port)
 	if (!upnp.found)
 		return;
 	snprintf(external_text, sizeof(external_text), "%u", (unsigned int)swap_short(external_port));
-	UPNP_DeletePortMapping(upnp.urls.controlURL, upnp.data.first.servicetype, external_text, "UDP", NULL);
+	if (UPNP_DeletePortMapping(upnp.urls.controlURL, upnp.data.first.servicetype, external_text, "UDP", NULL) !=
+		UPNPCOMMAND_SUCCESS)
+	{
+		upnp_reset_router();
+	}
 }

@@ -284,6 +284,8 @@ struct stun_server
 	unsigned char transaction[12];
 	int attempts;
 	unsigned long sent_time;
+	unsigned long mapped_time;
+	int refreshing;
 	int has_mapped;
 	struct p2p_candidate mapped;
 };
@@ -502,6 +504,25 @@ static void *dns_worker(void *unused)
 		}
 	}
 	return NULL;
+}
+
+static void dns_invalidate_host(const char *host)
+{
+	int index;
+
+	if (!host || !*host)
+		return;
+	pthread_mutex_lock(&dns_lock);
+	for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
+	{
+		if (dns_entries[index].state != _dns_idle && !strcmp(dns_entries[index].host, host))
+		{
+			dns_entries[index].generation++;
+			dns_entries[index].state = _dns_idle;
+			dns_entries[index].address = 0;
+		}
+	}
+	pthread_mutex_unlock(&dns_lock);
 }
 
 static void dns_invalidate_all(void)
@@ -1465,13 +1486,14 @@ static void update_peers(void)
 
 /* ---------- STUN (RFC 5389): this machine's public address */
 
-static void stun_send(struct stun_server *server)
+static int stun_send(struct stun_server *server)
 {
 	unsigned char request[20];
 	struct sockaddr_in address;
+	int sent;
 
 	if (!server->address)
-		return;
+		return 0;
 	memset(request, 0, sizeof(request));
 	request[1] = 0x01; /* binding request */
 	request[4] = 0x21; request[5] = 0x12; request[6] = 0xA4; request[7] = 0x42;
@@ -1481,9 +1503,20 @@ static void stun_send(struct stun_server *server)
 		posix_random_bytes(server->transaction, sizeof(server->transaction));
 	memcpy(request + 8, server->transaction, sizeof(server->transaction));
 	make_address(&address, server->address, server->port);
-	posix_socket_sendto(p2p.tunnel_socket, request, sizeof(request), 0, &address, sizeof(address));
+	sent = posix_socket_sendto(p2p.tunnel_socket, request, sizeof(request), 0, &address, sizeof(address));
 	server->sent_time = p2p_now();
 	server->attempts++;
+	if (sent < 0 && !would_block())
+	{
+		/* Route/interface failure (e.g. Wi-Fi switch): invalidate stale
+		mapping and cached server IP so discovery recovers cleanly. */
+		server->has_mapped = 0;
+		server->refreshing = 0;
+		server->address = 0;
+		dns_invalidate_host(server->host);
+		return 0;
+	}
+	return 1;
 }
 
 static void stun_setup(void)
@@ -1565,11 +1598,27 @@ static void stun_update(void)
 		}
 		if (server->has_mapped)
 		{
-			/* also keeps the NAT's mapping of the tunnel alive */
-			if (elapsed(server->sent_time, STUN_REFRESH_INTERVAL))
+			/* also keeps the NAT's mapping of the tunnel alive; invalidate
+			if a refresh gets no answer after STUN_ATTEMPTS tries */
+			if (!server->refreshing)
 			{
-				server->attempts = 0;
+				if (elapsed(server->mapped_time, STUN_REFRESH_INTERVAL))
+				{
+					server->refreshing = 1;
+					server->attempts = 0;
+					stun_send(server);
+				}
+			}
+			else if (server->attempts < STUN_ATTEMPTS && elapsed(server->sent_time, STUN_RETRY_INTERVAL))
+			{
 				stun_send(server);
+			}
+			else if (server->attempts >= STUN_ATTEMPTS && elapsed(server->sent_time, STUN_RETRY_INTERVAL))
+			{
+				server->has_mapped = 0;
+				server->refreshing = 0;
+				server->address = 0;
+				dns_invalidate_host(server->host);
 			}
 		}
 		else if (server->attempts < STUN_ATTEMPTS && elapsed(server->sent_time, STUN_RETRY_INTERVAL))
@@ -1630,11 +1679,15 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 			if (!server->has_mapped)
 			{
 				char text[32];
+				unsigned int mapped_address;
 				int other;
 
-				memcpy(&server->mapped.address, ip, 4);
+				memcpy(&mapped_address, ip, 4);
+				server->mapped.address = mapped_address;
 				memcpy(&server->mapped.port, port, 2);
 				server->has_mapped = 1;
+				server->mapped_time = p2p_now() | 1UL;
+				server->refreshing = 0;
 				platform_log("Internet play: this machine's public address is %s (from %s)",
 					log_address_ipv4(server->mapped.address, server->mapped.port, text, sizeof(text)), server->host);
 				for (other = 0; other < p2p.stun_count; other++)
@@ -1650,8 +1703,22 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 			}
 			else
 			{
-				memcpy(&server->mapped.address, ip, 4);
-				memcpy(&server->mapped.port, port, 2);
+				unsigned int new_address;
+				unsigned short new_port;
+
+				memcpy(&new_address, ip, 4);
+				memcpy(&new_port, port, 2);
+				if ((unsigned long)new_address != server->mapped.address || new_port != server->mapped.port)
+				{
+					char text[32];
+
+					platform_log("Internet play: this machine's public address changed to %s (from %s)",
+						log_address_ipv4(new_address, new_port, text, sizeof(text)), server->host);
+				}
+				server->mapped.address = new_address;
+				server->mapped.port = new_port;
+				server->mapped_time = p2p_now() | 1UL;
+				server->refreshing = 0;
 			}
 			break;
 		}
@@ -1736,6 +1803,8 @@ static int network_resumed(unsigned long waited, int wait)
 		p2p.stun[index].attempts = 0;
 		p2p.stun[index].address = 0;
 		p2p.stun[index].resolving = 0;
+		p2p.stun[index].refreshing = 0;
+		p2p.stun[index].mapped_time = 0;
 	}
 	p2p_signal_reconnect();
 	platform_log("Internet play: the game was stopped for %lu seconds; its public address is asked again and "
@@ -3029,8 +3098,13 @@ static void *upnp_thread(void *unused)
 		p2p.upnp_candidate.address = address;
 		p2p.upnp_candidate.port = external_port;
 	}
-	else if (!p2p.upnp_forwarded)
+	else
 	{
+		if (p2p.upnp_forwarded)
+		{
+			p2p.upnp_forwarded = 0;
+			memset(&p2p.upnp_candidate, 0, sizeof(p2p.upnp_candidate));
+		}
 		platform_log("Internet play: UPnP: %s", error);
 	}
 	pthread_mutex_unlock(&p2p_lock);
@@ -3438,6 +3512,9 @@ static void *p2p_thread(void *unused)
 			read_count = write_count = 0;
 			error_count = 0;
 			dns_invalidate_all();
+			p2p.upnp_forwarded = 0;
+			p2p.upnp_asked = 0;
+			memset(&p2p.upnp_candidate, 0, sizeof(p2p.upnp_candidate));
 		}
 
 		/* what is ready (the lists now hold only ready sockets, in the order
