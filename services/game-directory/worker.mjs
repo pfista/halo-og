@@ -4,7 +4,65 @@ const MAX_GAMES = 256;
 const MAX_GAMES_PER_ADDRESS = 8;
 const MAX_BODY_BYTES = 4096;
 const MAX_CREATES_PER_MINUTE = 12;
+const MAX_READS_PER_MINUTE = 120;
+const MAX_UPDATES_PER_MINUTE = 60;
+const MAX_DELETES_PER_MINUTE = 30;
+const MAX_RATE_BUCKETS = 4096;
 const encoder = new TextEncoder();
+
+export function normalizeAddress(raw) {
+  if (typeof raw !== 'string') return 'local-test';
+  let value = raw.trim().toLowerCase();
+  if (!value) return 'local-test';
+  if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1);
+  const zone = value.indexOf('%');
+  if (zone !== -1) value = value.slice(0, zone);
+  if (!value.includes(':')) return value;
+
+  const parts = value.split('::');
+  if (parts.length > 2) return value;
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const groups = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (i === tokens.length - 1 && token.includes('.')) {
+        const octets = token.split('.');
+        if (octets.length !== 4 || octets.some((o) => !/^(?:0|[1-9][0-9]{0,2})$/.test(o) || Number(o) > 255)) {
+          return null;
+        }
+        groups.push((Number(octets[0]) << 8) | Number(octets[1]));
+        groups.push((Number(octets[2]) << 8) | Number(octets[3]));
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+        groups.push(parseInt(token, 16));
+      }
+    }
+    return groups;
+  };
+  const left = parseSide(parts[0]);
+  const right = parts.length === 2 ? parseSide(parts[1]) : [];
+  if (left === null || right === null) return value;
+  let groups;
+  if (parts.length === 2) {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return value;
+    groups = [...left, ...new Array(missing).fill(0), ...right];
+  } else {
+    if (left.length !== 8) return value;
+    groups = left;
+  }
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 &&
+      groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
+    return `${groups[6] >> 8}.${groups[6] & 0xff}.${groups[7] >> 8}.${groups[7] & 0xff}`;
+  }
+  return groups.slice(0, 4).map((g) => g.toString(16).padStart(4, '0')).join(':') + '::/64';
+}
+
+function inviteKey(invite) {
+  return invite.replace(/^halo(?:-og)?:\/\/join\//, '');
+}
 
 class ApiError extends Error {
   constructor(status, code) {
@@ -151,8 +209,9 @@ export default {
         throw new ApiError(404, 'not_found');
       }
       // Only the Cloudflare edge's address header is used; the DO is private.
+      // Hash IPv6 /64 prefixes so interface-ID rotation cannot bypass quotas.
       const headers = new Headers(request.headers);
-      headers.set('X-Directory-Address', await digest(request.headers.get('CF-Connecting-IP') || 'local-test'));
+      headers.set('X-Directory-Address', await digest(normalizeAddress(request.headers.get('CF-Connecting-IP') || 'local-test')));
       const forwarded = new Request(request, {headers});
       return await env.DIRECTORY.get(env.DIRECTORY.idFromName('public-games-v1')).fetch(forwarded);
     } catch (error) {
@@ -166,19 +225,56 @@ export class GameDirectory {
   constructor(ctx) {
     this.ctx = ctx;
     this.sql = ctx.storage.sql;
+    this.rateLimits = new Map();
     this.sql.exec(`CREATE TABLE IF NOT EXISTS games (
       id TEXT PRIMARY KEY, lease_hash TEXT NOT NULL, address_hash TEXT NOT NULL,
-      listing TEXT NOT NULL, expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      listing TEXT NOT NULL, expires_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+      invite_key TEXT NOT NULL DEFAULT ''
     )`);
+    const columns = this.sql.exec('PRAGMA table_info(games)').toArray().map((col) => col.name);
+    if (!columns.includes('invite_key')) {
+      this.sql.exec("ALTER TABLE games ADD COLUMN invite_key TEXT NOT NULL DEFAULT ''");
+    }
+    for (const row of this.sql.exec("SELECT id, listing FROM games WHERE invite_key = ''").toArray()) {
+      try {
+        const parsed = JSON.parse(row.listing);
+        if (typeof parsed?.invite === 'string') {
+          this.sql.exec('UPDATE games SET invite_key = ? WHERE id = ?', inviteKey(parsed.invite), row.id);
+        }
+      } catch {}
+    }
     this.sql.exec('CREATE INDEX IF NOT EXISTS games_expiry ON games(expires_at)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS games_invite ON games(invite_key)');
     this.sql.exec(`CREATE TABLE IF NOT EXISTS registrations (
       address_hash TEXT PRIMARY KEY, minute INTEGER NOT NULL, count INTEGER NOT NULL
     )`);
   }
 
+  checkRateLimit(bucket, address, limit, now) {
+    const minute = Math.floor(now / 60000);
+    if (this.rateLimits.size >= MAX_RATE_BUCKETS) {
+      for (const [key, entry] of this.rateLimits) {
+        if (entry.minute < minute) this.rateLimits.delete(key);
+      }
+      if (this.rateLimits.size >= MAX_RATE_BUCKETS) this.rateLimits.clear();
+    }
+    const key = `${bucket}:${address}`;
+    const entry = this.rateLimits.get(key);
+    if (entry && entry.minute === minute) {
+      if (entry.count >= limit) throw new ApiError(429, `${bucket}_rate_limited`);
+      entry.count++;
+    } else {
+      this.rateLimits.set(key, {minute, count: 1});
+    }
+  }
+
   cleanup(now) {
+    const cutoff = Math.floor(now / 60000) - 1;
     this.sql.exec('DELETE FROM games WHERE expires_at <= ?', now);
-    this.sql.exec('DELETE FROM registrations WHERE minute < ?', Math.floor(now / 60000) - 1);
+    this.sql.exec('DELETE FROM registrations WHERE minute < ?', cutoff);
+    for (const [key, entry] of this.rateLimits) {
+      if (entry.minute < cutoff) this.rateLimits.delete(key);
+    }
   }
 
   async alarm() {
@@ -197,6 +293,7 @@ export class GameDirectory {
         return json({ok: true, service: 'halo-og-directory', api_version: 1, active_games: active});
       }
       if (request.method === 'GET' && url.pathname === '/v1/games') {
+        this.checkRateLimit('read', address, MAX_READS_PER_MINUTE, now);
         const version = url.searchParams.get('network_version');
         const inviteScheme = url.searchParams.get('invite_scheme') || 'halo';
         if (!['halo', 'halo-og'].includes(inviteScheme)) throw new ApiError(400, 'invalid_invite_scheme');
@@ -204,9 +301,16 @@ export class GameDirectory {
         if (version !== null && Number(version) > 65535) throw new ApiError(400, 'invalid_network_version');
         // Reads must remain fresh even if an expiry alarm is delayed, without
         // performing cleanup writes for every browser refresh.
-        const games = this.sql.exec('SELECT id, listing, expires_at, updated_at FROM games WHERE expires_at > ?', now).toArray()
-          .map((row) => {
-            const listing = JSON.parse(row.listing);
+        const byInvite = new Map();
+        for (const row of this.sql.exec('SELECT id, listing, expires_at, updated_at FROM games WHERE expires_at > ?', now).toArray()) {
+          const listing = JSON.parse(row.listing);
+          const key = inviteKey(listing.invite);
+          const previous = byInvite.get(key);
+          if (previous && previous.updated_at >= row.updated_at) continue;
+          byInvite.set(key, {row, listing});
+        }
+        const games = Array.from(byInvite.values())
+          .map(({row, listing}) => {
             // Existing clients cannot parse the longer scheme. Serve their
             // original format unless a new client requests Halo OG links.
             return {id: row.id, ...listing,
@@ -215,20 +319,30 @@ export class GameDirectory {
           })
           .filter((game) => version === null || game.network_version === Number(version))
           .sort((a, b) => b.player_count - a.player_count || a.name.localeCompare(b.name));
-        return json({api_version: 1, server_time: Math.floor(now / 1000), games}, 200,
-          {'Access-Control-Allow-Origin': '*'});
+        return json({api_version: 1, server_time: Math.floor(now / 1000), games}, 200, {
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=2, s-maxage=3',
+          'CDN-Cache-Control': 'public, max-age=3',
+        });
       }
       if (request.method === 'POST' && url.pathname === '/v1/games') {
         const listing = await readListing(request);
+        const key = inviteKey(listing.invite);
         const token = randomToken();
         const tokenHash = await digest(token);
         const id = crypto.randomUUID();
         const expires = now + TTL_SECONDS * 1000;
-        // Synchronous transaction: simultaneous requests cannot bypass quotas.
+        // Synchronous transaction: simultaneous requests cannot bypass quotas
+        // or create duplicate rows for the same invite.
         this.ctx.storage.transactionSync(() => {
           this.cleanup(now);
-          const count = this.sql.exec('SELECT COUNT(*) AS count FROM games').one().count;
-          const owned = this.sql.exec('SELECT COUNT(*) AS count FROM games WHERE address_hash = ?', address).one().count;
+          const existing = this.sql.exec('SELECT id, address_hash FROM games WHERE invite_key = ?', key).toArray();
+          if (existing.some((row) => row.address_hash !== address)) {
+            throw new ApiError(409, 'duplicate_invite');
+          }
+          const replacing = existing.length;
+          const count = this.sql.exec('SELECT COUNT(*) AS count FROM games').one().count - replacing;
+          const owned = this.sql.exec('SELECT COUNT(*) AS count FROM games WHERE address_hash = ?', address).one().count - replacing;
           if (count >= MAX_GAMES) throw new ApiError(503, 'directory_full');
           if (owned >= MAX_GAMES_PER_ADDRESS) throw new ApiError(429, 'too_many_hosted_games');
           const minute = Math.floor(now / 60000);
@@ -236,8 +350,12 @@ export class GameDirectory {
           if (rate?.minute === minute && rate.count >= MAX_CREATES_PER_MINUTE) throw new ApiError(429, 'registration_rate_limited');
           this.sql.exec('INSERT OR REPLACE INTO registrations VALUES (?, ?, ?)', address, minute,
             rate?.minute === minute ? rate.count + 1 : 1);
-          this.sql.exec('INSERT INTO games VALUES (?, ?, ?, ?, ?, ?)',
-            id, tokenHash, address, JSON.stringify(listing), expires, now);
+          if (replacing) {
+            this.sql.exec('DELETE FROM games WHERE invite_key = ? AND address_hash = ?', key, address);
+          }
+          this.sql.exec(
+            'INSERT INTO games (id, lease_hash, address_hash, listing, expires_at, updated_at, invite_key) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            id, tokenHash, address, JSON.stringify(listing), expires, now, key);
         });
         const alarm = await this.ctx.storage.getAlarm();
         if (alarm === null || alarm > expires) await this.ctx.storage.setAlarm(expires);
@@ -246,6 +364,8 @@ export class GameDirectory {
       }
       const match = /^\/v1\/games\/([0-9a-f-]{36})$/.exec(url.pathname);
       if (match && ['PUT', 'DELETE'].includes(request.method)) {
+        this.checkRateLimit(request.method === 'PUT' ? 'update' : 'delete', address,
+          request.method === 'PUT' ? MAX_UPDATES_PER_MINUTE : MAX_DELETES_PER_MINUTE, now);
         const token = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
         if (!token) throw new ApiError(401, 'lease_required');
         const hash = await digest(token);

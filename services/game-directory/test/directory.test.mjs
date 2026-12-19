@@ -159,7 +159,9 @@ test('expired games disappear and their leases cannot revive them', async (t) =>
 test('reads hide expired games without cleanup writes before the alarm runs', async (t) => {
   const {request, storage} = await setup(t, {inspectStorage: true});
   const expired = await (await request('/v1/games', 'POST', listing)).json();
-  const live = await (await request('/v1/games', 'POST', {...listing, name: 'Live game'})).json();
+  const live = await (await request('/v1/games', 'POST', {
+    ...listing, name: 'Live game', invite: 'halo-og://join/' + 'b'.repeat(64),
+  })).json();
   const registrationMinute = (await storage.exec('SELECT minute FROM registrations'))[0].minute;
   // The registration alarm is still 90 seconds in the future. Set this lease
   // to its exact expiry boundary at the fixed fixture time, so reads cannot
@@ -207,10 +209,15 @@ test('invalid listings and oversized bodies are rejected', async (t) => {
 test('per-address hosting quota is enforced, including concurrent registrations', async (t) => {
   const {request} = await setup(t);
   const responses = await Promise.all(Array.from({length: 12}, (_, index) =>
-    request('/v1/games', 'POST', {...listing, name: `Host ${index}`})));
+    request('/v1/games', 'POST', {
+      ...listing, name: `Host ${index}`,
+      invite: 'halo-og://join/' + index.toString(16).padStart(64, '0'),
+    })));
   assert.equal(responses.filter((response) => response.status === 201).length, 8);
   assert.equal(responses.filter((response) => response.status === 429).length, 4);
-  assert.equal((await request('/v1/games', 'POST', listing, undefined, '192.0.2.2')).status, 201);
+  assert.equal((await request('/v1/games', 'POST', {
+    ...listing, invite: 'halo-og://join/' + 'f'.repeat(64),
+  }, undefined, '192.0.2.2')).status, 201);
 });
 
 test('removing listings does not reset the per-address registration rate limit', async (t) => {
@@ -225,4 +232,99 @@ test('removing listings does not reset the per-address registration rate limit',
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('Retry-After'), '30');
   assert.equal((await limited.json()).error, 'registration_rate_limited');
+});
+
+test('IPv6 hosts share a /64 prefix quota and IPv4-mapped IPv6 collapses to IPv4', async (t) => {
+  const {request} = await setup(t);
+  // 8 hosts rotating the low 64 bits of the same /64 fill the quota; the 9th is rejected.
+  for (let index = 0; index < 8; index++) {
+    const address = `2001:db8:0:1::${(index + 1).toString(16)}`;
+    const response = await request('/v1/games', 'POST', {
+      ...listing, name: `V6 ${index}`,
+      invite: 'halo-og://join/' + (0x100 + index).toString(16).padStart(64, '0'),
+    }, undefined, address);
+    assert.equal(response.status, 201);
+  }
+  const blocked = await request('/v1/games', 'POST', {
+    ...listing, name: 'V6 9th',
+    invite: 'halo-og://join/' + '9'.repeat(64),
+  }, undefined, '2001:0db8:0000:0001:abcd:ef01:2345:6789');
+  assert.equal(blocked.status, 429);
+  assert.equal((await blocked.json()).error, 'too_many_hosted_games');
+  // A distinct /64 prefix still has its own quota.
+  const otherPrefix = await request('/v1/games', 'POST', {
+    ...listing, name: 'V6 Other',
+    invite: 'halo-og://join/' + '8'.repeat(64),
+  }, undefined, '2001:db8:0:2::1');
+  assert.equal(otherPrefix.status, 201);
+  // IPv4-mapped IPv6 shares the IPv4 bucket.
+  for (let index = 0; index < 8; index++) {
+    assert.equal((await request('/v1/games', 'POST', {
+      ...listing, name: `V4 ${index}`,
+      invite: 'halo-og://join/' + (0x200 + index).toString(16).padStart(64, '0'),
+    }, undefined, '198.51.100.7')).status, 201);
+  }
+  const mappedBlocked = await request('/v1/games', 'POST', {
+    ...listing, name: 'Mapped',
+    invite: 'halo-og://join/' + '7'.repeat(64),
+  }, undefined, '::ffff:198.51.100.7');
+  assert.equal(mappedBlocked.status, 429);
+});
+
+test('invites are deduplicated across retries and schemes, and foreign hosts get 409', async (t) => {
+  const {request} = await setup(t);
+  const first = await request('/v1/games', 'POST', listing, undefined, '192.0.2.10');
+  assert.equal(first.status, 201);
+  const firstLease = await first.json();
+  // Same host re-registering the same invite (even with legacy scheme) replaces its row.
+  const retry = await request('/v1/games', 'POST', {
+    ...listing, name: 'Updated retry',
+    invite: 'halo://join/' + 'a'.repeat(64),
+  }, undefined, '192.0.2.10');
+  assert.equal(retry.status, 201);
+  const retryLease = await retry.json();
+  assert.notEqual(retryLease.id, firstLease.id);
+  const listed = await (await request('/v1/games?invite_scheme=halo-og')).json();
+  assert.equal(listed.games.length, 1);
+  assert.equal(listed.games[0].id, retryLease.id);
+  assert.equal(listed.games[0].name, 'Updated retry');
+  // A different host cannot register or hijack an active invite.
+  const foreign = await request('/v1/games', 'POST', listing, undefined, '192.0.2.11');
+  assert.equal(foreign.status, 409);
+  assert.equal((await foreign.json()).error, 'duplicate_invite');
+  // Deleting releases the invite cleanly.
+  assert.equal((await request(`/v1/games/${retryLease.id}`, 'DELETE', undefined, retryLease.lease_token, '192.0.2.10')).status, 204);
+  assert.equal((await request('/v1/games', 'POST', listing, undefined, '192.0.2.11')).status, 201);
+});
+
+test('GET sets short 2-3s edge cache headers and GET/PUT/DELETE enforce per-IP rate limits', async (t) => {
+  const {request} = await setup(t, {inspectStorage: true});
+  const created = await (await request('/v1/games', 'POST', listing, undefined, '192.0.2.20')).json();
+  const getResp = await request('/v1/games?invite_scheme=halo-og', 'GET', undefined, undefined, '192.0.2.21');
+  assert.equal(getResp.status, 200);
+  assert.equal(getResp.headers.get('Cache-Control'), 'public, max-age=2, s-maxage=3');
+  assert.equal(getResp.headers.get('CDN-Cache-Control'), 'public, max-age=3');
+  // Exhaust GET rate limit (120/min) for 192.0.2.21; 121st gets 429, other IP still works.
+  for (let i = 1; i < 120; i++) {
+    assert.equal((await request('/v1/games', 'GET', undefined, undefined, '192.0.2.21')).status, 200);
+  }
+  const getLimited = await request('/v1/games', 'GET', undefined, undefined, '192.0.2.21');
+  assert.equal(getLimited.status, 429);
+  assert.equal(getLimited.headers.get('Retry-After'), '30');
+  assert.equal(getLimited.headers.get('Cache-Control'), 'no-store');
+  assert.equal((await request('/v1/games', 'GET', undefined, undefined, '192.0.2.22')).status, 200);
+  // Exhaust PUT rate limit (60/min) for 192.0.2.20.
+  for (let i = 0; i < 60; i++) {
+    assert.equal((await request(`/v1/games/${created.id}`, 'PUT', listing, created.lease_token, '192.0.2.20')).status, 200);
+  }
+  const putLimited = await request(`/v1/games/${created.id}`, 'PUT', listing, created.lease_token, '192.0.2.20');
+  assert.equal(putLimited.status, 429);
+  assert.equal(putLimited.headers.get('Retry-After'), '30');
+  // Exhaust DELETE rate limit (30/min) for 192.0.2.23 (even unauthorized probes are capped).
+  for (let i = 0; i < 30; i++) {
+    assert.equal((await request(`/v1/games/${created.id}`, 'DELETE', undefined, 'b'.repeat(64), '192.0.2.23')).status, 403);
+  }
+  const delLimited = await request(`/v1/games/${created.id}`, 'DELETE', undefined, 'b'.repeat(64), '192.0.2.23');
+  assert.equal(delLimited.status, 429);
+  assert.equal(delLimited.headers.get('Retry-After'), '30');
 });
