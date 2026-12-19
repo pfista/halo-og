@@ -12,7 +12,8 @@ keeping OG rules as the default. This is the target we test against; complete
 retail parity and matching Xbox LAN feel across platforms remain validation work.
 
 **Getting started: [Mac](docs/setup-macos.md) · [Windows](docs/setup-windows.md) ·
-[Linux](docs/setup-linux.md) · [Android](docs/setup-android.md)**
+[Linux](docs/setup-linux.md) · [Android](docs/setup-android.md) ·
+[iOS](docs/setup-ios.md)**
 
 ![Original Halo main menu running on Apple Silicon](docs/images/main-menu.png)
 
@@ -82,6 +83,7 @@ keyboard controls, settings, and hosting or joining a game:
 - [Windows setup](docs/setup-windows.md)
 - [Linux setup](docs/setup-linux.md)
 - [Android setup](docs/setup-android.md)
+- [iPhone (iOS) setup](docs/setup-ios.md)
 
 1. Download and install the package for your platform.
 2. Supply your own original Xbox Halo disc image (`.iso` / `.xiso`) or complete
