@@ -456,6 +456,32 @@ def build_game(args):
     build_host(args.jobs)
 
 
+LOCAL_SIGN_IDENTITY = "Halo OG Local Dev"
+
+
+def resolve_sign_identity(explicit, *, release=False):
+    """Choose a local signing identity without ever touching Apple Developer certs automatically."""
+    if explicit is not None:
+        return explicit
+    if release:
+        return "-"
+    env_identity = os.environ.get("HALO_MACOS_SIGN_IDENTITY", "").strip()
+    if env_identity:
+        return env_identity
+    if shutil.which("security"):
+        try:
+            probe = subprocess.run(
+                ["security", "find-identity", "-v", "-p", "codesigning"],
+                capture_output=True, text=True, timeout=5,
+            )
+            if probe.returncode == 0 and f'"{LOCAL_SIGN_IDENTITY}"' in probe.stdout:
+                print(f"Using local signing identity: {LOCAL_SIGN_IDENTITY}", flush=True)
+                return LOCAL_SIGN_IDENTITY
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return "-"
+
+
 def main():
     global BUILD
     parser = argparse.ArgumentParser(description=__doc__)
@@ -471,7 +497,9 @@ def main():
                         help="Build the guest with checked assertions and the debug tracking heap instead of HALO_RELEASE")
     parser.add_argument("--update-feed", action="store_true",
                         help="Embed Halo's update feed and public key so this build installs published updates; --release implies it")
-    parser.add_argument("--sign-identity", default="-")
+    parser.add_argument("--sign-identity", default=None,
+                        help="Codesign identity (defaults to HALO_MACOS_SIGN_IDENTITY, "
+                             f"'{LOCAL_SIGN_IDENTITY}' if present in Keychain, else ad-hoc '-')")
     parser.add_argument("--version", default=APP_VERSION,
                         help="Must match HALO_OG_VERSION in port/linux/include/halo_og_version.h")
     parser.add_argument("--build-number", default=APP_BUILD)
@@ -491,7 +519,8 @@ def main():
     if args.release or args.update_feed:
         if not update_configuration(json.loads((ROOT / "port/macos/release-config.json").read_text())):
             raise RuntimeError("Choose release hosting and configure the public update key first")
-    if args.release and not args.sign_identity.startswith("Developer ID Application:"):
+    sign_identity = resolve_sign_identity(args.sign_identity, release=args.release)
+    if args.release and not sign_identity.startswith("Developer ID Application:"):
         raise RuntimeError("A release needs an explicit Developer ID Application signing identity")
     if args.plugin_only:
         build_plugin()
@@ -500,7 +529,7 @@ def main():
     if args.build_only:
         return
     package(None if args.no_data_path or args.release else args.data_root,
-            sign_identity=args.sign_identity, release=args.release, update_feed=args.update_feed,
+            sign_identity=sign_identity, release=args.release, update_feed=args.update_feed,
             version=args.version, build=args.build_number, content_tools=args.content_tools)
     if args.install:
         install_app(BUILD / (APP_NAME + ".app"), args.install)
