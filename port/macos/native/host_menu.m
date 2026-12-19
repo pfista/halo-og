@@ -757,6 +757,11 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     self.pendingInstall = nil;
     self.waitingForUpdate = NO;
 }
+- (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)updateCheck error:(nullable NSError *)error {
+    (void)updater; (void)updateCheck;
+    if (error) self.pendingInstall = nil;
+    self.waitingForUpdate = NO;
+}
 @end
 
 void host_menu_style_window(void *window) {
