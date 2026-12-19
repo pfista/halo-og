@@ -173,7 +173,7 @@ int native_map_download_pending(char const *map)
         return 0;
     }
     status = halo_map_download_request(native_map_basename(map));
-    return status == 2 || status == -1 ? status : 0;
+    return status == 2 ? status : 0;
 #else
     (void)map;
     return 0;

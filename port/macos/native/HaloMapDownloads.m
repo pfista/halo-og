@@ -739,11 +739,13 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     NSDictionary *_configuration;
     NSURLSession *_session;
     dispatch_queue_t _work;
+    dispatch_group_t _initGroup;
     NSMutableDictionary<NSNumber *, HaloMapTransfer *> *_transfers;
     NSDictionary<NSString *, NSDictionary *> *_entries;
     NSDictionary<NSString *, NSDictionary *> *_localEntries;
     NSMutableDictionary<NSString *, NSNumber *> *_states;
     NSMutableDictionary<NSString *, NSString *> *_failures;
+    NSMutableDictionary<NSString *, NSDictionary *> *_verifiedStats;
     NSMutableOrderedSet<NSString *> *_requests;
     BOOL _catalogPending, _catalogFailed, _refreshRequested, _initializing, _mapPending, _enabled, _configured, _cancelled, _compatibleData;
     NSString *_statusText;
@@ -760,8 +762,10 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         _configured = HaloDownloadConfigurationIsValid(config) && [config[@"catalog_url"] isKindOfClass:NSString.class];
         _statusText = _configured ? @"Community downloads are off." : @"Map hosting is not configured for this build.";
         _work = dispatch_queue_create("com.pfista.halo.maps", DISPATCH_QUEUE_SERIAL);
+        _initGroup = dispatch_group_create();
         _states = [NSMutableDictionary dictionary];
         _failures = [NSMutableDictionary dictionary];
+        _verifiedStats = [NSMutableDictionary dictionary];
         _transfers = [NSMutableDictionary dictionary];
         _requests = [NSMutableOrderedSet orderedSet];
         _entries = @{};
@@ -833,29 +837,118 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     }
     return YES;
 }
+- (NSURL *)verifiedStatsURL {
+    return [_library URLByAppendingPathComponent:@"verified-maps.json"];
+}
+- (NSDictionary *)verifiedRecordForStat:(const struct stat *)info entry:(NSDictionary *)entry {
+    return @{
+        @"sha256": entry[@"sha256"] ?: @"",
+        @"file_bytes": entry[@"file_bytes"] ?: @0,
+        @"cache_build": entry[@"cache_build"] ?: @"",
+        @"dev": @((long long)info->st_dev),
+        @"ino": @((unsigned long long)info->st_ino),
+        @"size": @((long long)info->st_size),
+        @"mtime_sec": @((long long)info->st_mtimespec.tv_sec),
+        @"mtime_nsec": @((long long)info->st_mtimespec.tv_nsec),
+        @"ctime_sec": @((long long)info->st_ctimespec.tv_sec),
+        @"ctime_nsec": @((long long)info->st_ctimespec.tv_nsec),
+    };
+}
+- (BOOL)stat:(const struct stat *)info matchesVerified:(NSString *)name entry:(NSDictionary *)entry {
+    if (!S_ISREG(info->st_mode)) return NO;
+    NSDictionary *cached;
+    @synchronized(self) { cached = _verifiedStats[name]; }
+    if (![cached isKindOfClass:NSDictionary.class]) return NO;
+    return [cached[@"sha256"] isEqual:entry[@"sha256"]] &&
+        [cached[@"file_bytes"] isEqual:entry[@"file_bytes"]] &&
+        [cached[@"cache_build"] isEqual:entry[@"cache_build"]] &&
+        [cached[@"dev"] isKindOfClass:NSNumber.class] && [cached[@"dev"] longLongValue] == (long long)info->st_dev &&
+        [cached[@"ino"] isKindOfClass:NSNumber.class] && [cached[@"ino"] unsignedLongLongValue] == (unsigned long long)info->st_ino &&
+        [cached[@"size"] isKindOfClass:NSNumber.class] && [cached[@"size"] longLongValue] == (long long)info->st_size &&
+        info->st_size >= 0 && (unsigned long long)info->st_size == [entry[@"file_bytes"] unsignedLongLongValue] &&
+        [cached[@"mtime_sec"] isKindOfClass:NSNumber.class] && [cached[@"mtime_sec"] longLongValue] == (long long)info->st_mtimespec.tv_sec &&
+        [cached[@"mtime_nsec"] isKindOfClass:NSNumber.class] && [cached[@"mtime_nsec"] longLongValue] == (long long)info->st_mtimespec.tv_nsec &&
+        [cached[@"ctime_sec"] isKindOfClass:NSNumber.class] && [cached[@"ctime_sec"] longLongValue] == (long long)info->st_ctimespec.tv_sec &&
+        [cached[@"ctime_nsec"] isKindOfClass:NSNumber.class] && [cached[@"ctime_nsec"] longLongValue] == (long long)info->st_ctimespec.tv_nsec;
+}
+- (void)loadVerifiedStats {
+    NSURL *url = [self verifiedStatsURL];
+    int descriptor = open(url.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
+    struct stat info;
+    if (descriptor < 0) return;
+    BOOL bounded = !fstat(descriptor, &info) && S_ISREG(info.st_mode) && info.st_size > 0 && info.st_size <= 1048576;
+    NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:descriptor closeOnDealloc:YES];
+    NSData *bytes = bounded ? [file readDataUpToLength:1048577 error:nil] : nil;
+    [file closeFile];
+    if (!bounded || bytes.length != (NSUInteger)info.st_size) return;
+    id decoded = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
+    if (![decoded isKindOfClass:NSDictionary.class] || ![decoded[@"version"] isEqual:@1] ||
+        ![decoded[@"maps"] isKindOfClass:NSDictionary.class]) return;
+    NSMutableDictionary *loaded = [NSMutableDictionary dictionary];
+    NSDictionary *maps = decoded[@"maps"];
+    for (id key in maps) {
+        id item = maps[key];
+        if ([key isKindOfClass:NSString.class] && [item isKindOfClass:NSDictionary.class])
+            loaded[key] = item;
+    }
+    @synchronized(self) { _verifiedStats = loaded; }
+}
+- (void)saveVerifiedStats {
+    NSURL *url = [self verifiedStatsURL];
+    struct stat info;
+    if (!lstat(url.fileSystemRepresentation, &info) && !S_ISREG(info.st_mode)) return;
+    NSDictionary *snapshot;
+    @synchronized(self) { snapshot = [_verifiedStats copy]; }
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:@{@"version":@1, @"maps":snapshot} options:0 error:nil];
+    if (bytes) [bytes writeToURL:url options:NSDataWritingAtomic error:nil];
+}
+- (void)recordVerifiedFile:(NSURL *)file name:(NSString *)name entry:(NSDictionary *)entry {
+    struct stat info;
+    if (!lstat(file.fileSystemRepresentation, &info) && S_ISREG(info.st_mode)) {
+        @synchronized(self) { _verifiedStats[name] = [self verifiedRecordForStat:&info entry:entry]; }
+        [self saveVerifiedStats];
+    }
+}
+- (void)waitForInitializationIfBackground {
+    if (NSThread.isMainThread) return;
+    BOOL initializing;
+    @synchronized(self) { initializing = _initializing; }
+    if (initializing)
+        dispatch_group_wait(_initGroup, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+}
 - (void)startEnabled:(BOOL)enabled {
     @synchronized(self) { _enabled = enabled; _initializing = self.compatibleData; }
     [_arsenalDownloads setEnabled:enabled compatible:self.compatibleData];
+    dispatch_group_t group = _initGroup;
+    dispatch_group_enter(group);
     dispatch_async(_work, ^{
-        if (!HaloDownloadConfigurationIsValid(self->_configuration) || !self.compatibleData) { @synchronized(self) { self->_initializing = NO; } return; }
+        if (!HaloDownloadConfigurationIsValid(self->_configuration) || !self.compatibleData) {
+            @synchronized(self) { self->_initializing = NO; }
+            dispatch_group_leave(group);
+            return;
+        }
         NSError *error = nil;
         if (![self prepareDirectories:&error]) {
             @synchronized(self) { self->_initializing = NO; self->_catalogFailed = YES; }
+            dispatch_group_leave(group);
             [self status:error.localizedDescription]; return;
         }
+        [self loadVerifiedStats];
         [self loadLocalMaps];
+        NSDictionary *cachedEntries = nil;
         NSURL *cached = [self->_library URLByAppendingPathComponent:@"catalog.json"];
         NSData *bytes = [NSData dataWithContentsOfURL:cached options:NSDataReadingMappedIfSafe error:nil];
         if (bytes) {
             NSDictionary *record = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
             if ([record isKindOfClass:NSDictionary.class] && [record[@"catalog_url"] isEqual:self->_configuration[@"catalog_url"]]) {
                 NSData *catalog = [NSJSONSerialization dataWithJSONObject:record[@"catalog"] ?: @{} options:0 error:nil];
-                NSDictionary *entries = HaloValidateMapCatalog(catalog, self->_configuration, nil);
-                if (entries) [self acceptCatalog:entries];
+                cachedEntries = HaloValidateMapCatalog(catalog, self->_configuration, nil);
             }
         }
+        [self acceptCatalog:cachedEntries ?: @{}];
         if (self.enabled && self->_configured) [self fetchCatalog];
         @synchronized(self) { self->_initializing = NO; }
+        dispatch_group_leave(group);
     });
 }
 - (void)setDownloadsEnabled:(BOOL)enabled {
@@ -943,36 +1036,77 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     NSMutableDictionary *combined = [entries mutableCopy];
     [combined addEntriesFromDictionary:_localEntries];
     entries = combined;
+    BOOL statsChanged = NO;
     @synchronized(self) {
         _entries = entries;
         for (NSString *name in _states.allKeys) {
-            if (!entries[name] || _states[name].intValue == HALO_MAP_DOWNLOAD_READY) {
-                [_states removeObjectForKey:name]; [_failures removeObjectForKey:name];
+            if (!entries[name]) {
+                [_states removeObjectForKey:name];
+                [_failures removeObjectForKey:name];
+                if (_verifiedStats[name]) {
+                    [_verifiedStats removeObjectForKey:name];
+                    statsChanged = YES;
+                }
             }
         }
     }
     for (NSString *name in entries) {
         NSDictionary *entry = entries[name];
         NSURL *file = [_mapsDirectory URLByAppendingPathComponent:[entry[@"id"] stringByAppendingPathExtension:@"map"]];
-        struct stat info;
+        struct stat info, after;
         if (!lstat(file.fileSystemRepresentation, &info)) {
-            NSError *error = nil;
-            BOOL valid = HaloVerifyDownloadedMap(file, entry, _configuration, &error);
-            NSString *message = [NSString stringWithFormat:@"%@ conflicts with an existing map. Keep that file or move it manually before retrying.", entry[@"id"]];
-            @synchronized(self) {
-                _states[name] = @(valid ? HALO_MAP_DOWNLOAD_READY : HALO_MAP_DOWNLOAD_FAILED);
-                if (valid) [_failures removeObjectForKey:name]; else _failures[name] = message;
+            if ([self stat:&info matchesVerified:name entry:entry]) {
+                @synchronized(self) {
+                    _states[name] = @(HALO_MAP_DOWNLOAD_READY);
+                    [_failures removeObjectForKey:name];
+                }
+            } else {
+                NSError *error = nil;
+                BOOL valid = HaloVerifyDownloadedMap(file, entry, _configuration, &error);
+                NSString *message = [NSString stringWithFormat:@"%@ conflicts with an existing map. Keep that file or move it manually before retrying.", entry[@"id"]];
+                @synchronized(self) {
+                    _states[name] = @(valid ? HALO_MAP_DOWNLOAD_READY : HALO_MAP_DOWNLOAD_FAILED);
+                    if (valid) {
+                        [_failures removeObjectForKey:name];
+                        if (!lstat(file.fileSystemRepresentation, &after) && arsenalStatSame(&info, &after)) {
+                            _verifiedStats[name] = [self verifiedRecordForStat:&after entry:entry];
+                            statsChanged = YES;
+                        }
+                    } else {
+                        _failures[name] = message;
+                        if (_verifiedStats[name]) {
+                            [_verifiedStats removeObjectForKey:name];
+                            statsChanged = YES;
+                        }
+                    }
+                }
+                if (!valid) [self status:message];
             }
-            if (!valid) [self status:message];
-        } else if ([entry[@"local"] boolValue]) {
-            NSString *message = [NSString stringWithFormat:@"%@ is missing. Re-import its community package, or cancel downloads to stop waiting.", name];
-            @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_FAILED); _failures[name] = message; }
-            [self status:message];
+        } else {
+            @synchronized(self) {
+                if (_verifiedStats[name]) {
+                    [_verifiedStats removeObjectForKey:name];
+                    statsChanged = YES;
+                }
+            }
+            if ([entry[@"local"] boolValue]) {
+                NSString *message = [NSString stringWithFormat:@"%@ is missing. Re-import its community package, or cancel downloads to stop waiting.", name];
+                @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_FAILED); _failures[name] = message; }
+                [self status:message];
+            } else {
+                @synchronized(self) {
+                    if (_states[name].intValue == HALO_MAP_DOWNLOAD_READY) {
+                        [_states removeObjectForKey:name];
+                        [_failures removeObjectForKey:name];
+                    }
+                }
+            }
         }
         // Enabled launches fetch the whole approved collection. READY maps
         // and conflicts above still preserve existing bytes.
         if (self.enabled) [self requestMap:name prioritize:NO];
     }
+    if (statsChanged) [self saveVerifiedStats];
 }
 - (NSDictionary *)localEntry:(NSDictionary *)manifest {
     if (![manifest isKindOfClass:NSDictionary.class]) return nil;
@@ -1000,14 +1134,26 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     if (![record isKindOfClass:NSDictionary.class] || ![record[@"version"] isEqual:@1] ||
         ![record[@"maps"] isKindOfClass:NSArray.class] || [record[@"maps"] count] > 512) return;
     NSMutableDictionary *valid = [NSMutableDictionary dictionary];
+    BOOL statsChanged = NO;
     for (id manifest in record[@"maps"]) {
         NSDictionary *entry = [self localEntry:manifest];
         if (!entry || valid[entry[@"id"]]) continue;
         NSURL *map = [_mapsDirectory URLByAppendingPathComponent:[entry[@"id"] stringByAppendingPathExtension:@"map"]];
-        if (HaloVerifyDownloadedMap(map, entry, _configuration, nil)) valid[entry[@"id"]] = entry;
+        struct stat before, after;
+        if (!lstat(map.fileSystemRepresentation, &before)) {
+            if ([self stat:&before matchesVerified:entry[@"id"] entry:entry]) {
+                valid[entry[@"id"]] = entry;
+            } else if (HaloVerifyDownloadedMap(map, entry, _configuration, nil)) {
+                valid[entry[@"id"]] = entry;
+                if (!lstat(map.fileSystemRepresentation, &after) && arsenalStatSame(&before, &after)) {
+                    @synchronized(self) { _verifiedStats[entry[@"id"]] = [self verifiedRecordForStat:&after entry:entry]; }
+                    statsChanged = YES;
+                }
+            }
+        }
     }
     @synchronized(self) { _localEntries = valid; }
-    [self acceptCatalog:@{}];
+    if (statsChanged) [self saveVerifiedStats];
     if (valid.count) [self status:[NSString stringWithFormat:@"%lu locally rebuilt maps are available offline.", (unsigned long)valid.count]];
 }
 - (void)registerAssembledMap:(NSURL *)file manifest:(NSDictionary *)manifest
@@ -1043,6 +1189,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
                     self->_states[entry[@"id"]] = @(HALO_MAP_DOWNLOAD_READY);
                     [self->_failures removeObjectForKey:entry[@"id"]];
                 }
+                [self recordVerifiedFile:file name:entry[@"id"] entry:entry];
                 [self->_requests removeObject:entry[@"id"]];
                 for (HaloMapTransfer *transfer in self->_transfers.allValues)
                     if (!transfer.catalog && [transfer.entry[@"id"] isEqual:entry[@"id"]]) {
@@ -1089,8 +1236,10 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     NSURL *destination = [_mapsDirectory URLByAppendingPathComponent:[entry[@"id"] stringByAppendingPathExtension:@"map"]];
     struct stat info;
     if (!lstat(destination.fileSystemRepresentation, &info)) {
-        if (HaloVerifyDownloadedMap(destination, entry, _configuration, &error)) {
+        if ([self stat:&info matchesVerified:name entry:entry] ||
+            HaloVerifyDownloadedMap(destination, entry, _configuration, &error)) {
             @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_READY); }
+            [self recordVerifiedFile:destination name:name entry:entry];
             [self nextMap]; return;
         }
         [self failMap:name message:@"An existing map has different bytes. It was left unchanged; move it manually before retrying."]; return;
@@ -1203,6 +1352,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
                 if (!link(transfer.partial.fileSystemRepresentation, destination.fileSystemRepresentation) ||
                     HaloVerifyDownloadedMap(destination, transfer.entry, self->_configuration, nil)) {
                     @synchronized(self) { self->_states[name] = @(HALO_MAP_DOWNLOAD_READY); [self->_failures removeObjectForKey:name]; }
+                    [self recordVerifiedFile:destination name:name entry:transfer.entry];
                     [self status:[NSString stringWithFormat:@"%@ is ready.", transfer.entry[@"id"]]];
                 } else error = downloadError(@"The destination already exists or could not be created. Existing files were preserved.");
             }
@@ -1224,6 +1374,7 @@ int halo_map_download_directory(char *out, size_t capacity) {
 }
 int halo_map_download_request(const char *map_name) {
     if (!hostDownloads || !map_name) return HALO_MAP_DOWNLOAD_UNAVAILABLE;
+    [hostDownloads waitForInitializationIfBackground];
     NSString *name = [[NSString alloc] initWithBytes:map_name length:strnlen(map_name, 32) encoding:NSASCIIStringEncoding];
     return [hostDownloads requestMap:name];
 }

@@ -54,17 +54,15 @@ static void reset(void) {
     loaded_checks=download_requests=begins=ends=media_errors=priorities=status_checks=0;
 }
 static void downloads_wait(void) {
-    for(int state=0;state<2;state++) {
-        reset(); download_status=state ? -1 : 2;
-        /* An unrelated copy stays untouched while its successor downloads. */
-        copy_active=1; copying_requested=0; copy_status=2;
-        assert(!cache_files_give_time_to_precache("downrush"));
-        assert(loaded_checks==1 && download_requests==1);
-        assert(!begins && !ends && !media_errors && !priorities && !status_checks);
-        assert(copy_active);
-        assert(!cache_files_give_time_to_precache("downrush"));
-        assert(download_requests==2 && !begins && !media_errors);
-    }
+    reset(); download_status=2;
+    /* An unrelated copy stays untouched while its successor downloads. */
+    copy_active=1; copying_requested=0; copy_status=2;
+    assert(!cache_files_give_time_to_precache("downrush"));
+    assert(loaded_checks==1 && download_requests==1);
+    assert(!begins && !ends && !media_errors && !priorities && !status_checks);
+    assert(copy_active);
+    assert(!cache_files_give_time_to_precache("downrush"));
+    assert(download_requests==2 && !begins && !media_errors);
 }
 static void existing_map_ready(void) {
     reset(); loaded=1; download_status=2;
@@ -80,6 +78,10 @@ static void existing_map_ready(void) {
 static void original_missing_media(void) {
     reset(); download_status=0; begin_success=0;
     assert(!cache_files_give_time_to_precache("unknown_map"));
+    assert(download_requests==1 && begins==1 && priorities==1 && media_errors==1);
+    /* A failed download (-1) must not hang the lobby unready forever. */
+    reset(); download_status=-1; begin_success=0;
+    assert(!cache_files_give_time_to_precache("downrush"));
     assert(download_requests==1 && begins==1 && priorities==1 && media_errors==1);
     /* Ordinary cache-copy failure remains an error after the download hook. */
     reset(); download_status=0; copy_active=copying_requested=1; copy_status=2;

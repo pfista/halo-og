@@ -61,15 +61,17 @@ static uint32_t little32(const unsigned char *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 static uint16_t little16(const unsigned char *p) { return (uint16_t)p[0] | (uint16_t)p[1] << 8; }
-BOOL HaloTimerAudioWAVIsValid(NSData *data) {
-    if (data.length < 46 || data.length > maximumFileBytes) return NO;
-    const unsigned char *p = data.bytes;
+static BOOL wavHeaderIsValid(const unsigned char *p, uint64_t totalLength) {
+    if (totalLength < 46 || totalLength > maximumFileBytes) return NO;
     unsigned channels = little16(p + 22), rate = little32(p + 24), align = little16(p + 32), bytes = little32(p + 40);
     return !memcmp(p, "RIFF", 4) && !memcmp(p + 8, "WAVEfmt ", 8) && little32(p + 16) == 16 &&
         little16(p + 20) == 1 && little16(p + 34) == 16 && !memcmp(p + 36, "data", 4) &&
         (channels == 1 || channels == 2) && (rate == 22050 || rate == 44100) && align == channels * 2 &&
         little32(p + 28) == rate * align && bytes && !(bytes % align) && bytes <= rate * align * 4 &&
-        little32(p + 4) == bytes + 36 && data.length == (uint64_t)bytes + 44;
+        little32(p + 4) == bytes + 36 && totalLength == (uint64_t)bytes + 44;
+}
+BOOL HaloTimerAudioWAVIsValid(NSData *data) {
+    return data.length >= 46 && wavHeaderIsValid(data.bytes, data.length);
 }
 static NSString *sha256(NSData *data) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -78,31 +80,30 @@ static NSString *sha256(NSData *data) {
     for (unsigned i = 0; i < sizeof(digest); i++) [hash appendFormat:@"%02x", digest[i]];
     return hash;
 }
-static NSData *readClip(int directory, NSString *cue) {
+static BOOL clipHeaderIsValid(int directory, NSString *cue) {
     int file = openat(directory, [cue stringByAppendingPathExtension:@"wav"].fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     struct stat info;
-    if (file < 0) return nil;
-    NSData *result = nil;
+    if (file < 0) return NO;
+    BOOL valid = NO;
     if (!fstat(file, &info) && S_ISREG(info.st_mode) && info.st_size >= 46 && info.st_size <= maximumFileBytes) {
-        NSMutableData *bytes = [NSMutableData dataWithLength:(NSUInteger)info.st_size];
-        NSUInteger offset = 0;
-        while (offset < bytes.length) {
-            ssize_t count = read(file, (char *)bytes.mutableBytes + offset, bytes.length - offset);
+        unsigned char header[44];
+        size_t offset = 0;
+        while (offset < sizeof(header)) {
+            ssize_t count = read(file, header + offset, sizeof(header) - offset);
             if (count < 0 && errno == EINTR) continue;
             if (count <= 0) break;
-            offset += (NSUInteger)count;
+            offset += (size_t)count;
         }
-        unsigned char extra;
-        if (offset == bytes.length && read(file, &extra, 1) == 0) result = bytes;
+        valid = offset == sizeof(header) && wavHeaderIsValid(header, (uint64_t)info.st_size);
     }
     close(file);
-    return result;
+    return valid;
 }
 static BOOL completePack(int sounds) {
     int pack = sounds >= 0 ? openat(sounds, "performance", O_RDONLY | O_DIRECTORY | O_NOFOLLOW) : -1;
     if (pack < 0) return NO;
     BOOL complete = YES;
-    for (NSString *cue in HaloTimerAudioCues()) if (!HaloTimerAudioWAVIsValid(readClip(pack, cue))) { complete = NO; break; }
+    for (NSString *cue in HaloTimerAudioCues()) if (!clipHeaderIsValid(pack, cue)) { complete = NO; break; }
     close(pack);
     return complete;
 }
@@ -126,13 +127,14 @@ static BOOL allowedURL(NSURL *url) {
     NSURLSession *_session;
     NSURLSessionDataTask *_task;
     dispatch_queue_t _work;
+    dispatch_group_t _initialScan;
     NSDictionary *_entries;
     NSData *_manifest;
     NSMutableData *_bytes;
     NSString *_stageName, *_failure, *_statusText;
     NSUInteger _index;
     int _sounds, _stage;
-    BOOL _accepted, _downloading, _installed;
+    BOOL _accepted, _downloading, _installed, _initialScanDone;
 }
 - (instancetype)initWithSupportDirectory:(NSURL *)support sessionConfiguration:(NSURLSessionConfiguration *)configuration {
     if ((self = [super init])) {
@@ -144,14 +146,42 @@ static BOOL allowedURL(NSURL *url) {
         _configuration.HTTPCookieStorage = nil;
         _configuration.HTTPShouldSetCookies = NO;
         _work = dispatch_queue_create("com.pfista.halo.timer-audio", DISPATCH_QUEUE_SERIAL);
+        _initialScan = dispatch_group_create();
         _sounds = _stage = -1;
-        _installed = installedAtURL(_support);
-        _statusText = _installed ? @"The complete managed timer recording pack is installed." : @"The complete managed timer recording pack is not installed.";
+        _statusText = @"The complete managed timer recording pack is not installed.";
+        /* Move startup pack inspection off the Cocoa main thread. */
+        dispatch_group_t scanGroup = _initialScan;
+        dispatch_group_enter(scanGroup);
+        dispatch_async(_work, ^{
+            BOOL installed = installedAtURL(self->_support);
+            BOOL changed = NO;
+            @synchronized(self) {
+                if (!self->_downloading) {
+                    changed = self->_installed != installed;
+                    self->_installed = installed;
+                    if (installed)
+                        self->_statusText = @"The complete managed timer recording pack is installed.";
+                }
+                self->_initialScanDone = YES;
+            }
+            dispatch_group_leave(scanGroup);
+            if (changed) {
+                dispatch_async(dispatch_get_main_queue(), ^{ if (self.statusChanged) self.statusChanged(); });
+            }
+        });
     }
     return self;
 }
 - (BOOL)downloading { @synchronized(self) { return _downloading; } }
-- (BOOL)installed { @synchronized(self) { return _installed; } }
+- (BOOL)installed {
+    BOOL done, installed;
+    @synchronized(self) { done = _initialScanDone; installed = _installed; }
+    if (!done) {
+        dispatch_group_wait(_initialScan, DISPATCH_TIME_FOREVER);
+        @synchronized(self) { installed = _installed; }
+    }
+    return installed;
+}
 - (NSString *)statusText { @synchronized(self) { return _statusText; } }
 - (void)status:(NSString *)text {
     @synchronized(self) { _statusText = [text copy]; }

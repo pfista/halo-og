@@ -225,7 +225,7 @@ class NativeMapTests(unittest.TestCase):
     def test_missing_map_waits_only_for_catalog_download_and_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             self.lib.set_directory(temporary.encode())
-            for status, pending in ((0, 0), (1, 0), (2, 2), (-1, -1)):
+            for status, pending in ((0, 0), (1, 0), (2, 2), (-1, 0)):
                 self.lib.set_download_status(status)
                 self.assertEqual(self.lib.native_map_download_pending(b"downrush"), pending)
                 self.assertEqual(self.lib.native_map_download_pending(b"bloodgulch"), 0)

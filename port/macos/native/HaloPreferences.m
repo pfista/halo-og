@@ -279,7 +279,7 @@ static NSDictionary *arsenalManifest(NSURL *file) {
             unsigned long long integer = 0;
             while (cursor < end && *cursor >= '0' && *cursor <= '9') {
                 unsigned digit = *cursor++ - '0';
-                if (integer > (128ULL * 1024 * 1024 - digit) / 10) return nil;
+                if (integer > ((unsigned long long)HALO_PORT_MULTIPLAYER_CACHE_SIZE - digit) / 10) return nil;
                 integer = integer * 10 + digit;
             }
             if (cursor == start || (cursor - start > 1 && *start == '0')) return nil;
@@ -322,7 +322,7 @@ static BOOL arsenalHeader(NSData *header, NSString *name, unsigned long long dec
     NSString *build = [[NSString alloc] initWithBytes:bytes + 64 length:buildEnd - bytes - 64 encoding:NSASCIIStringEncoding];
     uint32_t length = arsenalU32(bytes + 8), offset = arsenalU32(bytes + 16), size = arsenalU32(bytes + 20);
     BOOL valid = !memcmp(bytes, "daeh", 4) && !memcmp(bytes + 2044, "toof", 4) && arsenalU32(bytes + 4) == 5 &&
-        bytes[96] == 1 && bytes[97] == 0 && [cacheName isEqual:name] && length >= 2048 && length <= 128ULL * 1024 * 1024 &&
+        bytes[96] == 1 && bytes[97] == 0 && [cacheName isEqual:name] && length >= 2048 && length <= (unsigned long long)HALO_PORT_MULTIPLAYER_CACHE_SIZE &&
         ([@"01.01.14.2342" isEqual:build] || [@"01.10.12.2276" isEqual:build]);
     return valid && (!expanded || (length == declared && offset >= 2048 && offset <= length && size >= 40 &&
         size <= 22ULL * 1024 * 1024 && size <= length - offset));
@@ -360,7 +360,7 @@ static BOOL arsenalSources(NSDictionary<NSString *, NSURL *> *maps, NSMutableArr
         if (fileBytes < 2048 || declared < 2048) return arsenalInvalid(error);
         NSURL *base = maps[[logical stringByAppendingPathExtension:@"map"]];
         NSData *baseHeader = nil, *cacheHeader = nil;
-        if (!base || ![arsenalFileHash(base, 2048, 128ULL * 1024 * 1024, &baseHeader) isEqual:manifest[@"base_sha256"]] ||
+        if (!base || ![arsenalFileHash(base, 2048, (unsigned long long)HALO_PORT_MULTIPLAYER_CACHE_SIZE, &baseHeader) isEqual:manifest[@"base_sha256"]] ||
             !arsenalHeader(baseHeader, logical, 0, NO) ||
             ![arsenalFileHash(cache, fileBytes, fileBytes, &cacheHeader) isEqual:manifest[@"cache_sha256"]] ||
             !arsenalHeader(cacheHeader, physical, declared, YES)) return arsenalInvalid(error);

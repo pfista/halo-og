@@ -868,10 +868,11 @@ boolean cache_files_give_time_to_precache(
 	else
 	{
 #ifdef HALO_MACOS
-		/* A catalog map may still be downloading. Keep the client unready until
-		the verified file is atomically installed; failures appear in native
-		Map Downloads and can be retried without reporting a damaged disc. */
-		if (native_map_download_pending(map_name)) return FALSE;
+		/* A catalog map may still be downloading. Keep the client unready only
+		while the download is actively pending (status > 0); a failed download
+		falls through to the normal missing-map failure path instead of hanging
+		the lobby unready forever. */
+		if (native_map_download_pending(map_name) > 0) return FALSE;
 #endif
 		if (cache_files_precache_in_progress() &&
 			!cache_files_precache_is_copying_map(map_name))
