@@ -267,6 +267,7 @@ struct stream
 	unsigned short remote_port;
 	int local_closed;
 	int remote_closed;
+	int kcp_dirty;
 	unsigned long created_time;
 	unsigned long closed_time;
 	unsigned char pending[STREAM_BUFFER_SIZE];
@@ -2299,6 +2300,7 @@ static struct stream *stream_new(int peer_index, IUINT32 conversation)
 		ikcp_nodelay(stream->kcp, 1, LOOP_INTERVAL, 2, 1);
 		ikcp_wndsize(stream->kcp, 256, 256);
 		ikcp_setmtu(stream->kcp, KCP_MTU);
+		ikcp_update(stream->kcp, (IUINT32)p2p_now());
 		return stream;
 	}
 	return NULL;
@@ -2325,6 +2327,7 @@ static void stream_message(struct stream *stream, unsigned char type, const void
 	message[0] = type;
 	memcpy(message + 1, data, (size_t)size);
 	ikcp_send(stream->kcp, (const char *)message, size + 1);
+	stream->kcp_dirty = 1;
 }
 
 static void stream_local_closed(struct stream *stream)
@@ -2449,6 +2452,7 @@ static void stream_received(struct peer *peer, const unsigned char *data, int si
 		stream->state = _stream_awaiting_open;
 	}
 	ikcp_input(stream->kcp, (const char *)data, size);
+	stream->kcp_dirty = 1;
 }
 
 static void stream_flush_pending(struct stream *stream)
@@ -2471,8 +2475,13 @@ static void stream_flush_pending(struct stream *stream)
 static void stream_update(struct stream *stream)
 {
 	unsigned char message[1 + STREAM_CHUNK_SIZE];
+	IUINT32 now = (IUINT32)p2p_now();
+	IUINT32 prev_flush = stream->kcp->ts_flush;
+	int was_updated = (int)stream->kcp->updated;
 
-	ikcp_update(stream->kcp, p2p_now());
+	ikcp_update(stream->kcp, now);
+	if (!was_updated || stream->kcp->ts_flush != prev_flush)
+		stream->kcp_dirty = 0;
 	/* what the peer sent */
 	for (;;)
 	{
@@ -2515,6 +2524,15 @@ static void stream_update(struct stream *stream)
 	stream_flush_pending(stream);
 	if (stream->remote_closed && !stream->pending_size && stream->socket >= 0)
 		stream_local_closed(stream);
+	/* Flush immediately after ikcp_send()/ikcp_input() (after draining
+	rcv_queue so ACKs advertise the freed window) rather than waiting for the
+	next LOOP_INTERVAL KCP tick. */
+	if (stream->kcp_dirty)
+	{
+		stream->kcp->current = (IUINT32)p2p_now();
+		ikcp_flush(stream->kcp);
+		stream->kcp_dirty = 0;
+	}
 	/* finished: both ends closed and everything delivered, or the tunnel
 	gave up on it */
 	if ((stream->local_closed && stream->remote_closed && !ikcp_waitsnd(stream->kcp)) ||
@@ -3278,25 +3296,51 @@ static void *p2p_thread(void *unused)
 				read[read_count++] = p2p.listeners[index].socket;
 			}
 		}
-		for (index = 0; index < MAXIMUM_STREAMS; index++)
 		{
-			struct stream *stream = &p2p.streams[index];
+			IUINT32 kcp_now = (IUINT32)p2p_now();
 
-			if (stream->used)
-				wait = LOOP_INTERVAL;
-			if (!stream->used || stream->socket < 0)
-				continue;
-			/* (not while the tunnel's window is full, which stream_readable
-			waits out, or the wait would return at once) */
-			if (stream->state == _stream_open_state && ikcp_waitsnd(stream->kcp) < STREAM_WINDOW)
+			for (index = 0; index < MAXIMUM_STREAMS; index++)
 			{
-				read_owners[read_count] = _owner_stream | index << 8;
-				read[read_count++] = stream->socket;
-			}
-			if (stream->state == _stream_connecting || stream->pending_size)
-			{
-				write_owners[write_count] = _owner_stream | index << 8;
-				write[write_count++] = stream->socket;
+				struct stream *stream = &p2p.streams[index];
+
+				if (stream->used)
+				{
+					if (stream->kcp)
+					{
+						if (stream->kcp_dirty)
+						{
+							wait = 0;
+						}
+						else
+						{
+							IUINT32 next = ikcp_check(stream->kcp, kcp_now);
+							int due = (int)(IINT32)(next - kcp_now);
+
+							if (due < 0)
+								due = 0;
+							if (due < wait)
+								wait = due;
+						}
+					}
+					else if (wait > LOOP_INTERVAL)
+					{
+						wait = LOOP_INTERVAL;
+					}
+				}
+				if (!stream->used || stream->socket < 0)
+					continue;
+				/* (not while the tunnel's window is full, which stream_readable
+				waits out, or the wait would return at once) */
+				if (stream->state == _stream_open_state && ikcp_waitsnd(stream->kcp) < STREAM_WINDOW)
+				{
+					read_owners[read_count] = _owner_stream | index << 8;
+					read[read_count++] = stream->socket;
+				}
+				if (stream->state == _stream_connecting || stream->pending_size)
+				{
+					write_owners[write_count] = _owner_stream | index << 8;
+					write[write_count++] = stream->socket;
+				}
 			}
 		}
 		asked_read_count = read_count;
