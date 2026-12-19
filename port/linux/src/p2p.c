@@ -277,6 +277,8 @@ struct stun_server
 	char host[128];
 	unsigned short port;
 	unsigned long address;
+	int resolving;
+	unsigned long resolve_time;
 	unsigned char transaction[12];
 	int attempts;
 	unsigned long sent_time;
@@ -383,15 +385,240 @@ static int elapsed(unsigned long since, unsigned long time)
 	return !since || (unsigned int)(p2p_now() - since) >= (unsigned int)time;
 }
 
+#define P2P_RESOLVE_PENDING 0xFFFFFFFFUL
+
+enum
+{
+	MAXIMUM_DNS_ENTRIES = 16,
+	MAXIMUM_DNS_WORKERS = 4,
+	/* milliseconds a resolved address stays cached before re-resolving */
+	DNS_CACHE_TTL = 30000,
+	/* milliseconds a failed lookup stays cached before a fresh retry */
+	DNS_FAIL_TTL = 1000,
+
+	_dns_idle = 0,
+	_dns_pending,
+	_dns_in_flight,
+	_dns_resolved,
+	_dns_failed,
+};
+
+struct dns_entry
+{
+	int state;
+	char host[128];
+	unsigned long address;
+	unsigned long completed_time;
+	unsigned long touched_time;
+	unsigned int generation;
+};
+
+static pthread_mutex_t dns_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t dns_wake = PTHREAD_COND_INITIALIZER;
+static struct dns_entry dns_entries[MAXIMUM_DNS_ENTRIES];
+static int dns_worker_count;
+static int dns_idle_workers;
+
+static unsigned long network_long(unsigned long value);
+
+/* dotted-quad IPv4 literal without DNS (network byte order); 0 if not one */
+static int parse_ipv4_literal(const char *host, unsigned long *out)
+{
+	unsigned long value = 0;
+	const char *cursor = host;
+	int part;
+
+	for (part = 0; part < 4; part++)
+	{
+		unsigned long number = 0;
+		int digits = 0;
+
+		while (*cursor >= '0' && *cursor <= '9' && digits < 3)
+		{
+			number = number * 10 + (unsigned long)(*cursor++ - '0');
+			digits++;
+		}
+		if (!digits || number > 255)
+			return 0;
+		value = (value << 8) | number;
+		if (part < 3)
+		{
+			if (*cursor != '.')
+				return 0;
+			cursor++;
+		}
+	}
+	if (*cursor || value == 0 || value == 0xFFFFFFFFUL)
+		return 0;
+	*out = network_long(value);
+	return 1;
+}
+
+static void *dns_worker(void *unused)
+{
+	(void)unused;
+	pthread_mutex_lock(&dns_lock);
+	for (;;)
+	{
+		int index, slot = -1;
+		char host[128];
+		unsigned int generation;
+		unsigned long address;
+
+		for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
+		{
+			if (dns_entries[index].state == _dns_pending)
+			{
+				slot = index;
+				break;
+			}
+		}
+		if (slot < 0)
+		{
+			dns_idle_workers++;
+			pthread_cond_wait(&dns_wake, &dns_lock);
+			dns_idle_workers--;
+			continue;
+		}
+		dns_entries[slot].state = _dns_in_flight;
+		memcpy(host, dns_entries[slot].host, sizeof(host));
+		generation = dns_entries[slot].generation;
+		pthread_mutex_unlock(&dns_lock);
+
+		address = (unsigned long)posix_resolve_ipv4(host);
+		if (address == P2P_RESOLVE_PENDING)
+			address = 0;
+
+		pthread_mutex_lock(&dns_lock);
+		if (dns_entries[slot].state == _dns_in_flight &&
+			dns_entries[slot].generation == generation &&
+			!strcmp(dns_entries[slot].host, host))
+		{
+			dns_entries[slot].address = address;
+			dns_entries[slot].completed_time = p2p_now() | 1UL;
+			dns_entries[slot].state = address ? _dns_resolved : _dns_failed;
+		}
+	}
+	return NULL;
+}
+
+static void dns_invalidate_all(void)
+{
+	int index;
+
+	pthread_mutex_lock(&dns_lock);
+	for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
+	{
+		dns_entries[index].generation++;
+		dns_entries[index].state = _dns_idle;
+		dns_entries[index].address = 0;
+	}
+	pthread_mutex_unlock(&dns_lock);
+}
+
+static int dns_has_pending(void)
+{
+	int index, pending = 0;
+
+	pthread_mutex_lock(&dns_lock);
+	for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
+	{
+		if (dns_entries[index].state == _dns_pending || dns_entries[index].state == _dns_in_flight)
+		{
+			pending = 1;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&dns_lock);
+	return pending;
+}
+
+/* non-blocking async DNS cache: returns an IPv4 address (network byte order),
+P2P_RESOLVE_PENDING while a worker thread is resolving, or 0 on failure */
 unsigned long p2p_resolve(const char *host)
 {
-	unsigned long address;
+	unsigned long literal;
+	int index, slot = -1, free_slot = -1, oldest = -1;
+	unsigned long now;
 
-	/* DNS can take seconds, which the game's threads must not wait for */
-	pthread_mutex_unlock(&p2p_lock);
-	address = posix_resolve_ipv4(host);
-	pthread_mutex_lock(&p2p_lock);
-	return address;
+	if (!host || !*host || strlen(host) >= sizeof(dns_entries[0].host))
+		return 0;
+	if (parse_ipv4_literal(host, &literal))
+		return literal;
+	now = p2p_now() | 1UL;
+	pthread_mutex_lock(&dns_lock);
+	for (index = 0; index < MAXIMUM_DNS_ENTRIES; index++)
+	{
+		if (dns_entries[index].state != _dns_idle && !strcmp(dns_entries[index].host, host))
+		{
+			slot = index;
+			break;
+		}
+		if (dns_entries[index].state == _dns_idle && free_slot < 0)
+			free_slot = index;
+		if ((dns_entries[index].state == _dns_resolved || dns_entries[index].state == _dns_failed) &&
+			(oldest < 0 || (long)(dns_entries[index].touched_time - dns_entries[oldest].touched_time) < 0))
+		{
+			oldest = index;
+		}
+	}
+	if (slot >= 0)
+	{
+		struct dns_entry *entry = &dns_entries[slot];
+
+		entry->touched_time = now;
+		if (entry->state == _dns_resolved && !elapsed(entry->completed_time, DNS_CACHE_TTL))
+		{
+			unsigned long address = entry->address;
+
+			pthread_mutex_unlock(&dns_lock);
+			return address;
+		}
+		if (entry->state == _dns_failed && !elapsed(entry->completed_time, DNS_FAIL_TTL))
+		{
+			pthread_mutex_unlock(&dns_lock);
+			return 0;
+		}
+		if (entry->state == _dns_pending || entry->state == _dns_in_flight)
+		{
+			pthread_mutex_unlock(&dns_lock);
+			return P2P_RESOLVE_PENDING;
+		}
+	}
+	else
+	{
+		slot = free_slot >= 0 ? free_slot : oldest;
+		if (slot < 0)
+		{
+			pthread_mutex_unlock(&dns_lock);
+			return P2P_RESOLVE_PENDING;
+		}
+		snprintf(dns_entries[slot].host, sizeof(dns_entries[slot].host), "%s", host);
+	}
+	dns_entries[slot].address = 0;
+	dns_entries[slot].touched_time = now;
+	dns_entries[slot].generation++;
+	dns_entries[slot].state = _dns_pending;
+	if (dns_idle_workers == 0 && dns_worker_count < MAXIMUM_DNS_WORKERS)
+	{
+		pthread_t thread;
+
+		if (pthread_create(&thread, NULL, dns_worker, NULL) == 0)
+		{
+			pthread_detach(thread);
+			dns_worker_count++;
+		}
+		else if (dns_worker_count == 0)
+		{
+			dns_entries[slot].state = _dns_failed;
+			dns_entries[slot].completed_time = now;
+			pthread_mutex_unlock(&dns_lock);
+			return 0;
+		}
+	}
+	pthread_cond_signal(&dns_wake);
+	pthread_mutex_unlock(&dns_lock);
+	return P2P_RESOLVE_PENDING;
 }
 
 void p2p_register_url_scheme(const char *scheme, const char *description)
@@ -1264,10 +1491,30 @@ static void stun_update(void)
 	{
 		struct stun_server *server = &p2p.stun[index];
 
-		if (!server->address && !server->attempts)
+		if (!server->address && server->attempts < STUN_ATTEMPTS)
 		{
-			/* looked up here on the p2p thread, until it is found */
-			server->address = p2p_resolve(server->host);
+			/* resolved asynchronously off the p2p thread so DNS stalls
+			cannot freeze live tunnel or KCP traffic */
+			unsigned long resolved = p2p_resolve(server->host);
+
+			if (resolved == P2P_RESOLVE_PENDING)
+			{
+				if (!server->resolving)
+				{
+					server->resolving = 1;
+					server->resolve_time = p2p_now() | 1UL;
+				}
+				else if (elapsed(server->resolve_time, STUN_ATTEMPTS * STUN_RETRY_INTERVAL))
+				{
+					platform_log("Internet play: timed out looking up the STUN server %s", server->host);
+					server->resolving = 0;
+					server->attempts = STUN_ATTEMPTS;
+					server->sent_time = p2p_now();
+				}
+				continue;
+			}
+			server->resolving = 0;
+			server->address = resolved;
 			if (!server->address)
 			{
 				platform_log("Internet play: cannot look up the STUN server %s", server->host);
@@ -1441,6 +1688,8 @@ static int network_resumed(unsigned long waited, int wait)
 	{
 		p2p.stun[index].has_mapped = 0;
 		p2p.stun[index].attempts = 0;
+		p2p.stun[index].address = 0;
+		p2p.stun[index].resolving = 0;
 	}
 	p2p_signal_reconnect();
 	platform_log("Internet play: the game was stopped for %lu seconds; its public address is asked again and "
@@ -3026,6 +3275,8 @@ static void *p2p_thread(void *unused)
 		memcpy(asked_read, read, sizeof(*read) * (size_t)read_count);
 		memcpy(asked_write, write, sizeof(*write) * (size_t)write_count);
 
+		if ((p2p.join_requested || dns_has_pending()) && wait > LOOP_INTERVAL)
+			wait = LOOP_INTERVAL;
 		pthread_mutex_unlock(&p2p_lock);
 		waited = p2p_now();
 		if (posix_socket_select(read, &read_count, write, &write_count, NULL, &error_count, 0,
@@ -3037,7 +3288,10 @@ static void *p2p_thread(void *unused)
 		/* (the wait lasted far longer than asked: what the sockets report is
 		stale) */
 		if (network_resumed(waited, wait))
+		{
 			read_count = write_count = 0;
+			dns_invalidate_all();
+		}
 
 		/* what is ready (the lists now hold only ready sockets, in the order
 		asked, so each one's owner is found going along both); a socket

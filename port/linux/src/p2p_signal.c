@@ -120,9 +120,12 @@ enum
 	MAXIMUM_BROKER_READS = 8,
 };
 
+#define P2P_RESOLVE_PENDING 0xFFFFFFFFUL
+
 enum
 {
 	_broker_idle,
+	_broker_resolving,
 	_broker_connecting,
 	_broker_awaiting_acknowledgement,
 	_broker_ready,
@@ -469,9 +472,26 @@ static void broker_connect(struct broker *broker)
 
 	if (!broker->looked_up || !broker->address || broker->failures >= 2)
 	{
-		/* may wait for DNS; only at the start, or after failing (twice: the
-		broker may have moved) */
-		broker->address = p2p_resolve(broker->host);
+		/* resolved asynchronously off the p2p thread; only at the start, or
+		after failing (twice: the broker may have moved) */
+		unsigned long resolved = p2p_resolve(broker->host);
+
+		if (resolved == P2P_RESOLVE_PENDING)
+		{
+			if (broker->state != _broker_resolving)
+			{
+				broker->state = _broker_resolving;
+				broker->state_time = p2p_now();
+			}
+			else if (elapsed(broker->state_time, CONNECT_TIMEOUT))
+			{
+				if (!broker->failures)
+					platform_log("Internet play: cannot look up the signalling broker %s", broker->host);
+				broker_close(broker, 1);
+			}
+			return;
+		}
+		broker->address = resolved;
 		broker->looked_up = 1;
 		if (!broker->address)
 		{
@@ -1159,6 +1179,9 @@ void p2p_signal_update(const int *read, int read_count, const int *write, int wr
 			if (elapsed(broker->state_time, (unsigned long)retry))
 				broker_connect(broker);
 			break;
+		case _broker_resolving:
+			broker_connect(broker);
+			break;
 		case _broker_connecting:
 			if (list_holds(write, write_count, broker->socket))
 				broker_connected(broker);
@@ -1170,7 +1193,7 @@ void p2p_signal_update(const int *read, int read_count, const int *write, int wr
 				broker_close(broker, 1);
 			break;
 		}
-		if (broker->socket < 0 || broker->state == _broker_connecting)
+		if (broker->socket < 0 || broker->state == _broker_connecting || broker->state == _broker_resolving)
 			continue;
 		if (list_holds(write, write_count, broker->socket))
 			broker_flush(broker);
@@ -1220,6 +1243,8 @@ void p2p_signal_reconnect(void)
 			continue;
 		broker_close(broker, 0);
 		broker->failures = 0;
+		broker->looked_up = 0;
+		broker->address = 0;
 		/* (again at once) */
 		broker->state_time = p2p_now() - RETRY_INTERVAL;
 	}
