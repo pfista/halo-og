@@ -108,6 +108,16 @@ directory returns HTTP 503. Public reads do not expose lease credentials.
 
 ## Test and deploy
 
+Deploy from GitHub Actions via the manual **Deploy game directory** workflow
+(`.github/workflows/deploy-game-directory.yml`, e.g.
+`gh workflow run deploy-game-directory.yml --repo pfista/halo-og`), which runs
+`npm test`, deploys `worker.mjs` from `main` using the repository's
+`CLOUDFLARE_WORKERS_API_TOKEN` Actions secret, and verifies
+`https://games.oghalo.com/health`. Pass `-f check_only=true` to verify access
+and Durable Object bindings without publishing.
+
+For local checks and deploys:
+
 ```sh
 npm ci --ignore-scripts
 npm test
@@ -119,8 +129,9 @@ python3 smoke.py
 Tests run the real Workers runtime using pinned Miniflare, including a complete
 90-second lease expiry and expired rows held until their scheduled alarm, proving
 that reads hide them without deleting them and that expired leases cannot be
-renewed. Deployment reads `CLOUDFLARE_WORKERS_API_TOKEN` from an
-existing approved 1Password environment mount without echoing or copying it.
+renewed. Deployment reads `CLOUDFLARE_WORKERS_API_TOKEN` from the environment
+(GitHub Actions secret) or an existing approved 1Password environment mount
+without echoing or copying it.
 The R2 credential is separate. Account, domain, and service settings are in
 `wrangler.jsonc`; the running service has no deployment credential or app secret.
 

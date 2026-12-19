@@ -8,16 +8,18 @@ packages (tools/desktop_update_records.py). `build` and `publish` are the
 separate Developer ID and notarization route.
 
 Hosting and the public update key are non-secret checked-in configuration. The
-private update key stays in 1Password, which hands it straight to Sparkle's
-signer. Publishing uses the map publisher's R2 account, bucket and credential
-route: a Cloudflare token from the environment, a 1Password-mounted credential
-file, or a hidden prompt. The token stays in memory and is never written or
-logged.
+private update key comes from 1Password, the login Keychain, or the
+`HALO_SPARKLE_PRIVATE_KEY` environment variable (in GitHub Actions), and is
+handed straight to Sparkle's signer on standard input. Publishing uses the map
+publisher's R2 account, bucket and credential route: a Cloudflare token from
+the environment, a 1Password-mounted credential file, or a hidden prompt. The
+token stays in memory and is never written or logged.
 """
 import argparse
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -46,6 +48,7 @@ REPOSITORY = "pfista/halo-og"
 RELEASE_DMG = "Halo-OG-macos-arm64.dmg"
 # The 1Password document holding the private update key, found by its title.
 KEY_DOCUMENT = "Halo OG Sparkle update signing key (private)"
+SIGNING_KEY_ENV = "HALO_SPARKLE_PRIVATE_KEY"
 ACCOUNT = "local.halo.ce-universal"
 # Keep the established Sparkle signing-key account when the app's bundle ID
 # changes, so existing feed signatures and public update keys remain valid.
@@ -257,12 +260,24 @@ def release_app(dmg, settings, version):
             run("hdiutil", "detach", mount, capture=True)
 
 
-def sign(dmg, keychain=False):
+def sign(dmg, keychain=False, env_key=False):
     """Sparkle's Ed25519 signature of a file, made with Halo's private update key."""
+    if keychain and env_key:
+        raise RuntimeError("Choose either the Keychain update key or the environment update key, not both")
     signer = [str(SPARKLE / "bin/sign_update"), "-p"]
     if keychain:
         return subprocess.run([*signer, "--account", ACCOUNT, str(dmg)], check=True, text=True,
                               stdout=subprocess.PIPE).stdout.strip()
+    if env_key:
+        secret = os.environ.get(SIGNING_KEY_ENV, "").strip()
+        if not secret:
+            raise RuntimeError(f"Set {SIGNING_KEY_ENV} to Halo's private Sparkle update key")
+        signed = subprocess.run([*signer, "--ed-key-file", "-", str(dmg)], input=secret + "\n", text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        del secret
+        if signed.returncode:
+            raise RuntimeError(f"Sparkle could not sign with the key from {SIGNING_KEY_ENV}")
+        return signed.stdout.strip()
     # 1Password writes the key to the signer's standard input. This tool never
     # holds it, and nothing writes it to disk.
     key = subprocess.Popen(["op", "document", "get", KEY_DOCUMENT], stdout=subprocess.PIPE)
@@ -390,7 +405,7 @@ def publish(args):
     print("Published and verified " + record["url"])
 
 
-def desktop_records(release, tag, settings, keychain):
+def desktop_records(release, tag, settings, keychain, env_key=False):
     """Sign an install record for each desktop package of a downloaded release."""
     provenance = json.loads((release / "provenance.json").read_text())
     published = json.loads(run("gh", "api", f"repos/{REPOSITORY}/releases/tags/{tag}", capture=True))
@@ -406,7 +421,7 @@ def desktop_records(release, tag, settings, keychain):
         record = desktop.record(platform, tag, provenance["sha"], published["created_at"], len(data), checksum)
         path = release / (platform + "-install-record.txt")
         path.write_bytes(record)
-        signature = sign(path, keychain)
+        signature = sign(path, keychain, env_key)
         require_signature(record, signature, settings["public_update_key"])
         prepared[platform] = (record, base64.b64decode(signature))
         (release / (platform + "-install-record.sig")).write_bytes(prepared[platform][1])
@@ -417,6 +432,8 @@ def publish_release(args):
     """Sign what CI built for a GitHub release and publish it to Halo's updaters."""
     if not re.fullmatch(r"v\d+\.\d+\.\d+", args.tag):
         raise RuntimeError("Use a vMAJOR.MINOR.PATCH release tag")
+    if args.keychain_key and args.env_key:
+        raise RuntimeError("Choose either --keychain-key or --env-key, not both")
     settings = config()
     storage = hosting.load_config()
     origin = storage["public_base_url"]
@@ -439,7 +456,7 @@ def publish_release(args):
     entry = release_app(dmg, settings, args.tag[1:])
     require_newer_than_feed(entry["build"], fetch_public(settings["feed_url"]))
     setup_sparkle()
-    signature = sign(dmg, args.keychain_key)
+    signature = sign(dmg, args.keychain_key, args.env_key)
     require_signature(data, signature, settings["public_update_key"])
     filename = "Halo-OG-" + entry["version"] + ".dmg"
     record = {**entry, "tag": args.tag, "filename": filename, "size": len(data), "sha256": checksum,
@@ -452,7 +469,7 @@ def publish_release(args):
     (release / "release.json").write_text(json.dumps(record, indent=2) + "\n")
     (release / "appcast.xml").write_bytes(feed_bytes)
     # Everything is signed and verified before anything is uploaded.
-    records = desktop_records(release, args.tag, settings, args.keychain_key)
+    records = desktop_records(release, args.tag, settings, args.keychain_key, args.env_key)
     if args.dry_run:
         print("Signed and verified; nothing was uploaded. Prepared in " + str(release))
         return
@@ -488,6 +505,8 @@ def main():
     released.add_argument("tag", help="Published release tag, such as v0.6.0")
     released.add_argument("--keychain-key", action="store_true",
                           help="Sign with the login Keychain's copy of the update key instead of 1Password's")
+    released.add_argument("--env-key", action="store_true",
+                          help=f"Sign with Halo's private update key from {SIGNING_KEY_ENV} instead of 1Password's")
     released.add_argument("--dry-run", action="store_true", help="Sign and verify without uploading anything")
     for command in (publisher, released):
         command.add_argument("--credential-file", type=Path,

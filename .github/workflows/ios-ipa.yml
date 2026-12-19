@@ -13,6 +13,8 @@ on:
       - '**.md'
       - 'services/game-directory/**'
       - '.github/workflows/game-directory.yml'
+      - '.github/workflows/deploy-game-directory.yml'
+      - '.github/workflows/publish-updates.yml'
   pull_request:
     paths:
       - 'source/**'

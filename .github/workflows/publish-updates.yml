@@ -1,0 +1,93 @@
+name: Publish signed client updates
+
+# Signs a published GitHub release's Mac DMG and Windows/Linux install records
+# with Halo's Ed25519 update key and publishes them to dl.oghalo.com (Cloudflare
+# R2), advancing the Sparkle appcast last.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published vMAJOR.MINOR.PATCH GitHub release tag, for example v0.7.2'
+        required: true
+        type: string
+      dry_run:
+        description: 'Audit, sign, and verify packages without uploading to Cloudflare R2'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-updates
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' &&
+      github.repository == 'pfista/halo-og' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: build/macos/downloads
+          key: sparkle-downloads-${{ hashFiles('port/macos/dependencies.json', 'tools/macos_sparkle.py') }}
+      - name: Test release signing and publication guards
+        run: python3 -m unittest tools.test_macos_release_publish tools.test_desktop_update_records tools.test_release_discovery
+      - name: Check signing and R2 secrets
+        env:
+          HALO_SPARKLE_PRIVATE_KEY: ${{ secrets.HALO_SPARKLE_PRIVATE_KEY }}
+          CLOUDFLARE_R2_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_API_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ -z "$HALO_SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::Add the HALO_SPARKLE_PRIVATE_KEY Actions secret to pfista/halo-og before signing updates."
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ] && [ -z "$CLOUDFLARE_R2_API_TOKEN" ]; then
+            echo "::error::Add the CLOUDFLARE_R2_API_TOKEN Actions secret to pfista/halo-og before uploading updates to R2."
+            exit 1
+          fi
+      - name: Audit, sign, and publish release updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HALO_SPARKLE_PRIVATE_KEY: ${{ secrets.HALO_SPARKLE_PRIVATE_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_API_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 tools/macos_release.py publish-release "$RELEASE_TAG" --env-key --dry-run
+          else
+            python3 tools/macos_release.py publish-release "$RELEASE_TAG" --env-key
+          fi
+      - name: Verify R2 token access (read-only dry-run check)
+        if: ${{ inputs.dry_run }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_R2_API_TOKEN is unset; skipping read-only R2 check."
+            exit 0
+          fi
+          python3 - <<'PY'
+          from tools import publish_map_catalog as hosting
+          storage = hosting.load_config()
+          token = hosting.load_token()
+          http = hosting.HTTPS()
+          access, secret = hosting.derive_s3_credentials(token, storage, http)
+          del token
+          response = hosting.R2(storage, access, secret, http).request("HEAD", "updates/mac/testing/appcast.xml")
+          if response.status not in (200, 404):
+              raise SystemExit(f"R2 bucket read check failed (HTTP {response.status})")
+          print(f"Verified active Cloudflare R2 token against bucket {storage['bucket']!r} (HEAD HTTP {response.status})")
+          PY

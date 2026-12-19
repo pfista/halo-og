@@ -1,6 +1,7 @@
-"""Deploy only the Halo OG directory, using an approved 1Password mount."""
+"""Deploy only the Halo OG directory, using a Cloudflare API token."""
 import argparse
 import json
+import os
 from pathlib import Path
 import secrets
 import urllib.error
@@ -12,18 +13,26 @@ CONFIG = json.loads((ROOT / "wrangler.jsonc").read_text())
 HOSTNAME = "games.oghalo.com"
 
 
-def load_token(path):
-    for line in Path(path).read_text().splitlines():
-        if line.startswith("CLOUDFLARE_WORKERS_API_TOKEN="):
-            token = line.split("=", 1)[1].strip().strip("\"'")
-            if token:
-                return token
-    raise SystemExit("CLOUDFLARE_WORKERS_API_TOKEN is missing from the approved mount")
+def load_token(path=None):
+    if path:
+        for line in Path(path).read_text().splitlines():
+            if line.startswith("CLOUDFLARE_WORKERS_API_TOKEN="):
+                token = line.split("=", 1)[1].strip().strip("\"'")
+                if token:
+                    return token
+        raise SystemExit("CLOUDFLARE_WORKERS_API_TOKEN is missing from the approved mount")
+    token = (os.environ.get("CLOUDFLARE_WORKERS_API_TOKEN") or os.environ.get("CLOUDFLARE_API_TOKEN") or "").strip().strip("\"'")
+    if not token:
+        raise SystemExit("Provide --env-file or set CLOUDFLARE_WORKERS_API_TOKEN")
+    return token
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env-file", required=True, help="Existing approved 1Password mount")
+    parser.add_argument(
+        "--env-file",
+        help="Existing approved 1Password mount (optional when CLOUDFLARE_WORKERS_API_TOKEN is set)",
+    )
     parser.add_argument("--check", action="store_true", help="Check access without deploying")
     args = parser.parse_args()
     token = load_token(args.env_file)

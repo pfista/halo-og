@@ -32,6 +32,8 @@ on:
       - "**.md"
       - "services/game-directory/**"
       - ".github/workflows/game-directory.yml"
+      - ".github/workflows/deploy-game-directory.yml"
+      - ".github/workflows/publish-updates.yml"
   workflow_dispatch:
 
 concurrency:

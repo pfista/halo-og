@@ -1,14 +1,19 @@
 """Publishing a Mac update must never replace an archive or advance the feed early."""
 import base64
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.ed25519_verify import verify
 from tools.macos_build import BUNDLE_ID, update_configuration
-from tools.macos_release import (CONFIG, appcast, feed_entry, object_key, require_newer_than_feed,
-                                 require_signature, upload)
+from tools.macos_release import (CONFIG, SIGNING_KEY_ENV, SPARKLE, appcast, feed_entry, object_key,
+                                 require_newer_than_feed, require_signature, sign, upload)
 from tools import publish_map_catalog as hosting
 
 ORIGIN = "https://dl.oghalo.com/"
@@ -167,6 +172,78 @@ class CheckedInConfigurationTests(unittest.TestCase):
         object_key(settings["feed_url"], origin)
         object_key(settings["download_base_url"] + "/mac/1/Halo-OG-0.0.0.dmg", origin)
         self.assertEqual(update_configuration(settings)["SUFeedURL"], settings["feed_url"])
+
+
+class EnvironmentSigningTests(unittest.TestCase):
+    def test_env_key_pipes_secret_to_sparkle_stdin_without_op(self):
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return subprocess.CompletedProcess(cmd, 0, stdout="c2lnbmF0dXJl\n", stderr="")
+
+        with patch.dict(os.environ, {SIGNING_KEY_ENV: "  dGVzdC1wcml2YXRlLWtleQ==  "}, clear=False), \
+                patch("tools.macos_release.subprocess.run", side_effect=fake_run), \
+                patch("tools.macos_release.subprocess.Popen") as popen:
+            result = sign(Path("Halo-OG.dmg"), env_key=True)
+        self.assertEqual(result, "c2lnbmF0dXJl")
+        popen.assert_not_called()
+        self.assertEqual(captured["cmd"][-3:], ["--ed-key-file", "-", "Halo-OG.dmg"])
+        self.assertEqual(captured["kwargs"]["input"], "dGVzdC1wcml2YXRlLWtleQ==\n")
+        self.assertEqual(captured["kwargs"]["stderr"], subprocess.PIPE)
+
+    def test_env_key_requires_secret_and_rejects_conflict_with_keychain(self):
+        with patch.dict(os.environ, {SIGNING_KEY_ENV: ""}, clear=False):
+            with self.assertRaisesRegex(RuntimeError, SIGNING_KEY_ENV):
+                sign(Path("Halo-OG.dmg"), env_key=True)
+        with self.assertRaisesRegex(RuntimeError, "not both"):
+            sign(Path("Halo-OG.dmg"), keychain=True, env_key=True)
+
+    def test_env_key_failure_does_not_leak_secret_or_stderr(self):
+        secret = "SUPER_SECRET_KEY_MATERIAL"
+        with patch.dict(os.environ, {SIGNING_KEY_ENV: secret}, clear=False), \
+                patch("tools.macos_release.subprocess.run",
+                      return_value=subprocess.CompletedProcess([], 1, stdout="", stderr=secret)):
+            with self.assertRaises(RuntimeError) as raised:
+                sign(Path("Halo-OG.dmg"), env_key=True)
+        self.assertNotIn(secret, str(raised.exception))
+
+    @unittest.skipUnless((SPARKLE / "bin/sign_update").is_file(), "Sparkle sign_update binary not present")
+    def test_real_sparkle_env_key_round_trip(self):
+        seed = bytes.fromhex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")
+        pub = bytes.fromhex("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025")
+        msg = bytes.fromhex("af82")
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "payload.bin"
+            payload.write_bytes(msg)
+            with patch.dict(os.environ, {SIGNING_KEY_ENV: base64.b64encode(seed).decode()}, clear=False):
+                signature = sign(payload, env_key=True)
+        require_signature(msg, signature, base64.b64encode(pub).decode())
+
+
+class DirectoryDeployTokenTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        deploy_path = Path(CONFIG).resolve().parents[2] / "services/game-directory/deploy.py"
+        spec = importlib.util.spec_from_file_location("halo_game_directory_deploy", deploy_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.deploy = module
+
+    def test_loads_token_from_environment_or_env_file(self):
+        with patch.dict(os.environ, {"CLOUDFLARE_WORKERS_API_TOKEN": "tok-workers-123"}, clear=True):
+            self.assertEqual(self.deploy.load_token(), "tok-workers-123")
+        with patch.dict(os.environ, {"CLOUDFLARE_API_TOKEN": "tok-cf-456"}, clear=True):
+            self.assertEqual(self.deploy.load_token(), "tok-cf-456")
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(SystemExit):
+                self.deploy.load_token()
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory) / "creds.env"
+            env_file.write_text("OTHER=1\nCLOUDFLARE_WORKERS_API_TOKEN='tok-file-789'\n")
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(self.deploy.load_token(str(env_file)), "tok-file-789")
 
 
 if __name__ == "__main__":

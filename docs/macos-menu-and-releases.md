@@ -307,7 +307,16 @@ The same command signs and publishes the
 [Windows and Linux install records](client-updates.md#windows-and-linux-in-place-installation).
 The feed offers the same DMG as the GitHub release. After the
 [testing prerelease](#manual-testing-prerelease) for a tag is published, and
-with the user's explicit instruction to release it:
+with the user's explicit instruction to release it, dispatch the GitHub Actions
+workflow (`.github/workflows/publish-updates.yml`), which uses the repository's
+`HALO_SPARKLE_PRIVATE_KEY` and `CLOUDFLARE_R2_API_TOKEN` Actions secrets:
+
+```sh
+gh workflow run publish-updates.yml --repo pfista/halo-og -f tag=v0.7.2 -f dry_run=true
+gh workflow run publish-updates.yml --repo pfista/halo-og -f tag=v0.7.2
+```
+
+For a local run with the authenticated GitHub CLI and `op`:
 
 ```sh
 python3 tools/macos_release.py publish-release v0.6.0 --dry-run
@@ -315,7 +324,8 @@ python3 tools/macos_release.py publish-release v0.6.0 \
   --credential-file /path/to/approved/1password-mount.env
 ```
 
-`publish-release` needs the authenticated GitHub CLI and `op`. It:
+`publish-release` runs the same audit, signing and upload sequence in both
+places. It:
 
 1. Downloads the Mac DMG, the Windows and Linux ZIPs, `SHA256SUMS` and
    `provenance.json` from the published release and checks each package against

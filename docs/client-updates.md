@@ -82,16 +82,17 @@ and direct platform links. The proposed publication sequence is:
    Clients poll that feed and offer the verified update. Installation waits for
    a clean game exit and respects the player's update choice.
 
-Releases already follow this order, with the signing step run locally instead
-of in Actions. CI builds every package, and the [release tool](../tools/macos_release.py)'s
-`publish-release` signs them with the update key from 1Password: the Mac DMG
+Releases already follow this order, either from GitHub Actions
+([`publish-updates.yml`](../.github/workflows/publish-updates.yml)) or locally.
+CI builds every package, and the [release tool](../tools/macos_release.py)'s
+`publish-release` signs them with Halo's Ed25519 update key: the Mac DMG
 for Sparkle, and an install record for each of the Windows and Linux packages.
 Everything is signed and verified before anything is uploaded. It publishes the
 immutable records and the versioned DMG without replacing anything that
 differs, verifies the public downloads, then publishes and verifies the Mac
-appcast last, through the map publisher's R2 credential route. Moving that step
-into Actions would mean storing the private update key and the Cloudflare token
-as Actions secrets.
+appcast last, through the map publisher's R2 credential route. In GitHub
+Actions, `publish-updates.yml` runs `publish-release --env-key` using the
+`HALO_SPARKLE_PRIVATE_KEY` and `CLOUDFLARE_R2_API_TOKEN` repository secrets.
 
 Keep non-secret feed URLs, public verification keys, bucket names, and platform
 requirements in checked-in configuration. Mac's
