@@ -657,7 +657,11 @@ int halo_video_fullscreen_set(int enabled)
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
 	return platform_window && host_sdl_video_fullscreen((unsigned int)platform_window, enabled != 0);
 #elif !defined(HALO_ANDROID)
-	return platform_window && SDL_SetWindowFullscreen(platform_window, enabled != 0);
+	if (!platform_window || !SDL_SetWindowFullscreen(platform_window, enabled != 0))
+		return 0;
+	if (!config_boolean("debug.hidden_window"))
+		SDL_SyncWindow(platform_window);
+	return 1;
 #else
 	return enabled != 0;
 #endif
@@ -802,6 +806,10 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 		platform_log("SDL_CreateWindow failed: %s", SDL_GetError());
 		return FALSE;
 	}
+#ifndef HALO_ANDROID
+	if (!config_boolean("debug.hidden_window"))
+		SDL_SyncWindow(platform_window);
+#endif
 	platform_directory_foreground_update();
 #if !defined(HALO_MACOS_NATIVE_METAL)
 	platform_gl_context = SDL_GL_CreateContext(platform_window);
@@ -841,7 +849,11 @@ BOOL platform_video_initialize(unsigned long width, unsigned long height)
 
 void platform_video_drawable_size(int *width, int *height)
 {
-	SDL_GetWindowSizeInPixels(platform_window, width, height);
+	if (!platform_window || !SDL_GetWindowSizeInPixels(platform_window, width, height))
+	{
+		if (width) *width = 0;
+		if (height) *height = 0;
+	}
 }
 
 #if defined(HALO_MACOS_NATIVE_METAL)
@@ -1608,7 +1620,11 @@ BOOL platform_ui_pointer_read(struct platform_ui_pointer *pointer)
 
 void platform_video_window_size(int *width, int *height)
 {
-	SDL_GetWindowSize(platform_window, width, height);
+	if (!platform_window || !SDL_GetWindowSize(platform_window, width, height))
+	{
+		if (width) *width = 0;
+		if (height) *height = 0;
+	}
 }
 
 #endif

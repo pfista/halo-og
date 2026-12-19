@@ -1582,6 +1582,8 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 		device.viewport.Width = width;
 		device.viewport.Height = height;
 		device.viewport.MaxZ = 1.0f;
+		device.presentation.BackBufferWidth = (UINT)width;
+		device.presentation.BackBufferHeight = (UINT)height;
 		device.next_vertex_shader_id = 1;
 		D3D__RenderState[D3DRS_ZENABLE] = TRUE;
 		D3D__RenderState[D3DRS_ZWRITEENABLE] = TRUE;
@@ -1610,12 +1612,12 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 			D3D__TextureState[index][D3DTSS_MAXANISOTROPY] = 1;
 		}
 		viewport_update_constants();
+		device.created = TRUE;
 
 		if (!config_boolean("debug.null_renderer") && platform_video_initialize(width, height))
 			gl_initialize();
 		else
 			platform_log("Direct3D: running without a window (nothing is displayed)");
-		device.created = TRUE;
 	}
 	*returned_device = device_pointer();
 	return S_OK;
@@ -1689,7 +1691,11 @@ long halo_screen_commit(void)
 	float scale[2];
 
 	if (!screen_width)
-		return halo_screen_width();
+	{
+		halo_screen_width();
+		if (!screen_width)
+			return 0;
+	}
 	screen_mode_choose(&width, scale);
 	if (width != screen_width || scale[0] != screen_scale[0] || scale[1] != screen_scale[1])
 	{
@@ -1699,15 +1705,20 @@ long halo_screen_commit(void)
 		screen_width = width;
 		screen_scale[0] = scale[0];
 		screen_scale[1] = scale[1];
-#ifndef HALO_ANDROID
-		if (device.created)
-		{
-			device.presentation.BackBufferWidth = (UINT)width;
-			d3d8_surface_resize(&device.back_buffer, D3DFMT_LIN_A8R8G8B8, (unsigned long)width, SCREEN_HEIGHT);
-			d3d8_surface_resize(&device.depth_buffer, D3DFMT_LIN_D24S8, (unsigned long)width, SCREEN_HEIGHT);
-		}
-#endif
 	}
+#ifndef HALO_ANDROID
+	if (device.created && device.presentation.BackBufferWidth != (UINT)screen_width)
+	{
+		device.presentation.BackBufferWidth = (UINT)screen_width;
+		d3d8_surface_resize(&device.back_buffer, D3DFMT_LIN_A8R8G8B8, (unsigned long)screen_width, SCREEN_HEIGHT);
+		d3d8_surface_resize(&device.depth_buffer, D3DFMT_LIN_D24S8, (unsigned long)screen_width, SCREEN_HEIGHT);
+		if (device.render_target == &device.back_buffer)
+		{
+			device.viewport.Width = (DWORD)screen_width;
+			viewport_update_constants();
+		}
+	}
+#endif
 	return screen_width;
 }
 
