@@ -243,11 +243,26 @@ static void keyboard_gamepad(const struct platform_input_state *input, XINPUT_GA
 	if (HELD(move_back)) y--;
 	if (x || y)
 	{
-		/* full deflection, diagonals on the unit circle */
-		float length = (x && y) ? 0.70710678f : 1.0f;
+		if (HELD(crouch))
+		{
+			/* Crouched keyboard movement must stay below player_control.c's 0.98
+			 * grounded crouch cutoff after input_xbox.c's 9000 dead zone and
+			 * input_abstraction.c's square-projection scale (sqrt(2) on diagonals).
+			 * Target 0.97 throttle magnitude on both cardinals and diagonals. */
+			float axis = (x && y) ? (0.97f * 0.5f) : 0.97f;
+			SHORT magnitude = (SHORT)(9000 + axis * (32767 - 9000));
 
-		pad->sThumbLX = (SHORT)(x * 32767 * length);
-		pad->sThumbLY = (SHORT)(y * 32767 * length);
+			pad->sThumbLX = (SHORT)(x * magnitude);
+			pad->sThumbLY = (SHORT)(y * magnitude);
+		}
+		else
+		{
+			/* full deflection, diagonals on the unit circle */
+			float length = (x && y) ? 0.70710678f : 1.0f;
+
+			pad->sThumbLX = (SHORT)(x * 32767 * length);
+			pad->sThumbLY = (SHORT)(y * 32767 * length);
+		}
 	}
 
 	if (HELD(dpad_up)) pad->wButtons |= XINPUT_GAMEPAD_DPAD_UP;
