@@ -15,9 +15,58 @@
 #include <unistd.h>
 #define PAGE HALO_MACOS_PAGE
 #define PAGES (UINT64_C(0x100000000) / PAGE)
-static unsigned char used[PAGES], watched[PAGES];
+static unsigned char used[PAGES], watched[PAGES], watch_writable[PAGES];
 static uint32_t generation[PAGES];
 static uint32_t serial = 1;
+static uint64_t stale_fault_tag[64];
+enum {
+    WATCH_UNWATCHED = 0,
+    WATCH_PROTECTED = 1,
+    WATCH_UNPROTECTING = 2,
+    WATCH_PROTECTING = 3,
+    WATCH_CANCELLED = 4,
+};
+static inline void watch_pause(void) {
+#if defined(__aarch64__)
+    __asm__ volatile("yield" ::: "memory");
+#elif defined(__x86_64__)
+    __asm__ volatile("pause" ::: "memory");
+#else
+    __asm__ volatile("" ::: "memory");
+#endif
+}
+static int unprotect_page(uint32_t index) {
+    int handled = 0;
+    for (;;) {
+        unsigned char state = __atomic_load_n(watched + index, __ATOMIC_ACQUIRE);
+        if (state == WATCH_UNWATCHED)
+            return handled;
+        if (state == WATCH_PROTECTED) {
+            if (__atomic_compare_exchange_n(watched + index, &state, WATCH_UNPROTECTING, 0,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                mprotect(guest_pointer((uint64_t)index * PAGE), PAGE, PROT_READ | PROT_WRITE);
+                __atomic_store_n(watch_writable + index, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(generation + index,
+                                 __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
+                                 __ATOMIC_RELEASE);
+                __atomic_store_n(watched + index, WATCH_UNWATCHED, __ATOMIC_RELEASE);
+                return 1;
+            }
+            continue;
+        }
+        if (state == WATCH_PROTECTING) {
+            __atomic_compare_exchange_n(watched + index, &state, WATCH_CANCELLED, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+            handled = 1;
+            watch_pause();
+            continue;
+        }
+        /* WATCH_UNPROTECTING or WATCH_CANCELLED: wait for the owning thread
+         * to finish mprotect(RW), bump generation, and clear watched[index]. */
+        handled = 1;
+        watch_pause();
+    }
+}
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 static int initialized;
 #ifdef HALO_IOS
@@ -53,6 +102,10 @@ static int xbox_protect(uint32_t address, size_t size, int protection, int fresh
     for (size_t i = native_first; i < native_end; i += 4) {
         int combined = xbox_protection[i] | xbox_protection[i + 1] | xbox_protection[i + 2] |
                        xbox_protection[i + 3];
+        if (!(combined & PROT_WRITE)) {
+            uint32_t page = (uint32_t)((HALO_GUEST_WINDOW_BASE + i * 4096) / PAGE);
+            __atomic_store_n(watch_writable + page, 0, __ATOMIC_RELEASE);
+        }
         if (mprotect(guest_pointer(HALO_GUEST_WINDOW_BASE + i * 4096), PAGE, combined)) {
             result = -host_linux_errno(errno);
             break;
@@ -148,10 +201,14 @@ void host_low_unmap(void *p, size_t n) {
         return;
     n = rounded(n);
     pthread_mutex_lock(&memory_lock);
+    uint32_t first = a / PAGE, count = (uint32_t)(n / PAGE);
+    for (uint32_t i = 0; i < count; i++) {
+        unprotect_page(first + i);
+        __atomic_store_n(watch_writable + first + i, 0, __ATOMIC_RELEASE);
+    }
     mprotect(p, n, PROT_NONE);
     madvise(p, n, MADV_DONTNEED);
-    memset(used + a / PAGE, 0, n / PAGE);
-    memset(watched + a / PAGE, 0, n / PAGE);
+    memset(used + first, 0, count);
     pthread_mutex_unlock(&memory_lock);
 }
 int host_low_owns(uintptr_t a, size_t n) {
@@ -188,6 +245,13 @@ long host_guest_mprotect(uint64_t a, uint64_t n, int prot) {
         return xbox_protect((uint32_t)a, n, prot, 0);
     uint32_t start = (uint32_t)a & ~(PAGE - 1);
     size_t size = rounded(a + n - start);
+    if (!(prot & PROT_WRITE)) {
+        uint32_t first = start / PAGE, count = (uint32_t)(size / PAGE);
+        for (uint32_t i = 0; i < count; i++) {
+            unprotect_page(first + i);
+            __atomic_store_n(watch_writable + first + i, 0, __ATOMIC_RELEASE);
+        }
+    }
     return mprotect(guest_pointer(start), size, prot) ? -host_linux_errno(errno) : 0;
 }
 void host_memory_watch_initialize(void) {}
@@ -195,11 +259,29 @@ void host_memory_watch_protect(uint32_t a, uint32_t n) {
     if (!n || (uint64_t)a + n > HALO_ARENA_SIZE)
         return;
     uint32_t first = a / PAGE, last = (a + n - 1) / PAGE;
-    for (uint32_t i = first; i <= last; i++)
-        if (!__atomic_load_n(watched + i, __ATOMIC_RELAXED)) {
-            __atomic_store_n(watched + i, 1, __ATOMIC_RELEASE);
-            mprotect(guest_pointer(i * PAGE), PAGE, PROT_READ);
+    for (uint32_t i = first; i <= last; i++) {
+        unsigned char expected = WATCH_UNWATCHED;
+        if (__atomic_compare_exchange_n(watched + i, &expected, WATCH_PROTECTING, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            mprotect(guest_pointer((uint64_t)i * PAGE), PAGE, PROT_READ);
+            expected = WATCH_PROTECTING;
+            if (!__atomic_compare_exchange_n(watched + i, &expected, WATCH_PROTECTED, 0,
+                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                /* A concurrent fault or prepare_write transitioned this page
+                 * to WATCH_CANCELLED while mprotect(PROT_READ) was in flight.
+                 * Restore write access before releasing waiting threads. */
+                mprotect(guest_pointer((uint64_t)i * PAGE), PAGE, PROT_READ | PROT_WRITE);
+                __atomic_store_n(watch_writable + i, 1, __ATOMIC_RELEASE);
+                __atomic_store_n(generation + i,
+                                 __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
+                                 __ATOMIC_RELEASE);
+                __atomic_store_n(watched + i, WATCH_UNWATCHED, __ATOMIC_RELEASE);
+            }
+        } else if (expected == WATCH_PROTECTING) {
+            while (__atomic_load_n(watched + i, __ATOMIC_ACQUIRE) == WATCH_PROTECTING)
+                watch_pause();
         }
+    }
 }
 uint32_t host_memory_watch_generation(uint32_t a, uint32_t n) {
     uint32_t result = 0;
@@ -217,11 +299,7 @@ void host_memory_watch_prepare_write(uint32_t a, uint32_t n) {
     if (!n || (uint64_t)a + n > HALO_ARENA_SIZE)
         return;
     for (uint32_t i = a / PAGE; i <= (a + n - 1) / PAGE; i++)
-        if (__atomic_exchange_n(watched + i, 0, __ATOMIC_ACQ_REL)) {
-            mprotect(guest_pointer(i * PAGE), PAGE, PROT_READ | PROT_WRITE);
-            __atomic_store_n(generation + i, __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
-                             __ATOMIC_RELEASE);
-        }
+        unprotect_page(i);
 }
 void host_memory_watch_forget(uint32_t a, uint32_t n) {
     if (!n || (uint64_t)a + n > HALO_ARENA_SIZE)
@@ -229,24 +307,39 @@ void host_memory_watch_forget(uint32_t a, uint32_t n) {
     /* Remapping invalidates cached data even if a previous write already
        removed the watch. Match the shared allocator's forget contract. */
     for (uint32_t i = a / PAGE; i <= (a + n - 1) / PAGE; i++) {
-        if (__atomic_exchange_n(watched + i, 0, __ATOMIC_ACQ_REL))
-            mprotect(guest_pointer(i * PAGE), PAGE, PROT_READ | PROT_WRITE);
-        __atomic_store_n(generation + i, __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
-                         __ATOMIC_RELEASE);
+        if (!unprotect_page(i))
+            __atomic_store_n(generation + i, __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
+                             __ATOMIC_RELEASE);
     }
 }
 static void fault(int signal, siginfo_t *info, void *context) {
+    ucontext_t *u = context;
     uintptr_t address = (uintptr_t)info->si_addr;
     if (host_low_owns(address, 1)) {
-        uint32_t a = (uint32_t)address, index = a / PAGE;
-        if (__atomic_exchange_n(watched + index, 0, __ATOMIC_ACQ_REL)) {
-            mprotect(guest_pointer(index * PAGE), PAGE, PROT_READ | PROT_WRITE);
-            __atomic_store_n(generation + index, __atomic_add_fetch(&serial, 1, __ATOMIC_ACQ_REL),
-                             __ATOMIC_RELEASE);
+        uint32_t a = (uint32_t)(address - HALO_MACOS_BIAS), index = a / PAGE;
+        uintptr_t tid = (uintptr_t)pthread_self();
+        size_t slot = ((tid >> 4) ^ (tid >> 12)) & 63u;
+        if (unprotect_page(index)) {
+            __atomic_store_n(&stale_fault_tag[slot], 0, __ATOMIC_RELAXED);
             return;
         }
+        /* A second thread faulting simultaneously on the same 16 KB page can
+         * enter fault() after the first thread has already completed
+         * mprotect(RW) and returned watched[index] to WATCH_UNWATCHED. Allow
+         * one retry per (thread, pc, address, generation) when the page is
+         * watch-writable; a genuinely unwritable page traps immediately again
+         * with the same tag and falls through to the crash handler. */
+        if (__atomic_load_n(watch_writable + index, __ATOMIC_ACQUIRE)) {
+            uint32_t gen = __atomic_load_n(generation + index, __ATOMIC_ACQUIRE);
+            uint64_t tag = (uint64_t)tid * UINT64_C(0x9e3779b97f4a7c15) ^
+                           (uint64_t)u->uc_mcontext->__ss.__pc * UINT64_C(0xbf58476d1ce4e5b9) ^
+                           (uint64_t)address * UINT64_C(0x94d049bb133111eb) ^ (uint64_t)gen;
+            if (!tag)
+                tag = 1;
+            if (__atomic_exchange_n(&stale_fault_tag[slot], tag, __ATOMIC_ACQ_REL) != tag)
+                return;
+        }
     }
-    ucontext_t *u = context;
     uint32_t guest_pc = (uint32_t)u->uc_mcontext->__ss.__pc;
 #ifdef HALO_IOS
     if (host_image.header) {
