@@ -96,7 +96,8 @@ def build(test, generated):
     work.mkdir(parents=True, exist_ok=True)
     for name, text in generated:
         (work / name).write_text(text)
-    executable = work / test
+    # Windows asks to elevate a program whose name contains "update", "setup" or "install".
+    executable = work / ("case.exe" if os.name == "nt" else "case")
     command = [os.environ.get("CC", "clang"), *target_flags(), "-std=gnu99", "-O2", "-Wall", "-Werror",
                "-Wno-unused-function",
                "-Wno-unused-variable", "-I", str(HARNESS / "include"), "-I", str(work),
