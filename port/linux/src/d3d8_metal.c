@@ -577,6 +577,30 @@ static volatile unsigned int flip_count;
 static unsigned long pending_flips;
 static BOOL vertical_blank_thread_started = FALSE;
 
+static void vertical_blank_advance_deadline(struct timespec *next, const struct timespec *now)
+{
+	next->tv_nsec += VERTICAL_BLANK_NANOSECONDS;
+	if (next->tv_nsec >= 1000000000L)
+	{
+		next->tv_nsec -= 1000000000L;
+		next->tv_sec++;
+	}
+	/* After system sleep, app backgrounding, or debugger pauses, next can fall
+	 * behind now. Clamp to one fresh interval ahead of now so the thread never
+	 * bursts thousands of catch-up vertical blanks in a tight spin. */
+	if (next->tv_sec < now->tv_sec ||
+		(next->tv_sec == now->tv_sec && next->tv_nsec <= now->tv_nsec))
+	{
+		*next = *now;
+		next->tv_nsec += VERTICAL_BLANK_NANOSECONDS;
+		if (next->tv_nsec >= 1000000000L)
+		{
+			next->tv_nsec -= 1000000000L;
+			next->tv_sec++;
+		}
+	}
+}
+
 static void *vertical_blank_thread(void *unused)
 {
 	struct timespec next;
@@ -586,14 +610,13 @@ static void *vertical_blank_thread(void *unused)
 	for (;;)
 	{
 		D3DCALLBACK callback;
+		struct timespec now;
 
-		next.tv_nsec += VERTICAL_BLANK_NANOSECONDS;
-		if (next.tv_nsec >= 1000000000L)
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		vertical_blank_advance_deadline(&next, &now);
+		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL) == EINTR)
 		{
-			next.tv_nsec -= 1000000000L;
-			next.tv_sec++;
 		}
-		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
 
 		pthread_mutex_lock(&vertical_blank_lock);
 		vertical_blank_count++;
@@ -754,7 +777,10 @@ static void native_initialize(void) {
     int fxaa=!strcmp(config_string("display.anti_aliasing"),"fxaa");
     gpu_vertex_decode=config_boolean("debug.metal_gpu_vertex_decode");
     geometry_cache_enabled=gpu_vertex_decode && config_boolean("debug.metal_geometry_cache");
-    async_submit=config_boolean("debug.metal_async_submit") && config_boolean("display.interpolation");
+    /* Initialize async submission capability whenever debug.metal_async_submit
+     * allows it so toggling display.interpolation on/off at runtime takes effect
+     * live. Original timing still synchronizes at Present when interpolation is off. */
+    async_submit=config_boolean("debug.metal_async_submit");
     cache_bindings=config_boolean("debug.metal_cache_bindings");
     texture_cache_enabled=config_boolean("debug.metal_texture_cache");
     uniform_cache_enabled=config_boolean("debug.metal_uniform_cache");
@@ -2775,6 +2801,7 @@ HRESULT WINAPI D3DDevice_EndVisibilityTest(DWORD index) {
 void halo_metal_visibility_checkpoint(void) {
     if (!async_submit || !device.ready || !visibility_checkpoint_pending || device.visibility_test_active) return;
     visibility_checkpoint_pending=FALSE;
+    if (!halo_interpolation_enabled()) return;
     if (transport.recording) packet_flush(NATIVE_FLUSH_VISIBILITY_READY);
 }
 HRESULT WINAPI D3DDevice_GetVisibilityTestResult(DWORD index,UINT *result,ULONGLONG *timestamp) {
