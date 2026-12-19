@@ -159,9 +159,12 @@ int main(int argc, char **argv)
         assert(discord_updates == 1 && random_calls == 1 && !p2p_take_clipboard_text());
         p2p.hosting_socket = -1; update_hosting();
         assert(directory_clears == 1 && signal_stops == 1 && !discord_secret[0]);
+        /* Re-hosting after leaving host mode must mint a fresh invite token
+        so a previously published invite cannot join a later session. */
         p2p.hosting_socket = 7; update_hosting();
-        assert(random_calls == 1 && signal_hosts == 2 && !strcmp(p2p.invite, link));
-        assert(!strcmp(discord_secret, code) && !p2p_take_clipboard_text());
+        assert(random_calls == 2 && signal_hosts == 2 && !strcmp(p2p.invite, link));
+        const char *recopied = p2p_take_clipboard_text();
+        assert(!strcmp(discord_secret, code) && recopied && !strcmp(recopied, link) && !p2p_take_clipboard_text());
     } else if (!strcmp(argv[1], "clipboard")) {
         assert(argc == 5);
         p2p.running = 1; strcpy(os_clipboard, argv[2]);

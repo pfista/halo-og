@@ -962,6 +962,101 @@ int main(void) {
             res = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_local_candidates_include_tailscale_and_secondary_lan_within_four_slots(self):
+        source = (PORT / "p2p.c").read_text(encoding="utf-8")
+        fns = "\n".join((
+            "static unsigned long network_long(unsigned long value)" + function_source(source, "network_long"),
+            block(source, "static int append_unique_candidate("),
+            block(source, "static int append_extra_interface_candidates("),
+            block(source, "int p2p_local_candidates("),
+        ))
+        harness = f'''
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "posix.h"
+#include "p2p_internal.h"
+
+static struct {{
+    unsigned short tunnel_port;
+    int upnp_forwarded;
+    struct p2p_candidate upnp_candidate;
+    int stun_count;
+    struct {{
+        int has_mapped;
+        struct p2p_candidate mapped;
+    }} stun[4];
+}} p2p;
+
+static unsigned long mock_primary_lan;
+static const char *mock_interfaces = "";
+
+posix_ulong posix_local_ipv4_address(void) {{ return (posix_ulong)mock_primary_lan; }}
+int posix_ipv4_interfaces_text(char *text, int size)
+{{
+    if (!mock_interfaces || !*mock_interfaces) {{
+        if (size > 0) text[0] = 0;
+        return 0;
+    }}
+    snprintf(text, (size_t)size, "%s", mock_interfaces);
+    return 1;
+}}
+
+{fns}
+
+static unsigned long ip(unsigned a, unsigned b, unsigned c, unsigned d)
+{{
+    return network_long((a << 24) | (b << 16) | (c << 8) | d);
+}}
+
+int main(void)
+{{
+    struct p2p_candidate out[P2P_MAXIMUM_CANDIDATES];
+    int n;
+
+    memset(&p2p, 0, sizeof(p2p));
+    p2p.tunnel_port = 53125;
+    mock_primary_lan = ip(192, 168, 4, 23);
+    p2p.stun_count = 1;
+    p2p.stun[0].has_mapped = 1;
+    p2p.stun[0].mapped.address = ip(203, 0, 113, 7);
+    p2p.stun[0].mapped.port = 53125;
+
+    /* Primary LAN + STUN + Tailscale (100.64/10) + secondary LAN; skips down,
+       169.254 link-local, loopback, and non-Tailscale p2p interfaces. */
+    mock_interfaces =
+        "en0 192.168.4.23, en5 169.254.10.2, utun9 10.99.0.2 (point to point), "
+        "utun24 100.111.112.25 (point to point), en1 10.0.1.5, en2 10.0.2.9 (down)";
+    n = p2p_local_candidates(out, P2P_MAXIMUM_CANDIDATES);
+    assert(n == 4);
+    assert(out[0].address == ip(192, 168, 4, 23));   /* primary LAN first */
+    assert(out[1].address == ip(203, 0, 113, 7));    /* public STUN guaranteed */
+    assert(out[2].address == ip(10, 0, 1, 5));       /* secondary broadcast LAN */
+    assert(out[3].address == ip(100, 111, 112, 25)); /* Tailscale 100.64/10 */
+
+    /* When there is no secondary LAN, Tailscale fills slot 2 cleanly. */
+    mock_interfaces = "en0 192.168.4.23, utun24 100.111.112.25 (point to point)";
+    n = p2p_local_candidates(out, P2P_MAXIMUM_CANDIDATES);
+    assert(n == 3);
+    assert(out[0].address == ip(192, 168, 4, 23));
+    assert(out[1].address == ip(203, 0, 113, 7));
+    assert(out[2].address == ip(100, 111, 112, 25));
+
+    /* Never exceeds maximum_count even with many interfaces. */
+    mock_interfaces =
+        "en0 192.168.4.23, en1 10.0.1.5, en2 10.0.2.5, en3 10.0.3.5, "
+        "utun24 100.111.112.25 (point to point)";
+    n = p2p_local_candidates(out, P2P_MAXIMUM_CANDIDATES);
+    assert(n == P2P_MAXIMUM_CANDIDATES);
+    assert(out[0].address == ip(192, 168, 4, 23));
+    assert(out[1].address == ip(203, 0, 113, 7));
+    return 0;
+}}
+'''
+        with tempfile.TemporaryDirectory(prefix="halo-local-candidates-") as folder:
+            res = compile_and_run(folder, "local_candidates", harness)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

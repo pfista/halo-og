@@ -1084,6 +1084,12 @@ static const char *send_error_text(int error)
 	switch (error)
 	{
 	case WSAEHOSTUNREACH: return "no route to it";
+	case WSAEHOSTDOWN:
+#ifdef HALO_MACOS
+		return "host unreachable (check Local Network permission or Wi-Fi isolation)";
+#else
+		return "host is unreachable";
+#endif
 	case WSAENETUNREACH: return "its network cannot be reached";
 	case WSAENETDOWN: return "the network is down";
 	case WSAEACCES: return "the system does not allow it";
@@ -1727,35 +1733,106 @@ static void stun_received(const unsigned char *packet, int size, const struct so
 	}
 }
 
+static int append_unique_candidate(struct p2p_candidate *candidates, int count, int maximum_count,
+	unsigned long address, unsigned short port)
+{
+	int known;
+
+	if (!address || count >= maximum_count)
+		return count;
+	for (known = 0; known < count; known++)
+	{
+		if (candidates[known].address == address && candidates[known].port == port)
+			return count;
+	}
+	candidates[count].address = address;
+	candidates[count].port = port;
+	return count + 1;
+}
+
+/* Fill any unused candidate slots (within P2P_MAXIMUM_CANDIDATES) with other
+active local interfaces from posix_ipv4_interfaces_text(): secondary broadcast
+LAN addresses first, then Tailscale / RFC 6598 (100.64.0.0/10) overlay VPN
+addresses. Primary LAN, UPnP and STUN candidates are already placed first. */
+static int append_extra_interface_candidates(struct p2p_candidate *candidates, int count,
+	int maximum_count, unsigned short port)
+{
+	char interfaces[512];
+	int pass;
+
+	if (count >= maximum_count || posix_ipv4_interfaces_text(interfaces, sizeof(interfaces)) <= 0)
+		return count;
+	/* Pass 0: secondary UP broadcast LAN addresses; Pass 1: UP Tailscale / CGNAT (100.64.0.0/10). */
+	for (pass = 0; pass < 2 && count < maximum_count; pass++)
+	{
+		const char *cursor = interfaces;
+
+		while (*cursor && count < maximum_count)
+		{
+			const char *entry_end = strchr(cursor, ',');
+			size_t entry_len = entry_end ? (size_t)(entry_end - cursor) : strlen(cursor);
+			char entry[128];
+			char *space;
+			unsigned int a, b, c, d;
+			unsigned long host_ip;
+			int is_down, is_p2p, is_tailscale;
+
+			while (entry_len > 0 && *cursor == ' ')
+			{
+				cursor++;
+				entry_len--;
+			}
+			if (entry_len > 0 && entry_len < sizeof(entry))
+			{
+				memcpy(entry, cursor, entry_len);
+				entry[entry_len] = 0;
+				is_down = strstr(entry, "(down)") != NULL;
+				is_p2p = strstr(entry, "(point to point)") != NULL;
+				space = strchr(entry, ' ');
+				if (!is_down && space &&
+					sscanf(space + 1, "%u.%u.%u.%u", &a, &b, &c, &d) == 4 &&
+					a <= 255 && b <= 255 && c <= 255 && d <= 255)
+				{
+					host_ip = ((unsigned long)a << 24) | ((unsigned long)b << 16) |
+						((unsigned long)c << 8) | (unsigned long)d;
+					is_tailscale = (host_ip & 0xFFC00000UL) == 0x64400000UL;
+					if (host_ip != 0 && (host_ip >> 24) != 127 && (host_ip >> 16) != 0xA9FE)
+					{
+						if ((pass == 0 && !is_p2p) || (pass == 1 && is_tailscale))
+						{
+							count = append_unique_candidate(candidates, count, maximum_count,
+								network_long(host_ip), port);
+						}
+					}
+				}
+			}
+			if (!entry_end)
+				break;
+			cursor = entry_end + 1;
+		}
+	}
+	return count;
+}
+
 int p2p_local_candidates(struct p2p_candidate *candidates, int maximum_count)
 {
 	unsigned long lan = posix_local_ipv4_address();
 	int count = 0;
 	int index;
 
-	if (lan && count < maximum_count)
-	{
-		candidates[count].address = lan;
-		candidates[count++].port = p2p.tunnel_port;
-	}
+	count = append_unique_candidate(candidates, count, maximum_count, lan, p2p.tunnel_port);
 	/* (the port the router forwards here, UPnP) */
-	if (p2p.upnp_forwarded && count < maximum_count)
-		candidates[count++] = p2p.upnp_candidate;
+	if (p2p.upnp_forwarded)
+		count = append_unique_candidate(candidates, count, maximum_count,
+			p2p.upnp_candidate.address, p2p.upnp_candidate.port);
 	for (index = 0; index < p2p.stun_count && count < maximum_count; index++)
 	{
-		int known;
-
 		if (!p2p.stun[index].has_mapped)
 			continue;
-		for (known = 0; known < count; known++)
-		{
-			if (candidates[known].address == p2p.stun[index].mapped.address &&
-				candidates[known].port == p2p.stun[index].mapped.port)
-				break;
-		}
-		if (known == count)
-			candidates[count++] = p2p.stun[index].mapped;
+		count = append_unique_candidate(candidates, count, maximum_count,
+			p2p.stun[index].mapped.address, p2p.stun[index].mapped.port);
 	}
+	count = append_extra_interface_candidates(candidates, count, maximum_count, p2p.tunnel_port);
 	/* two copies of the game on one machine without a network */
 	if (!count && maximum_count)
 	{
@@ -2857,7 +2934,7 @@ int p2p_join_invite(const char *text)
 	pthread_mutex_lock(&p2p_lock);
 	result = join_invite(text);
 	pthread_mutex_unlock(&p2p_lock);
-	if (result > 0 && !p2p.running)
+	if (result > 0 && !p2p.running && !config_boolean("network.online"))
 		platform_log("Internet play is off (network.online in config.toml): the invite is ignored");
 	return result > 0;
 }
