@@ -471,12 +471,15 @@ def resolve_sign_identity(explicit, *, release=False):
     if shutil.which("security"):
         try:
             probe = subprocess.run(
-                ["security", "find-identity", "-v", "-p", "codesigning"],
+                ["security", "find-identity", "-p", "codesigning"],
                 capture_output=True, text=True, timeout=5,
             )
-            if probe.returncode == 0 and f'"{LOCAL_SIGN_IDENTITY}"' in probe.stdout:
-                print(f"Using local signing identity: {LOCAL_SIGN_IDENTITY}", flush=True)
-                return LOCAL_SIGN_IDENTITY
+            if probe.returncode == 0:
+                needle = f'"{LOCAL_SIGN_IDENTITY}"'
+                for line in probe.stdout.splitlines():
+                    if needle in line and "REVOKED" not in line and "EXPIRED" not in line:
+                        print(f"Using local signing identity: {LOCAL_SIGN_IDENTITY}", flush=True)
+                        return LOCAL_SIGN_IDENTITY
         except (OSError, subprocess.SubprocessError):
             pass
     return "-"
