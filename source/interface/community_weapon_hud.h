@@ -1,4 +1,5 @@
-/* Scoped presentation for the reviewed Digsite AR grenade launcher.
+/* Scoped presentation fixes for reviewed community weapon HUD tags
+ * (Digsite AR grenade launcher; DW2 Battle Rifle and Excavator).
  * Fiesta copies retain the full source identity under community/weapon_pack.
  * Do not match arbitrary custom tags by basename. */
 #ifndef __COMMUNITY_WEAPON_HUD_H

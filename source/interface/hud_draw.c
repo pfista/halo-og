@@ -1332,6 +1332,71 @@ void hud_zoomed_layout_end(
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "interface/rifle_grenade_hud_row.inc"
+
+/* The reviewed DW2 Battle Rifle (seq 1) and Excavator (seq 2) A8Y8 ammo meters
+ * store bullet silhouette coverage in byte 0 (L) and bullet thresholds (240..10
+ * or 240..40) in byte 1 (A), inverted from Halo 1's NV2A meter shader contract
+ * (L = ascending threshold ramp, A = silhouette mask). Normalize the loaded
+ * texture-cache copy in guest RAM once per cache load without altering map files
+ * or any stock bitmap. */
+static void community_dw2_normalize_ammo_meter_bitmap(
+	long bitmap_group_index,
+	short sequence_index,
+	struct bitmap_data *bitmap)
+{
+	byte *pixels;
+	long texel_count;
+	long i;
+	boolean needs_swap = FALSE;
+	unsigned int invert_sum;
+	byte min_threshold;
+
+	if (bitmap_group_index == NONE || (sequence_index != 1 && sequence_index != 2) ||
+		!bitmap || !bitmap->base_address ||
+		bitmap->width != 512 || bitmap->height != 128 ||
+		bitmap->format != 3 || bitmap->mipmap_count != 0 ||
+		bitmap->pixels_size < 512 * 128 * 2 ||
+		!community_weapon_hud_path_matches(tag_get_name(bitmap_group_index),
+			"dw2\\ui\\standard\\hud\\bitmaps\\ammo_meters\\meters"))
+		return;
+
+	pixels = (byte *)bitmap->base_address;
+	texel_count = 512L * 128L;
+	for (i = 0; i < texel_count; i++)
+	{
+		byte l_val = pixels[i * 2];
+		byte a_val = pixels[i * 2 + 1];
+
+		if (a_val >= 250)
+			return;
+		if (l_val >= 250 && a_val > 0 && a_val <= 240)
+		{
+			needs_swap = TRUE;
+			break;
+		}
+	}
+	if (!needs_swap)
+		return;
+
+	invert_sum = sequence_index == 1 ? 250u : 280u;
+	min_threshold = sequence_index == 1 ? 10 : 40;
+	for (i = 0; i < texel_count; i++)
+	{
+		byte old_l = pixels[i * 2];
+		byte old_a = pixels[i * 2 + 1];
+
+		if (old_l == 0 || old_a < min_threshold || old_a > 240)
+		{
+			pixels[i * 2] = 0;
+			pixels[i * 2 + 1] = 0;
+		}
+		else
+		{
+			pixels[i * 2] = (byte)(invert_sum - old_a);
+			pixels[i * 2 + 1] = old_l;
+		}
+	}
+}
 #endif
 
 void hud_draw_static_element(
@@ -1377,6 +1442,10 @@ void hud_draw_static_element(
 			bitmap_group->type == _bitmap_group_type_interface_bitmaps;
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		community_dw2_normalize_ammo_meter_bitmap(
+			static_element->interface_bitmap.index,
+			static_element->sequence_index,
+			(struct bitmap_data *)bitmap);
 		if (!hud_draw_rifle_grenade_row(static_element->interface_bitmap.index,
 			static_element->sequence_index, NULL, bitmap, absolute_placement,
 			&static_element->placement, clip, color,
@@ -1850,6 +1919,10 @@ void hud_draw_meter(
 		meter_parameters.tint_mode_2 = TRUE;
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		community_dw2_normalize_ammo_meter_bitmap(
+			meter->meter_bitmap.index,
+			meter->sequence_index,
+			bitmap);
 		if (!hud_draw_rifle_grenade_row(meter->meter_bitmap.index,
 			meter->sequence_index, &meter_parameters, bitmap, absolute_placement,
 			&meter->placement, clip, 0xFFFFFFFF,

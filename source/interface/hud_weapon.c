@@ -1025,6 +1025,33 @@ static void performance_pistol_reticle_placement(
 		placement->offset.y = 1;
 	}
 }
+
+static void community_dw2_reticle_placement(
+	long hud_index,
+	short crosshair_index,
+	short item_index,
+	short state_index,
+	long bitmap_index,
+	short sequence_index,
+	struct hud_placement_definition *placement)
+{
+	/* The DW2 Battle Rifle crosshair bitmap (256x256, 140x140 visible reticle)
+	 * lacks MCC half_hud_scale, so MCC conversion halved scale only once to
+	 * 0.5 (70x70 logical px). Restore the intended 0.25 (35x35 outer / 26x26
+	 * circle) scale without mutating cached map tags. */
+	if (hud_index == NONE || bitmap_index == NONE ||
+		crosshair_index != 0 || item_index != 0 ||
+		state_index != _crosshair_state_aim || sequence_index != 4 ||
+		placement->scale.i != 0.5f || placement->scale.j != 0.5f ||
+		placement->multiplayer_scaling_flags != 0 ||
+		!community_weapon_hud_path_matches(tag_get_name(hud_index),
+			"weapons\\battle rifle\\battle rifle") ||
+		!community_weapon_hud_path_matches(tag_get_name(bitmap_index),
+			"dw2\\ui\\standard\\hud\\bitmaps\\crosshairs\\crosshairs"))
+		return;
+	placement->scale.i = 0.25f;
+	placement->scale.j = 0.25f;
+}
 #endif
 
 static void crosshairs_draw(
@@ -1287,6 +1314,10 @@ static void crosshairs_draw(
 										weapon_index, definition_indices[definition_index],
 										crosshair_index, item_index, state_index,
 										element->crosshairs.bitmap.index, item->sequence_index, &placement);
+									community_dw2_reticle_placement(
+										definition_indices[definition_index],
+										crosshair_index, item_index, state_index,
+										element->crosshairs.bitmap.index, item->sequence_index, &placement);
 #endif
 
 									if (_texture_cache_bitmap_get_hardware_format(bitmap, FALSE, TRUE))
@@ -1367,6 +1398,48 @@ static void crosshairs_draw(
 }
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+static void community_dw2_ammo_placement(
+	long hud_index,
+	short state_index,
+	long bitmap_index,
+	short sequence_index,
+	struct hud_placement_definition *placement)
+{
+	/* The DW2 512x128 ammo meter sheet already targets 0.25 scale (128x32
+	 * logical HUD units), but MCC conversion halved it again to 0.125 and left
+	 * a 1-unit horizontal skew between the static and meter passes sharing the
+	 * same bitmap. Restore 0.25 scale and aligned offsets without changing tags. */
+	if (state_index != 1 || hud_index == NONE || bitmap_index == NONE ||
+		(sequence_index != 1 && sequence_index != 2) ||
+		placement->scale.i != 0.125f || placement->scale.j != 0.125f ||
+		placement->multiplayer_scaling_flags != 0 ||
+		!community_weapon_hud_path_matches(tag_get_name(bitmap_index),
+			"dw2\\ui\\standard\\hud\\bitmaps\\ammo_meters\\meters"))
+		return;
+	if (sequence_index == 1 &&
+		(placement->offset.x == 0 || placement->offset.x == 1) &&
+		placement->offset.y == 20 &&
+		community_weapon_hud_path_matches(tag_get_name(hud_index),
+			"weapons\\battle rifle\\battle rifle"))
+	{
+		placement->scale.i = 0.25f;
+		placement->scale.j = 0.25f;
+		placement->offset.x = 0;
+		placement->offset.y = 20;
+	}
+	else if (sequence_index == 2 &&
+		(placement->offset.x == 3 || placement->offset.x == 4) &&
+		placement->offset.y == 21 &&
+		community_weapon_hud_path_matches(tag_get_name(hud_index),
+			"dw2\\ui\\standard\\hud\\weapon_interfaces\\excavator"))
+	{
+		placement->scale.i = 0.25f;
+		placement->scale.j = 0.25f;
+		placement->offset.x = 3;
+		placement->offset.y = 21;
+	}
+}
+
 static void community_grenade_launcher_panel(
 	long hud_index,
 	struct static_hud_element_definition *panel)
@@ -1825,6 +1898,10 @@ static void render_weapon_hud(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			if (state_index == 5)
 				community_grenade_launcher_panel(hud_index, &static_element);
+			else if (state_index == 1)
+				community_dw2_ammo_placement(hud_index, state_index,
+					static_element.interface_bitmap.index,
+					static_element.sequence_index, &static_element.placement);
 #endif
 			hud_draw_static_element(
 				local_player_index,
@@ -1852,16 +1929,23 @@ static void render_weapon_hud(
 			byte value;
 			rectangle2d window_bounds;
 			boolean zoomed_layout = hud_multitexture_overlays_follow_zoom(&element->meter_element.multitexture_overlays);
+			struct meter_hud_element_definition meter_element = element->meter_element;
 
 			if (zoomed_layout)
 				hud_zoomed_layout_begin(&window_bounds);
 
 			state_index = element->header.state_type;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (state_index == 1)
+				community_dw2_ammo_placement(hud_index, state_index,
+					meter_element.meter_bitmap.index,
+					meter_element.sequence_index, &meter_element.placement);
+#endif
 			value = (byte)number_values[state_index];
 			hud_draw_meter(
 				local_player_index,
 				&definition->absolute_placement,
-				&element->meter_element,
+				&meter_element,
 				value,
 				value,
 				state_flags[state_index],
