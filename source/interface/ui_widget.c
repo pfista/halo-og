@@ -1507,6 +1507,7 @@ static struct stack_memory_pool_medium __medium_widget_memory_pool =
 struct stack_memory_pool *widget_memory_pool = &__medium_widget_memory_pool.pool;
 
 static boolean main_screen_shell_first_load = TRUE;
+static void ui_mouse_forget_widget(struct widget_instance *widget);
 
 short dashboard_abort_error = NONE;
 
@@ -2387,6 +2388,7 @@ void ui_widget_delete(
 			}
 		}
 	}
+	ui_mouse_forget_widget(widget); /* port: mouse targets live from render to the next input update */
 	ui_widget_delete_children_recursive(widget);
 	if (widget->previous)
 		widget->previous->next = widget->next;
@@ -2450,7 +2452,18 @@ static void ui_widget_delete_children_recursive(
 				2754,
 				next->previous == child);
 		}
-		ui_widget_delete(child);
+		/* port: a child's deleted handler can replace this screen. The
+		child's original deletion will finish after this tree is gone. */
+		if (child->delete_recursion_lock)
+		{
+			widget->child = next;
+			if (widget->focused_child == child)
+				widget->focused_child = NULL;
+			child->parent = NULL;
+			child->next = NULL;
+		}
+		else
+			ui_widget_delete(child);
 		if (next)
 			next->previous = NULL;
 		child = next;
@@ -5564,7 +5577,9 @@ enum ui_mouse_target_kind
 	list steps to it, and a click then presses A */
 	_ui_mouse_target_list_slot,
 	/* a button's icon and label in a screen's key: a click presses it */
-	_ui_mouse_target_button
+	_ui_mouse_target_button,
+	/* port: blocks input through the old bounds until the next render */
+	_ui_mouse_target_deleted
 };
 
 struct ui_mouse_target
@@ -5578,6 +5593,24 @@ struct ui_mouse_target
 static struct ui_mouse_target ui_mouse_targets[UI_MOUSE_MAXIMUM_TARGETS];
 static long ui_mouse_target_count = 0;
 static boolean ui_mouse_noting_targets = FALSE;
+
+/* port: keep a deleted target's place in draw order so a pending click cannot hit the widget behind it. */
+static void ui_mouse_forget_widget(
+	struct widget_instance *widget)
+{
+	long index;
+
+	for (index = 0; index < ui_mouse_target_count; index++)
+	{
+		struct ui_mouse_target *target = &ui_mouse_targets[index];
+
+		if (target->widget == widget)
+		{
+			target->widget = NULL;
+			target->kind = _ui_mouse_target_deleted;
+		}
+	}
+}
 
 /* The presses the mouse makes, posted one a frame: the event queue keeps
 only the latest event posted between two frames (queue_event). What they
@@ -5813,7 +5846,11 @@ static struct ui_mouse_target *ui_mouse_target_at(
 		rectangle2d const *bounds = &ui_mouse_targets[index].bounds;
 
 		if (x >= bounds->x0 && x < bounds->x1 && y >= bounds->y0 && y < bounds->y1)
+		{
+			if (ui_mouse_targets[index].kind == _ui_mouse_target_deleted)
+				return NULL;
 			return &ui_mouse_targets[index];
+		}
 	}
 
 	return NULL;
