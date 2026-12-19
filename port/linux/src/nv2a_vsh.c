@@ -130,7 +130,19 @@ static void operand(struct xgpu_text *text, const DWORD *instruction, char which
 {
 	static const char swizzle_names[] = "xyzw";
 	struct nv2a_operand source = operand_fields(instruction, which);
+#ifdef HALO_ANDROID
+	/* On Android GLES, emit a negated operand as subtraction from 0 rather than
+	a unary minus: the Nvidia Shield TV driver (OpenGL ES 3.2 NVIDIA 495.00)
+	drops the unary minus on a swizzled operand (-v6.xxxx evaluates as +v6.xxxx),
+	turning skinning's 1 - weight into 1 + weight. Keep unary minus for Metal. */
+	int subtract_negate = !metal && source.negate;
+	if (subtract_negate)
+		xgpu_text_append(text, "(vec4(0.0) - ");
+	else
+		xgpu_text_append(text, "%s", source.negate ? "-" : "");
+#else
 	xgpu_text_append(text, "%s", source.negate ? "-" : "");
+#endif
 	switch (source.mux)
 	{
 	case _mux_temporary:
@@ -156,6 +168,10 @@ static void operand(struct xgpu_text *text, const DWORD *instruction, char which
 	xgpu_text_append(text, ".%c%c%c%c",
 		swizzle_names[source.swizzle[0]], swizzle_names[source.swizzle[1]],
 		swizzle_names[source.swizzle[2]], swizzle_names[source.swizzle[3]]);
+#ifdef HALO_ANDROID
+	if (subtract_negate)
+		xgpu_text_append(text, ")");
+#endif
 }
 
 static const char shader_prologue[] =

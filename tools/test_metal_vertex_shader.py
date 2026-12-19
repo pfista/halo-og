@@ -156,6 +156,23 @@ class VertexEmitterTests(unittest.TestCase):
         self.assertIn('r1.xyzw = ilu.xyzw', text)
         self.assertNotIn('r4.xyzw = ilu.xyzw', text)
 
+    def test_android_gles_negates_operands_by_subtraction(self):
+        # Skinning programs negate a swizzled vertex weight (-v6.xxxx); Tegra
+        # GLES drivers drop unary minus on swizzled operands, so Android GLES
+        # emits (vec4(0.0) - v6.xxxx) while desktop GLSL and Metal keep unary -.
+        negated = instruction(0, 3, c=(2, 0), vertex=6, c_swizzle=(0, 0, 0, 0),
+                              c_negate=True, output_mask=0)
+        gles = self.translate(negated, metal=False, android=True)
+        self.assertIn('(vec4(0.0) - v6.xxxx)', gles)
+        self.assertNotIn('-v6.xxxx', gles)
+        desktop = self.translate(negated, metal=False, android=False)
+        self.assertIn('-v6.xxxx', desktop)
+        self.assertNotIn('(vec4(0.0) - v6.xxxx)', desktop)
+        for android in (False, True):
+            msl = self.translate(negated, metal=True, android=android)
+            self.assertIn('-v6.xxxx', msl)
+            self.assertNotIn('(vec4(0.0) - v6.xxxx)', msl)
+
     def test_clip_capture_requires_r12_w(self):
         for swizzle, negate, captured in [((3, 3, 3, 3), False, True),
                                            ((0, 0, 0, 0), False, False),
