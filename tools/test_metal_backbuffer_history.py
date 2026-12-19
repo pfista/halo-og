@@ -160,6 +160,7 @@ static long config_integer(const char *key) { return !strcmp(key,"debug.screensh
 static const char *config_string(const char *key) { assert(!strcmp(key,"debug.screenshot_directory")); return screenshot_directory; }
 static void native_frame_wait(void) { frame_waits++;wait_phase=++phase; }
 static void hud_bindings_refresh(void) {}
+static void resource_cache_sweep(void) {}
 static void native_frame_statistics(void) { frame_statistics++; }
 /* Live resolution transitions have their own fixture; keep history cases
    exercising the ordinary completed-Present path. */

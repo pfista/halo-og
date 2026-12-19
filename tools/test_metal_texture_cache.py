@@ -29,14 +29,14 @@ typedef struct { DWORD Common,Data,Lock,Format,Size; } D3DSurface;
 typedef D3DSurface D3DBaseTexture;
 typedef D3DSurface D3DPalette;
 /* RESOURCE */
-static struct native_resource *resources, *history_sample_override;
+static struct native_resource *resources, *history_sample_override, *text_atlas_resource;
 static struct { D3DSurface history_buffer; } device;
 static struct { uint32_t capacity; struct { uint32_t capabilities; } reply; } transport;
 static BOOL texture_cache_enabled,draw_diagnostics=TRUE;
 /* CACHE GLOBALS */
 static unsigned char guest[0x20000], uploaded[0x20000];
 static struct halo_metal_upload_ex pending_upload;
-static uint32_t next_id=1,creates,uploads,initialized_targets,composites;
+static uint32_t next_id=1,creates,deletes,uploads,initialized_targets,composites;
 static unsigned long generation=1,generation_reads,protects;
 static uint32_t logical_width=640,render_height=480,native_storage_width,native_storage_height;
 static uint32_t D3D__RenderState[144],D3D__TextureState[4][32];
@@ -63,6 +63,7 @@ static void surface_dimensions(const D3DSurface *surface,unsigned long *width,un
     *width=d.width;*height=d.height;*depth=d.format==0x2a || d.format==0x2e;
 }
 static void resource_create(struct native_resource *entry) { entry->ref=(struct halo_metal_ref){next_id++,1};creates++; }
+static void resource_delete(struct native_resource *entry) { assert(entry && entry->ref.id); deletes++; }
 static void target_storage_initialize(struct native_resource *entry) { assert(entry);initialized_targets++; }
 static void packet_begin(uint32_t bytes,const uint32_t *payloads,unsigned count) {
     assert(bytes==sizeof(pending_upload) && count==1 && payloads && payloads[0]<=sizeof(uploaded));
@@ -190,18 +191,19 @@ int main(int argc,char **argv) {
         hud_found=-1;memset(guest+texture.Data,0x33,64);generation++;
         assert(texture_get(&texture,NULL,0)==authored && hud_finds==3 && hud_gets==1 && uploads==2 && uploaded[0]==0x33);
     } else if(!strcmp(argv[1],"hud-first")) {
-        /* A bitmap whose HUD texture stood for it from its first draw has no pixels of its own uploaded.
-         * Its pages have never been written while watched, which memory_watch_generation reports as 0. */
+        /* A bitmap whose HUD texture stood for it from its first draw has no GPU texture
+         * or pixels of its own uploaded. Its pages have never been written while watched,
+         * which memory_watch_generation reports as 0. */
         memset(guest+texture.Data,0x44,64);hud_found=5;generation=0;
-        assert(texture_get(&texture,NULL,0)==&hud_result && !uploads && hud_gets==1);
+        assert(texture_get(&texture,NULL,0)==&hud_result && !creates && !uploads && hud_gets==1);
         /* A frame boundary with the same Asset Quality asks about nothing again. */
         struct native_resource *authored=resource_lookup_first(texture.Data);
         hud_bindings_refresh();assert(authored && authored->hud_checked);
-        assert(texture_get(&texture,NULL,0)==&hud_result && hud_finds==1);
+        assert(texture_get(&texture,NULL,0)==&hud_result && !creates && hud_finds==1);
         /* Asset Quality: Original is accepted. Every bitmap is asked about again, and with no write to
-         * this one in between its own pixels must still be uploaded before it is drawn. */
+         * this one in between its own GPU texture must now be created and pixels uploaded. */
         asset_quality_changes=1;hud_found=-1;hud_bindings_refresh();assert(!authored->hud_checked);
-        assert(texture_get(&texture,NULL,0)==authored && uploads==1 && uploaded[0]==0x44 && hud_finds==2);
+        assert(texture_get(&texture,NULL,0)==authored && creates==1 && uploads==1 && uploaded[0]==0x44 && hud_finds==2);
         hud_bindings_refresh();
         assert(texture_get(&texture,NULL,0)==authored && uploads==1 && hud_finds==2);
         /* Upres again: the texture made before stands for the bitmap, with nothing uploaded. */
@@ -237,6 +239,7 @@ class MetalTextureCacheTests(unittest.TestCase):
         globals_text = production[start:production.index("/* Keep the last completed", start)]
         names = ("resource_cache_bucket", "hud_resource_bucket", "resource_cache_reset",
                  "resource_cache_rebuild", "resource_insert", "resource_cache_remove",
+                 "resource_is_evictable", "resource_evict_if_needed",
                  "resource_lookup_first", "resource_lookup_next", "target_cache_bucket",
                  "target_cache_find", "target_cache_store", "texture_format", "target_get",
                  "rendered_alias", "palette_hash", "texture_get", "hud_bindings_refresh")

@@ -165,7 +165,7 @@ struct native_resource {
     struct xgpu_texture_description description;
     unsigned long generation, palette_hash, hud_generation;
     long hud_asset;
-    uint64_t last_rendered, text_revision;
+    uint64_t last_rendered, text_revision, last_used_frame;
     /* Only rendered-mip destinations allocate this bounded, per-level cache. */
     struct halo_metal_mip_composite_copy *mip_copy_cache;
     /* Validated authored metadata is immutable for this Data/Format/Size key.
@@ -181,6 +181,7 @@ struct native_program {
     struct halo_metal_ref ref;
     struct vertex_shader_object *vertex;
     uint32_t packed_mask, depth_contract, alpha_border_mask, volume_border_mask, compact_vertices, cache_hash;
+    uint64_t last_used;
     struct nv2a_pixel_shader_key key;
 };
 struct native_device {
@@ -238,13 +239,24 @@ static struct native_target_cache_entry target_cache[NATIVE_TARGET_CACHE_SLOTS];
 static struct {
     uint64_t target_hits, authored_hits, layout_hits, layout_plans, lookup_calls;
 } texture_cache_statistics;
+#define NATIVE_TEXTURE_SWEEP_NS (UINT64_C(10) * UINT64_C(1000000000))
+#define NATIVE_TEXTURE_IDLE_SWEEPS 3u
+#define NATIVE_TEXTURE_EVICT_THRESHOLD 3840u
+#define NATIVE_TEXTURE_EVICT_TARGET 3584u
+static uint64_t texture_cache_frame = 1;
+static uint64_t texture_sweep_frames[NATIVE_TEXTURE_IDLE_SWEEPS];
+static uint32_t texture_sweep_count;
+static uint64_t texture_next_sweep_ns;
 /* Keep the last completed indexed frame sampled at its original resolution
  * during the first resized frame. Its replacement is copied at Present. */
 static struct native_resource *history_sample_override;
 static struct native_resource *text_atlas_resource;
 static struct native_program *programs;
 #define NATIVE_PROGRAM_BUCKETS 2048u
+#define NATIVE_PROGRAM_LIMIT 4096u
 static struct native_program *program_buckets[NATIVE_PROGRAM_BUCKETS], *last_program;
+static uint64_t program_use_clock;
+static uint32_t live_program_count;
 #define NATIVE_GEOMETRY_SLOTS 2048u
 #define NATIVE_GEOMETRY_BUCKETS 4096u
 #define NATIVE_GEOMETRY_BYTES (64u * 1024u * 1024u)
@@ -1336,6 +1348,8 @@ static void resource_cache_reset(void) {
     memset(resource_buckets,0,sizeof(resource_buckets));
     memset(hud_resource_buckets,0,sizeof(hud_resource_buckets));
     memset(target_cache,0,sizeof(target_cache));
+    memset(texture_sweep_frames,0,sizeof(texture_sweep_frames));
+    texture_cache_frame=1;texture_sweep_count=0;texture_next_sweep_ns=0;
     resource_index_ready=FALSE;
 }
 static void resource_cache_rebuild(void) {
@@ -1389,6 +1403,95 @@ static void resource_cache_remove(struct native_resource *entry) {
        reference before the owner removes/frees its resource-list node. */
     memset(target_cache,0,sizeof(target_cache));
     entry->cache_next=entry->hud_cache_next=NULL;
+}
+static BOOL resource_is_evictable(const struct native_resource *entry) {
+    if (!entry) return FALSE;
+    if (entry->usage & HALO_METAL_RENDER_TARGET) return FALSE;
+    if (entry->text_atlas) return text_atlas_resource && entry != text_atlas_resource;
+    if (entry->description.hires) return FALSE;
+    return TRUE;
+}
+static void resource_evict_if_needed(void) {
+    uint32_t live = 0;
+    for (struct native_resource *entry = resources; entry; entry = entry->next)
+        if (entry->ref.id) live++;
+    if (live < NATIVE_TEXTURE_EVICT_THRESHOLD) return;
+    /* Keep live host textures safely under the 4,096 cap across rapid map
+     * changes by retiring the stalest prior-frame authored/mip-composite
+     * entries without touching active targets or current-frame bindings. */
+    while (live >= NATIVE_TEXTURE_EVICT_TARGET) {
+        struct native_resource **best = NULL;
+        for (struct native_resource **link = &resources; *link; link = &(*link)->next) {
+            struct native_resource *entry = *link;
+            if (!entry->ref.id || !resource_is_evictable(entry) ||
+                entry->last_used_frame >= texture_cache_frame) continue;
+            if (!best || entry->last_used_frame < (*best)->last_used_frame) best = link;
+        }
+        if (!best) break;
+        struct native_resource *victim = *best;
+        *best = victim->next;
+        resource_delete(victim);
+        resource_cache_remove(victim);
+        free(victim->mip_copy_cache);
+        free(victim);
+        live--;
+    }
+}
+static void resource_cache_sweep_at(uint64_t now_ns) {
+    texture_cache_frame++;
+    if (!device.ready) return;
+    /* Retire any superseded text atlas at the frame boundary once draws using
+     * the previous atlas have been flushed at Present. */
+    if (text_atlas_resource) {
+        struct native_resource **link = &resources;
+        while (*link) {
+            struct native_resource *entry = *link;
+            if (entry->text_atlas && entry != text_atlas_resource) {
+                *link = entry->next;
+                if (entry->ref.id) resource_delete(entry);
+                resource_cache_remove(entry);
+                free(entry->mip_copy_cache);
+                free(entry);
+            } else {
+                link = &entry->next;
+            }
+        }
+    }
+    if (!texture_next_sweep_ns) {
+        texture_next_sweep_ns = now_ns + NATIVE_TEXTURE_SWEEP_NS;
+        resource_evict_if_needed();
+        return;
+    }
+    if (now_ns < texture_next_sweep_ns) {
+        resource_evict_if_needed();
+        return;
+    }
+    texture_next_sweep_ns = now_ns + NATIVE_TEXTURE_SWEEP_NS;
+    /* Mirror xbox_textures.c's 30-second time-based idle lifetime so unused
+     * textures and rendered mip composites from earlier maps do not accumulate. */
+    uint64_t idle_since = texture_sweep_frames[texture_sweep_count % NATIVE_TEXTURE_IDLE_SWEEPS];
+    texture_sweep_frames[texture_sweep_count % NATIVE_TEXTURE_IDLE_SWEEPS] = texture_cache_frame;
+    texture_sweep_count++;
+    if (idle_since) {
+        struct native_resource **link = &resources;
+        while (*link) {
+            struct native_resource *entry = *link;
+            if (resource_is_evictable(entry) &&
+                texture_cache_frame - entry->last_used_frame > texture_cache_frame - idle_since) {
+                *link = entry->next;
+                if (entry->ref.id) resource_delete(entry);
+                resource_cache_remove(entry);
+                free(entry->mip_copy_cache);
+                free(entry);
+            } else {
+                link = &entry->next;
+            }
+        }
+    }
+    resource_evict_if_needed();
+}
+static void resource_cache_sweep(void) {
+    resource_cache_sweep_at(monotonic_ns());
 }
 static struct native_resource *resource_lookup_first(DWORD data) {
     struct native_resource *entry=resources;
@@ -1793,6 +1896,22 @@ static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *textur
         asset,width,height,entry->description.levels);
     return entry;
 }
+static void text_atlas_dispose(void) {
+    struct native_resource **link = &resources;
+    while (*link) {
+        struct native_resource *entry = *link;
+        if (entry->text_atlas) {
+            *link = entry->next;
+            if (device.ready && entry->ref.id) resource_delete(entry);
+            resource_cache_remove(entry);
+            free(entry->mip_copy_cache);
+            free(entry);
+        } else {
+            link = &entry->next;
+        }
+    }
+    text_atlas_resource = NULL;
+}
 /* The registered text placeholder carries the game's logical atlas UVs, not
  * rasterized glyph pixels. Resolve it before any authored-memory access. Each
  * revision becomes immutable packet bytes before the draw that samples it;
@@ -1828,6 +1947,7 @@ static struct native_resource *text_texture_get(unsigned long data) {
         entry->format=HALO_METAL_RGBA8;entry->usage=HALO_METAL_SHADER_READ;
         resource_create(entry);resource_insert(entry);
         text_atlas_resource=entry;
+        text_hires_set_atlas_dispose_proc(text_atlas_dispose);
     }
     if (size) {
         struct halo_metal_upload_ex upload={0};
@@ -1944,8 +2064,9 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
         entry->description=original;
         entry->volume=volume;
         entry->format=texture_format(layout.format);entry->usage=HALO_METAL_SHADER_READ;
-        resource_create(entry);resource_insert(entry);
+        resource_insert(entry);
     }
+    entry->last_used_frame=texture_cache_frame;
     if (texture_cache_enabled && !entry->authored_layout_valid) {
         entry->authored_layout=layout;
         if (volume) entry->authored_volume_layout=volume_layout;
@@ -1962,14 +2083,21 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
             unsigned long level0_size=original.levels>1 ?
                 xgpu_texture_level_offset(&original,1):xgpu_texture_face_size(&original);
             long asset=hud_hires_override_find(watched_address,original.width,original.height,level0_size);
-            if (asset>=0) entry->hud_override=hud_texture_get(asset,texture,layout.source_total_size);
+            if (asset>=0) {
+                resource_evict_if_needed();
+                entry->hud_override=hud_texture_get(asset,texture,layout.source_total_size);
+            }
         }
         entry->hud_generation=generation;entry->hud_checked=TRUE;
     }
     if (entry->hud_override) return entry->hud_override;
-    /* A bitmap whose HUD texture stood for it from the start has no pixels of
-     * its own yet; they are uploaded when the texture no longer stands for it. */
-    if (!fresh && entry->authored_uploaded && generation==entry->generation && hash==entry->palette_hash) return entry;
+    /* A bitmap whose HUD texture stood for it from the start has no GPU texture
+     * or pixels of its own yet; create and upload lazily when needed. */
+    if (!fresh && entry->ref.id && entry->authored_uploaded && generation==entry->generation && hash==entry->palette_hash) return entry;
+    if (!entry->ref.id) {
+        resource_evict_if_needed();
+        resource_create(entry);
+    }
     /* Protect before copying; a racing guest write increments the generation,
        forcing another upload at the next use rather than being lost. */
     memory_watch_protect(watched_address,layout.source_total_size);
@@ -2046,11 +2174,11 @@ static struct native_program *program_cache_find(struct vertex_shader_object *ve
     const struct nv2a_pixel_shader_key *key,uint32_t alpha_border_mask,uint32_t volume_border_mask,uint32_t depth_contract,
     BOOL compact_vertices) {
     if (last_program && program_matches(last_program,vertex,packed,key,alpha_border_mask,volume_border_mask,
-        depth_contract,compact_vertices)) return last_program;
+        depth_contract,compact_vertices)) { last_program->last_used=++program_use_clock; return last_program; }
     uint32_t hash=program_hash(vertex,packed,key,alpha_border_mask,volume_border_mask,depth_contract,compact_vertices);
     for (struct native_program *entry=program_buckets[hash&(NATIVE_PROGRAM_BUCKETS-1)];entry;entry=entry->cache_next)
         if (entry->cache_hash==hash && program_matches(entry,vertex,packed,key,alpha_border_mask,volume_border_mask,
-            depth_contract,compact_vertices)) { last_program=entry;return entry; }
+            depth_contract,compact_vertices)) { last_program=entry; entry->last_used=++program_use_clock; return entry; }
     return NULL;
 }
 static void program_cache_insert(struct native_program *entry) {
@@ -2060,6 +2188,32 @@ static void program_cache_insert(struct native_program *entry) {
     entry->cache_next=program_buckets[bucket];program_buckets[bucket]=entry;
     /* Preserve process-lifetime ownership and original newest-first ordering. */
     entry->next=programs;programs=entry;last_program=entry;
+    entry->last_used=++program_use_clock;
+    live_program_count++;
+}
+static void program_evict_oldest_if_full(void) {
+    if (live_program_count < NATIVE_PROGRAM_LIMIT) return;
+    struct native_program **best = NULL;
+    for (struct native_program **link = &programs; *link; link = &(*link)->next) {
+        struct native_program *entry = *link;
+        if (!best || entry->last_used < (*best)->last_used) best = link;
+    }
+    if (!best) return;
+    struct native_program *victim = *best;
+    *best = victim->next;
+    uint32_t bucket = victim->cache_hash & (NATIVE_PROGRAM_BUCKETS - 1);
+    struct native_program **bucket_link = &program_buckets[bucket];
+    while (*bucket_link && *bucket_link != victim) bucket_link = &(*bucket_link)->cache_next;
+    if (*bucket_link) *bucket_link = victim->cache_next;
+    if (last_program == victim) last_program = NULL;
+    struct halo_metal_delete command = {0};
+    command.command.opcode = HALO_METAL_DELETE_PROGRAM;
+    command.resource = victim->ref;
+    packet_begin(sizeof(command), NULL, 0);
+    command_append(&command, sizeof(command));
+    packet_finish();
+    live_program_count--;
+    free(victim);
 }
 static struct native_program *program_get(struct vertex_shader_object *vertex,uint32_t packed,
     const struct nv2a_pixel_shader_key *key, uint32_t alpha_border_mask,uint32_t volume_border_mask,uint32_t depth_contract,
@@ -2119,6 +2273,8 @@ static struct native_program *program_get(struct vertex_shader_object *vertex,ui
     entry->depth_contract=depth_contract;
     entry->volume_border_mask=volume_border_mask;
     entry->compact_vertices=compact_vertices;
+    program_evict_oldest_if_full();
+    if (!next_program_id) native_fail("program ID overflow",HALO_METAL_MEMORY);
     entry->ref.id=next_program_id++;entry->ref.generation=1;
     struct halo_metal_program command={0};
     command.command.opcode=HALO_METAL_CREATE_PROGRAM;command.resource=entry->ref;
@@ -2355,6 +2511,7 @@ static void draw_original(D3DPRIMITIVETYPE type,UINT first,UINT count,const WORD
         D3DBaseTexture *texture=device.textures[stage];
         if (!texture || !texture->Data || mode==0 || mode==4 || mode==5 || mode==17) continue;
         bound[stage]=texture_get(texture,device.palettes[stage],stage);
+        bound[stage]->last_used_frame=texture_cache_frame;
         struct xgpu_texture_description original;
         xgpu_texture_describe(texture->Format,texture->Size,&original);
         struct xgpu_texture_description *d=&bound[stage]->description;
@@ -2564,7 +2721,31 @@ static void query_collect(unsigned index) {
 }
 void WINAPI D3DDevice_BeginVisibilityTest(void) {
     if (!device.ready || device.visibility_test_active) return;
-    if (!device.query_scratch.id) device.query_scratch=query_create();
+    if (!device.query_scratch.id) {
+        unsigned pending_count = 0;
+        for (unsigned i = 0; i < VISIBILITY_TEST_SLOTS; i++) {
+            if (device.query_slots[i].id) {
+                if (!device.query_pending[i]) {
+                    device.query_scratch = device.query_slots[i];
+                    device.query_slots[i] = (struct halo_metal_ref){0, 0};
+                    break;
+                }
+                pending_count++;
+            }
+        }
+        if (!device.query_scratch.id) {
+            if (pending_count >= VISIBILITY_TEST_SLOTS) {
+                /* All slots hold pending host queries at the 4,096 cap.
+                 * Collect slot 0 so query_scratch stays within the cap while
+                 * preserving slot 0's cached visibility result. */
+                query_collect(0);
+                device.query_scratch = device.query_slots[0];
+                device.query_slots[0] = (struct halo_metal_ref){0, 0};
+            } else {
+                device.query_scratch = query_create();
+            }
+        }
+    }
     struct halo_metal_visibility command={{HALO_METAL_BEGIN_VISIBILITY,0},device.query_scratch};
     packet_begin(sizeof(command),NULL,0);command_append(&command,sizeof(command));packet_finish();
     device.visibility_test_active=TRUE;
@@ -2805,6 +2986,7 @@ void WINAPI D3DDevice_Present(const RECT *source,const RECT *destination,void *u
     }
     device.frame++;
     hud_bindings_refresh();
+    resource_cache_sweep();
     if (config_boolean("debug.gpu_stats") && device.frame%60==0) {
         platform_log("Native frame %lu: %lu original draws, %u texture resources, %u programs",
             device.frame,device.draws,next_resource_id-1,next_program_id-1);

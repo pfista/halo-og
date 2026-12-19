@@ -39,6 +39,8 @@ def fixture_source():
         'struct xgpu_texture_mip_layout', 'struct xgpu_texture_volume_mip_layout'))
     resource = declaration(native, 'struct native_resource {')
     create = declaration(native, 'static void resource_create(')
+    delete = declaration(native, 'static void resource_delete(')
+    dispose = declaration(native, 'static void text_atlas_dispose(')
     adapter = declaration(native, 'static struct native_resource *text_texture_get(')
     # The source's registration check must run before authored texture access.
     texture = declaration(native, 'static struct native_resource *texture_get(')
@@ -59,11 +61,15 @@ typedef int BOOL;
 #define D3DFMT_A8R8G8B8 6
 ''' + texture_types + '\n' + resource + r'''
 static struct native_resource *resources, *text_atlas_resource;
+static struct { int ready; } device = {1};
+static void (*registered_dispose)(void);
 /* The atlas uses its own lookup. Keep the ownership list for teardown and counts. */
 static void resource_insert(struct native_resource *entry) {
     entry->next = resources;
     resources = entry;
 }
+static void resource_cache_remove(struct native_resource *entry) { (void)entry; }
+void text_hires_set_atlas_dispose_proc(void (*dispose)(void)) { registered_dispose = dispose; }
 static uint32_t next_resource_id=1;
 static struct { uint32_t capacity; } transport;
 static struct text_hires_atlas_pixels provided;
@@ -117,15 +123,25 @@ static void packet_finish(void) {
         const struct halo_metal_upload_ex *u=(const void *)pending;
         event->resource=u->resource.id;event->width=u->width;event->height=u->height;
         event->row=u->bytes_per_row;event->size=u->data_size;event->plane=u->plane;event->y=u->y;
+    } else if (command->opcode==HALO_METAL_DELETE_TEXTURE) {
+        const struct halo_metal_delete *d=(const void *)pending;
+        event->resource=d->resource.id;
     } else native_fail("fixture opcode",HALO_METAL_INVALID);
 }
-''' + create + '\n' + adapter + r'''
+''' + create + '\n' + delete + '\n' + dispose + '\n' + adapter + r'''
 void fixture_reset(void) {
     for (uint32_t i=0;i<event_count;i++) free(events[i].pixels);
     memset(events,0,sizeof(events));event_count=0;
     while (resources) { struct native_resource *next=resources->next;free(resources);resources=next; }
-    text_atlas_resource=NULL;next_resource_id=1;failed=0;enabled=0;
+    text_atlas_resource=NULL;registered_dispose=NULL;next_resource_id=1;failed=0;enabled=0;
     memset(&provided,0,sizeof(provided));placeholder=0x1000;transport.capacity=HALO_METAL_MAX_PACKET;
+}
+void fixture_dispose(void) {
+    if (registered_dispose) {
+        void (*proc)(void) = registered_dispose;
+        registered_dispose = NULL;
+        proc();
+    }
 }
 void fixture_atlas(unsigned char *pixels,unsigned long width,unsigned long height,uint64_t revision,int active) {
     provided=(struct text_hires_atlas_pixels){.rgba=pixels,.width=width,.height=height,
@@ -177,7 +193,7 @@ class MetalTextAtlasTests(unittest.TestCase):
             # MSVC-target Clang rejects -fPIC and DLL functions are private
             # unless exported. Match the existing portable ctypes fixtures.
             command += ['-Wl,/EXPORT:' + name for name in (
-                'fixture_reset', 'fixture_atlas', 'fixture_dirty', 'fixture_capacity',
+                'fixture_reset', 'fixture_dispose', 'fixture_atlas', 'fixture_dirty', 'fixture_capacity',
                 'fixture_resolve', 'fixture_failure', 'fixture_events', 'fixture_field',
                 'fixture_pixel', 'fixture_metadata', 'fixture_resources', 'fixture_draw')]
         else:
