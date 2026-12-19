@@ -20,9 +20,11 @@ extern void platform_log(const char *format, ...);
 static pthread_mutex_t directory_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct halo_directory_game hosted, cached[HALO_DIRECTORY_MAX_GAMES];
 static char host_invite[P2P_LINK_SIZE], directory_url[256];
+static char active_id[37], active_lease[65];
 static unsigned long fetched_time;
 static unsigned long browse_visible_time;
 static int running, browsing, publishing, cached_count;
+static int worker_busy, exiting, release_registered;
 static int foreground = 1;
 static unsigned browse_generation, retry_random = 1;
 
@@ -47,6 +49,50 @@ static int request(const char *method, const char *id, const char *lease, const 
         !strcmp(method, "GET") ? "?invite_scheme=" P2P_INVITE_SCHEME : "");
     return halo_directory_http(method, url, lease, body, response, capacity, status, retry_after_seconds);
 }
+/* Clean quit: withdraw any live public host listing immediately so it does
+   not linger as a zombie for 90 seconds after the game exits. */
+static void directory_release(void)
+{
+    char id[37] = {0}, lease[65] = {0}, small[4096];
+    unsigned long start = p2p_now();
+    int status = 0, retry_after_seconds = 0;
+
+    pthread_mutex_lock(&directory_lock);
+    exiting = 1;
+    while (worker_busy && (unsigned long)(p2p_now() - start) < 3000) {
+        pthread_mutex_unlock(&directory_lock);
+        SDL_Delay(50);
+        pthread_mutex_lock(&directory_lock);
+    }
+    if (!worker_busy && active_id[0] && active_lease[0] && directory_url[0]) {
+        memcpy(id, active_id, sizeof(id));
+        memcpy(lease, active_lease, sizeof(lease));
+        active_id[0] = 0;
+        active_lease[0] = 0;
+    }
+    pthread_mutex_unlock(&directory_lock);
+    if (id[0])
+        request("DELETE", id, lease, NULL, small, sizeof(small), &status, &retry_after_seconds);
+}
+static int begin_worker_http(void)
+{
+    int ok;
+    pthread_mutex_lock(&directory_lock);
+    ok = !exiting;
+    if (ok) worker_busy = 1;
+    pthread_mutex_unlock(&directory_lock);
+    return ok;
+}
+static void end_worker_http(const char *id, const char *lease, int update_active)
+{
+    pthread_mutex_lock(&directory_lock);
+    if (update_active) {
+        snprintf(active_id, sizeof(active_id), "%s", id ? id : "");
+        snprintf(active_lease, sizeof(active_lease), "%s", lease ? lease : "");
+    }
+    worker_busy = 0;
+    pthread_mutex_unlock(&directory_lock);
+}
 static void *directory_worker(void *unused)
 {
     struct halo_directory_game previous = {0}, desired, games[HALO_DIRECTORY_MAX_GAMES];
@@ -61,10 +107,11 @@ static void *directory_worker(void *unused)
         return NULL;
     }
     for (;;) {
-        int browse, publish, status = 0, size, count, retry_after_seconds = 0;
+        int browse, publish, stop, status = 0, size, count, retry_after_seconds = 0;
         unsigned generation;
         unsigned long now = p2p_now();
         pthread_mutex_lock(&directory_lock);
+        stop = exiting;
         desired = hosted;
         snprintf(desired.invite, sizeof(desired.invite), "%s", host_invite);
         publish = publishing && desired.invite[0];
@@ -77,20 +124,26 @@ static void *directory_worker(void *unused)
         publish = publish && foreground;
 #endif
         pthread_mutex_unlock(&directory_lock);
+        if (stop) break;
         if (id[0] && (!publish || strcmp(desired.invite, previous.invite))) {
             /* Keep a failed withdrawal's lease: resuming the same host can
                renew it instead of leaving two entries until the old one expires. */
             int withdrawn = (unsigned long)(now - lease_time) >= 90000;
             if (!withdrawn && (first_withdrawal || (unsigned long)(now - withdrawal_time) >= withdrawal_retry)) {
+                if (!begin_worker_http()) break;
                 first_withdrawal = 0; withdrawal_time = now;
                 size = request("DELETE", id, lease, NULL, small, sizeof(small), &status, &retry_after_seconds);
                 withdrawn = size >= 0 && (status == 204 || status == 404);
                 withdrawal_time = p2p_now();
+                end_worker_http(NULL, NULL, withdrawn);
                 if (!withdrawn) withdrawal_retry = retry_delay(&withdrawal_backoff, 30000, retry_after_seconds);
             }
             if (withdrawn) {
                 memset(id, 0, sizeof(id)); memset(lease, 0, sizeof(lease)); first_publish = 1;
                 withdrawal_retry = withdrawal_backoff = 0;
+                pthread_mutex_lock(&directory_lock);
+                active_id[0] = 0; active_lease[0] = 0;
+                pthread_mutex_unlock(&directory_lock);
             }
         } else { first_withdrawal = 1; withdrawal_retry = withdrawal_backoff = 0; }
         if (!publish) first_publish = 1;
@@ -102,6 +155,7 @@ static void *directory_worker(void *unused)
             ((unsigned long)(now - published_time) >= 5000 && memcmp(&desired, &previous, sizeof(desired))))) {
             first_publish = 0; published_time = now;
             if (halo_directory_encode(&desired, body, sizeof(body))) {
+                if (!begin_worker_http()) break;
                 retry_after_seconds = 0;
                 size = request(id[0] ? "PUT" : "POST", id, lease, body, small, sizeof(small), &status, &retry_after_seconds);
                 /* A lost response may still have renewed the server's 90s lease.
@@ -110,12 +164,15 @@ static void *directory_worker(void *unused)
                 published_time = lease_time;
                 if (size >= 0 && ((!id[0] && status == 201 && halo_directory_parse_lease(small, size, id, lease)) ||
                     (id[0] && status == 200))) {
+                    end_worker_http(id, lease, 1);
                     previous = desired; failure_logged = 0;
                     publish_retry = publish_backoff = 0;
                     platform_log("System Link directory: advertised %s (%s, %d/%d players)",
                         desired.name, desired.map, desired.player_count, desired.max_players);
                 } else {
-                    if (status == 404 || status == 403 || status == 201) { id[0] = lease[0] = 0; }
+                    int clear_lease = (status == 404 || status == 403 || status == 201);
+                    if (clear_lease) { id[0] = lease[0] = 0; }
+                    end_worker_http(NULL, NULL, clear_lease);
                     if (!failure_logged) platform_log("System Link directory: advertisement unavailable (HTTP %d); will retry", status);
                     failure_logged = 1;
                     publish_retry = retry_delay(&publish_backoff, id[0] ? 30000 : 60000, retry_after_seconds);
@@ -126,16 +183,20 @@ static void *directory_worker(void *unused)
            before browsing, and reject responses from a previous page visit. */
         now = p2p_now();
         pthread_mutex_lock(&directory_lock);
-        browse = browsing && foreground && (unsigned long)(now - browse_visible_time) < 1000;
+        stop = exiting;
+        browse = !stop && browsing && foreground && (unsigned long)(now - browse_visible_time) < 1000;
         generation = browse_generation;
         pthread_mutex_unlock(&directory_lock);
+        if (stop) break;
         if (browse && (!browse_retry || (unsigned long)(now - browse_time) >= browse_retry) &&
             (generation != seen_generation ||
              (unsigned long)(now - browse_time) >= (browse_retry ? browse_retry : 10000))) {
+            if (!begin_worker_http()) break;
             seen_generation = generation;
             retry_after_seconds = 0;
             size = request("GET", NULL, NULL, NULL, response, HALO_DIRECTORY_BODY_LIMIT, &status, &retry_after_seconds);
             browse_time = p2p_now();
+            end_worker_http(NULL, NULL, 0);
             count = size >= 0 && status == 200 ? halo_directory_parse_games(response, size, games, HALO_DIRECTORY_MAX_GAMES) : -1;
             if (count >= 0) {
                 browse_retry = browse_backoff = 0;
@@ -150,6 +211,7 @@ static void *directory_worker(void *unused)
         }
         SDL_Delay(200);
     }
+    free(response);
     return NULL;
 }
 static void start_locked(void)
@@ -157,13 +219,14 @@ static void start_locked(void)
     pthread_t thread;
     const char *url;
     size_t length;
-    if (running || !config_boolean("network.online")) return;
+    if (running || exiting || !config_boolean("network.online")) return;
     url = config_string("network.directory_url"); length = strlen(url);
     if (length < 9 || length >= sizeof(directory_url) || strncmp(url, "https://", 8) ||
         strpbrk(url + 8, "\r\n\t @?#\\") || url[8] == '/') return;
     memcpy(directory_url, url, length + 1);
     while (length && directory_url[length - 1] == '/') directory_url[--length] = 0;
     retry_random = (unsigned)p2p_now() ^ (unsigned)(uintptr_t)&directory_lock;
+    if (!release_registered) { release_registered = 1; atexit(directory_release); }
     if (!pthread_create(&thread, NULL, directory_worker, NULL)) { running = 1; pthread_detach(thread); }
 }
 void game_directory_set_invite(const char *invite)

@@ -10,6 +10,7 @@ int halo_directory_http(const char *method, const char *url, const char *lease,
 {
     wchar_t wide_url[512], wide_method[16], host[256], path[320], authorization[128];
     URL_COMPONENTS parts = {0};
+    static HINTERNET persistent_session = NULL;
     HINTERNET session = NULL, connection = NULL, request = NULL;
     DWORD code = 0, bytes = sizeof(code), redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     int result = -1, size = 0;
@@ -23,10 +24,19 @@ int halo_directory_http(const char *method, const char *url, const char *lease,
     parts.dwStructSize = sizeof(parts); parts.lpszHostName = host; parts.dwHostNameLength = 256;
     parts.lpszUrlPath = path; parts.dwUrlPathLength = 320;
     if (!WinHttpCrackUrl(wide_url, 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS) return -1;
-    session = WinHttpOpen(L"Halo-OG-game-directory", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) goto done;
-    WinHttpSetTimeouts(session, 5000, 5000, 5000, 5000);
+    session = __atomic_load_n(&persistent_session, __ATOMIC_ACQUIRE);
+    if (!session) {
+        HINTERNET opened = WinHttpOpen(L"Halo-OG-game-directory", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!opened) goto done;
+        WinHttpSetTimeouts(opened, 5000, 5000, 5000, 5000);
+        if (__atomic_compare_exchange_n(&persistent_session, &session, opened, 0,
+            __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+            session = opened;
+        } else {
+            WinHttpCloseHandle(opened);
+        }
+    }
     connection = WinHttpConnect(session, host, parts.nPort, 0);
     if (!connection) goto done;
     request = WinHttpOpenRequest(connection, wide_method, path, NULL, WINHTTP_NO_REFERER,
@@ -69,6 +79,5 @@ int halo_directory_http(const char *method, const char *url, const char *lease,
 done:
     if (request) WinHttpCloseHandle(request);
     if (connection) WinHttpCloseHandle(connection);
-    if (session) WinHttpCloseHandle(session);
     return result;
 }
