@@ -462,6 +462,37 @@ unsigned char *hud_hires_override_pixels_over(long asset, const unsigned char *o
 }
 
 #if !defined(HALO_MACOS_NATIVE_METAL)
+static unsigned long gl_eviction_serial;
+
+static void hud_hires_gl_evict_all(void)
+{
+	long asset;
+	int evicted = 0;
+
+	for (asset = 0; asset < MAXIMUM_TEXTURES; asset++)
+	{
+		if (textures[asset].texture)
+		{
+			GLuint texture = textures[asset].texture;
+
+			glDeleteTextures(1, &texture);
+			textures[asset].texture = 0;
+			textures[asset].levels = 0;
+			evicted = 1;
+		}
+	}
+	if (evicted)
+	{
+		gl_eviction_serial++;
+		xgpu_gl_state_invalidate();
+	}
+}
+
+unsigned long hud_hires_gl_eviction_serial(void)
+{
+	return gl_eviction_serial;
+}
+
 /* the asset's GL texture made of these pixels (freed here), and kept */
 static unsigned int override_upload(long asset, unsigned char *pixels, unsigned long width, unsigned long height,
 	unsigned long *levels)
@@ -583,7 +614,17 @@ void hud_hires_map_unloaded(void)
 		textures[asset].decode_state = _decode_none;
 	}
 #endif
+#if !defined(HALO_MACOS_NATIVE_METAL)
+	hud_hires_gl_evict_all();
+#endif
 }
+
+#if !defined(HALO_MACOS_NATIVE_METAL)
+void hud_hires_gl_evict_textures(void)
+{
+	hud_hires_map_unloaded();
+}
+#endif
 
 void hud_hires_map_loaded(const long *assets, long count)
 {

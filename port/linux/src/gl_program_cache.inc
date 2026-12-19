@@ -86,6 +86,7 @@ struct program_cache_entry
 static struct
 {
 	BOOL enabled;
+	BOOL dirty;
 	FILE *file;
 	/* the end of the file's last whole entry: the next is written there */
 	unsigned long end;
@@ -292,7 +293,7 @@ static void program_cache_store(GLuint program, unsigned long long vertex_hash, 
 	header.data_hash = data_hash(binary, header.length);
 	if (length > 0 && fseek(program_cache.file, (long)program_cache.end, SEEK_SET) == 0 &&
 		fwrite(&header, sizeof(header), 1, program_cache.file) == 1 &&
-		fwrite(binary, header.length, 1, program_cache.file) == 1 && fflush(program_cache.file) == 0)
+		fwrite(binary, header.length, 1, program_cache.file) == 1)
 	{
 		entry = program_cache_find(vertex_hash, fragment_hash);
 		if (!entry)
@@ -317,6 +318,16 @@ static void program_cache_store(GLuint program, unsigned long long vertex_hash, 
 		}
 		program_cache.end += sizeof(header) + header.length;
 		program_cache.written++;
+		program_cache.dirty = TRUE;
 	}
 	free(binary);
+}
+
+/* flush once per frame after presentation instead of stalling mid-frame on each linked shader */
+static void program_cache_flush(void)
+{
+	if (!program_cache.enabled || !program_cache.dirty || !program_cache.file)
+		return;
+	if (fflush(program_cache.file) == 0)
+		program_cache.dirty = FALSE;
 }

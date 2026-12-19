@@ -17,6 +17,8 @@ memory_watch.c detects that by write-protecting the pages.
 #include "xgpu.h"
 #ifndef HALO_MACOS_NATIVE_METAL
 void xgpu_gl_note_texture_upload(unsigned long source_bytes);
+void hud_hires_gl_evict_textures(void);
+unsigned long hud_hires_gl_eviction_serial(void);
 #include "hud_hires.h"
 #include "text_hires.h"
 #include "port_config.h"
@@ -1181,25 +1183,37 @@ GLuint xgpu_texture_get(const DWORD *resource, const D3DCOLOR *palette, GLenum *
 void xgpu_texture_cache_begin_frame(void)
 {
 	static unsigned long asset_quality_seen;
+	static unsigned long hud_eviction_seen;
 	unsigned long asset_quality_changes = asset_quality_begin_frame();
+	unsigned long hud_eviction_serial;
 	unsigned long index, idle_since;
 	Uint64 now;
 
 	/* An accepted Asset Quality is drawn from the next frame: each bitmap
 	that has a high-res texture is found again as if its pixels had been
 	written (its own pixels may never have been uploaded: the texture stood
-	for them). The textures themselves are kept. Adapted from OpenCE b9e393c00. */
-	if (asset_quality_changes != asset_quality_seen)
+	for them). Switching Upres off or unloading a map also evicts stale GL
+	override textures so VRAM is released and map-specific composites cannot
+	leak across maps. Adapted from OpenCE b9e393c00. */
+	if (asset_quality_changes != asset_quality_seen && !asset_quality_upres())
+		hud_hires_gl_evict_textures();
+	hud_eviction_serial = hud_hires_gl_eviction_serial();
+	if (asset_quality_changes != asset_quality_seen || hud_eviction_serial != hud_eviction_seen)
 	{
 		asset_quality_seen = asset_quality_changes;
+		hud_eviction_seen = hud_eviction_serial;
 		for (index = 0; index < TEXTURE_BUCKET_COUNT; index++)
 		{
 			struct texture_entry *entry;
 
 			for (entry = texture_buckets[index]; entry; entry = entry->next)
 			{
-				if (hud_hires_bitmap_at(entry->address, entry->description.width, entry->description.height))
+				if (entry->override >= 0 ||
+					hud_hires_bitmap_at(entry->address, entry->description.width, entry->description.height))
+				{
 					entry->generation = 0;
+					entry->override = -1;
+				}
 			}
 		}
 		/* (a recent lookup does not look at the generation) */

@@ -26,6 +26,7 @@ Conventions carried over from the Xbox:
 #include "sdl_platform.h"
 #include "../game/stats_log.h"
 #include "halo_ui_pointer.h"
+#include "halo_frame_pacing.h"
 #include "port_config.h"
 #ifndef HALO_ANDROID
 #include "desktop_render_scale.h"
@@ -34,7 +35,9 @@ Conventions carried over from the Xbox:
 #include "../../macos/renderer_config.h"
 #endif
 
+#include <errno.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -297,7 +300,7 @@ struct program_entry
 	/* constants_serial at the program's last constant upload (constants_store) */
 	unsigned long long constants_serial;
 	/* draw_uniforms_serial when the uniforms below were brought up to date */
-	unsigned long uniforms_serial;
+	unsigned long long uniforms_serial;
 	/* what the program's other uniforms hold (all ones: unknown) */
 	struct draw_uniforms uniforms;
 };
@@ -595,6 +598,65 @@ static void frame_pacing_wait(void)
 	}
 }
 #endif
+
+/* Optional presentation frame rate cap (display.frame_limit on macOS, or
+HALO_FRAME_LIMIT on platforms where port_config.c does not register it; 0 is
+uncapped). Only paces completed frames while Smooth Motion interpolation is on,
+leaving the original 30 Hz simulation and 60 Hz vblank untouched. */
+static struct halo_frame_pacing gl_frame_limit_pacing;
+
+static long gl_frame_limit_setting(void)
+{
+#if defined(HALO_MACOS)
+	return config_integer("display.frame_limit");
+#else
+	static int initialized;
+	static long env_limit;
+
+	if (!initialized)
+	{
+		const char *value = getenv("HALO_FRAME_LIMIT");
+
+		if (value && *value)
+		{
+			char *end = NULL;
+			long parsed = strtol(value, &end, 10);
+
+			if (end && *end == '\0' && parsed > 0)
+				env_limit = parsed;
+		}
+		initialized = 1;
+	}
+	return env_limit;
+#endif
+}
+
+static void gl_frame_limit_wait(void)
+{
+	struct timespec now;
+	uint64_t deadline;
+	struct timespec until;
+	int status;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L)
+	{
+		halo_frame_pacing_reset(&gl_frame_limit_pacing);
+		return;
+	}
+	deadline = halo_frame_pacing_deadline(&gl_frame_limit_pacing,
+		(uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec,
+		gl_frame_limit_setting(), halo_interpolation_enabled());
+	if (!deadline)
+		return;
+	until.tv_sec = (time_t)(deadline / UINT64_C(1000000000));
+	until.tv_nsec = (long)(deadline % UINT64_C(1000000000));
+	do
+	{
+		status = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL);
+	} while (status == EINTR);
+	if (status)
+		halo_frame_pacing_reset(&gl_frame_limit_pacing);
+}
 
 /* ---------- GL state cache
 
@@ -1664,23 +1726,26 @@ width and the menus' centering (halo_screen_ui_offset) */
 static void ui_point_from_window(float window_x, float window_y, short *x, short *y)
 {
 	struct render_target_entry *back_buffer = render_target_get(&device.back_buffer);
-	int window_width, window_height, pixel_width, pixel_height, width, height, left, top;
+	int window_width = 0, window_height = 0, pixel_width = 0, pixel_height = 0;
+	int width, height, left, top;
 	float screen_x, screen_y;
 
 	*x = *y = -1;
-	if (!back_buffer)
+	if (!back_buffer || !back_buffer->target.gl_width || !back_buffer->target.gl_height)
 		return;
 	platform_video_window_size(&window_width, &window_height);
 	platform_video_drawable_size(&pixel_width, &pixel_height);
-	if (window_width <= 0 || window_height <= 0)
+	if (window_width <= 0 || window_height <= 0 || pixel_width <= 0 || pixel_height <= 0)
 		return;
 	width = pixel_width;
-	height = (int)((long)pixel_width * back_buffer->target.gl_height / back_buffer->target.gl_width);
+	height = (int)((long long)pixel_width * back_buffer->target.gl_height / back_buffer->target.gl_width);
 	if (height > pixel_height)
 	{
 		height = pixel_height;
-		width = (int)((long)pixel_height * back_buffer->target.gl_width / back_buffer->target.gl_height);
+		width = (int)((long long)pixel_height * back_buffer->target.gl_width / back_buffer->target.gl_height);
 	}
+	if (width <= 0 || height <= 0)
+		return;
 	left = (pixel_width - width) / 2;
 	top = (pixel_height - height) / 2;
 	screen_x = (window_x * pixel_width / window_width - left) * (float)back_buffer->target.width / (float)width;
@@ -1862,8 +1927,8 @@ BOOL WINAPI D3DDevice_IsBusy(void)
 
 void WINAPI D3DDevice_KickPushBuffer(void)
 {
-	if (device.gl_ready)
-		glFlush();
+	/* OpenGL queues and orders draws on its own; flushing mid-frame stalls
+	the driver unnecessarily before presentation. */
 }
 
 void WINAPI D3DDevice_InsertCallback(D3DCALLBACKTYPE type, D3DCALLBACK callback, DWORD context)
@@ -3481,7 +3546,7 @@ counts the conversions */
 
 static DWORD draw_uniform_inputs[DRAW_UNIFORM_INPUT_COUNT];
 static struct draw_uniforms draw_uniforms;
-static unsigned long draw_uniforms_serial;
+static unsigned long long draw_uniforms_serial;
 
 /* sets a program's uniform unless it already holds value */
 static void uniform_vec4(GLint location, float *shadow, const float *value, int count)
@@ -5209,36 +5274,47 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 			write_screenshot(back_buffer);
 
 		platform_video_drawable_size(&window_width, &window_height);
-		/* letterbox to the back buffer's aspect ratio */
-		width = window_width;
-		height = (int)((long)window_width * back_buffer->target.gl_height / back_buffer->target.gl_width);
-		if (height > window_height)
+		if (window_width > 0 && window_height > 0 && back_buffer &&
+			back_buffer->target.gl_width && back_buffer->target.gl_height)
 		{
-			height = window_height;
-			width = (int)((long)window_height * back_buffer->target.gl_width / back_buffer->target.gl_height);
+			/* letterbox to the back buffer's aspect ratio */
+			width = window_width;
+			height = (int)((long long)window_width * back_buffer->target.gl_height / back_buffer->target.gl_width);
+			if (height > window_height)
+			{
+				height = window_height;
+				width = (int)((long long)window_height * back_buffer->target.gl_width / back_buffer->target.gl_height);
+			}
+			x = (window_width - width) / 2;
+			y = (window_height - height) / 2;
+			/* Creating an FBO binds both read and draw targets. Resolve it before
+			   selecting the window, including on the first/loading frame. */
+			read_framebuffer = framebuffer_get(back_buffer->target.texture, 0);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+			glDisable(GL_SCISSOR_TEST);
+			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+			glClear(GL_COLOR_BUFFER_BIT);
+			if (width > 0 && height > 0)
+			{
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, read_framebuffer);
+				/* row 0 of the render target is the top of the picture */
+				glBlitFramebuffer(0, 0, (GLint)back_buffer->target.gl_width, (GLint)back_buffer->target.gl_height,
+					x, y + height, x + width, y, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+			}
 		}
-		x = (window_width - width) / 2;
-		y = (window_height - height) / 2;
-		/* Creating an FBO binds both read and draw targets. Resolve it before
-		   selecting the window, including on the first/loading frame. */
-		read_framebuffer = framebuffer_get(back_buffer->target.texture, 0);
-		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-		glDisable(GL_SCISSOR_TEST);
-		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-		glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-		glClear(GL_COLOR_BUFFER_BIT);
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, read_framebuffer);
-		/* row 0 of the render target is the top of the picture */
-		glBlitFramebuffer(0, 0, (GLint)back_buffer->target.gl_width, (GLint)back_buffer->target.gl_height,
-			x, y + height, x + width, y, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 		flare_query_buffer_seal();
 #endif
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 		platform_video_swap();
+#ifdef HALO_GL_PROGRAM_CACHE
+		program_cache_flush();
+#endif
 #if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
 		frame_pacing_wait();
 #endif
+		gl_frame_limit_wait();
 #ifdef HALO_DESKTOP_GL_FLARE_QUERIES
 		flare_query_buffer_collect();
 #endif
