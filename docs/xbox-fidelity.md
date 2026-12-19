@@ -500,6 +500,48 @@ opened on a macOS 26 machine, a campaign played through, a listen to the new
 mixer by ear, a match between machines on two networks, and a comparison
 with an Xbox.
 
+### Selective Tier 1 upstream bug fixes (December 18, 2026)
+
+Reviewed `upstream/main` at `1d9600b96` (December 18, 2026) against Halo OG's
+Xbox fidelity boundaries and selectively ported eight engine, save, input,
+rendering, and build-safety fixes. Menu UI replacements, non-OG rendering
+features, co-op/new game modes, and community map converter changes remain
+unintegrated; the full upstream history is not marked reviewed-through.
+
+| Area | Upstream | Licence era | Halo OG | How | Decision |
+| --- | --- | --- | --- | --- | --- |
+| Menu widget teardown & mouse target UAF | `2fd06579d`, `8ee839d8b` | AGPL | `744fd1cd0` | Adapted | Guard `ui_widget_delete_children_recursive` against child-first deletion replacing a parent (`delete_recursion_lock`), and forget deleted widgets in the UI mouse hit-test table (`_ui_mouse_target_deleted`). Adapted to Halo OG's `ui_mouse_target` layout. |
+| Aborted map precache header corruption | `d8fafaf85`, `5b8eaec9a` | AGPL | `f49ddd499` | Adapted | Blank cache slot header at file offset 0 before precaching begins, invalidate closed/failed slots, and skip `INVALID_HANDLE_VALUE` slots in `cached_map_files_find_free_map` while preserving Halo OG's slot size comparison. |
+| Read-only campaign save probing | `b626e9910` | AGPL | `ed253acd6` | Adopted | Open campaign persistent storage read-only (`GENERIC_READ`, `OPEN_EXISTING`) when reading headers/saves and stop deleting saves on failed reads so inspecting a profile cannot wipe an incompatible save. |
+| Memory, handle, gamepad & GL leaks | `7124534a4` | CC0 | `ce216ac32` | Adapted | Close handles on `cached_map_file_invalidate`, release D3D backbuffer surfaces in `progress_bar_render` and `_rasterizer_present`, close accepted sockets on OOM in `accept_endpoint`, release failed thread/mutex pool slots in `thread_win32.c`, free `texture_page` on allocation failure, guard `realloc` OOM in `xgpu_text.c` and `d3d8_gl.c`, invalidate `mip_composites` and run `screen_render_targets_retire` on `HALO_ANDROID`, close removed gamepads (`SDL_EVENT_GAMEPAD_REMOVED` / `host_sdl_close_gamepad`) across Android/macOS/iOS hosts, and clean up failed `host_sdl_open_audio_stream` allocations. |
+| Uninitialized weapon HUD state | `f7301fcd0` | CC0 | `38a180ba7` | Adopted | Zero `struct weapon_interface_state` in `weapon_build_weapon_interface_state` before populating magazines so unused magazine slots and padding do not leak caller stack bytes. (`hud_weapon.c` secondary-magazine guards were already present.) |
+| Keyboard crouch-walking | `f50226885`, `66d34b9e6` | CC0 | `546fd6bb2` | Adapted | Scale crouched keyboard movement in `port/linux/src/xinput_sdl.c` (`keyboard_gamepad`) to land at 0.97 throttle magnitude on both cardinals and diagonals after `input_xbox.c`'s 9000 dead zone and `input_abstraction.c`'s diagonal square-projection (`sqrt(2)`), keeping grounded keyboard movement below `player_control.c`'s 0.98 uncrouch cutoff while leaving standing movement and menu navigation unchanged. |
+| Smooth Motion vehicle headlights | `4f2ac5447` | AGPL | `6092009c9` | Adapted | When `halo_interpolation_enabled()` is on, submit attached vehicle dynamic lights from `object_get_marker_by_name` (`light_get_attachment_pose`, guarded on `> 0`) so beams align with interpolated vehicle models and flares when reversing. Smooth Motion off keeps stock 30 Hz poses. |
+| Duplicate weak fallbacks & link check | `2c95a523c` | AGPL | `c5693a61f` | Adopted | Remove all 52 already-defined weak fallbacks and unused `platform.h`/`stdlib.h` includes from `port/linux/src/halo_linker_common.c` (verified 56 -> 0 overlaps across all 1,465 Mac guest objects), and enforce zero overlap in `tools/linux_link_check.py`. |
+
+Validation on December 18 on branch `pfista/review-opence-upstream-fixes`
+(Apple Silicon Mac, local and unreleased):
+
+- **Targeted fixtures (70/70 passed):** seven new ASan+UBSan regression modules
+  with negative controls (`tools/test_widget_delete.py`,
+  `tools/test_cache_copy_header.py`, `tools/test_persistent_storage.py`,
+  `tools/test_resource_leaks.py`, `tools/test_weapon_interface_state.py`,
+  `tools/test_keyboard_crouch.py`,
+  `tools/test_vehicle_headlight_interpolation.py`), `tools/test_linux_link_check.py`,
+  plus existing cache, save-migration, controller-settings, GL target-retire,
+  Mac renderer-build, and Mac/iOS service-import tests.
+- **Native builds and compile checks:** full native Metal Mac guest and host
+  build (`tools/macos_build.py --build-only`, 1,477 guest steps + host link),
+  zero `halo_linker_common.o` symbol overlaps across the 1,465 freshly built
+  guest objects, `port/macos/tests/audio_bridge.c` runtime pass against the
+  updated `port/macos/host/host_sdl.c`, `d3d8_gl.o` compile check under the
+  Android OpenGL ES guest configuration, and `-Wall -Wextra -Werror` syntax
+  check on `port/android/host/host_sdl.c`.
+
+Not tested in this pass: live builds or runs on Windows, Linux, Android, or
+iOS; live macOS app launch/playtest of reversing vehicle headlights, controller
+hot-unplug, or campaign save browsing; and retail Xbox comparisons.
+
 ## Desktop OpenGL lens flare visibility
 
 Since `42256112`, Windows and Linux use the latest completed visibility test for each light and
