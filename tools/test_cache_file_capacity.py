@@ -54,6 +54,7 @@ typedef struct { uint32_t low, high; } FILETIME;
 #define TRUE 1
 #define FALSE 0
 #define NONE (-1)
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define csstrlen strlen
 #define csprintf sprintf
 #define match_assert(file,line,condition) assert(condition)
@@ -86,6 +87,7 @@ int32_t fixture_slot_capacity(short index) { return cached_map_file_get_size(ind
 int fixture_slot(int32_t file_length, short scenario_type, short open_index) {
     cache_file_globals.open_map_file_index = open_index;
     for(short i = 0; i < NUMBER_OF_CACHED_MAP_FILES; i++) {
+        map_slots[i].file = (HANDLE)(intptr_t)(i + 1);
         map_slots[i].last_modification_date.low = (uint32_t)i + 1;
         map_slots[i].last_modification_date.high = 0;
     }

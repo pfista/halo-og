@@ -398,6 +398,8 @@ static void cached_map_file_set_modification_date(
 	short map_file_index);
 static void cached_map_file_read_header(
 	short map_file_index);
+static boolean cached_map_file_write_blank_header(
+	short map_file_index);
 static void cached_map_files_delete(
 	short map_file_index);
 static void cache_files_verify_language(
@@ -796,11 +798,7 @@ boolean cache_files_precache_map_begin(
 		if (cache_file_read_header_from_dvd(cache_map_name, &header))
 		{
 			long buffer_size = cache_copy_buffer_size(copy_map);
-#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			void *buffer;
-#else
-			void *buffer = texture_cache_steal_memory(buffer_size);
-#endif
 			short map_file_index = cached_map_files_find_free_map(
 				header.file_length,
 				header.scenario_type);
@@ -814,7 +812,6 @@ boolean cache_files_precache_map_begin(
 					(int)header.scenario_type, (int)header.file_length);
 				return FALSE;
 			}
-			map_file = cached_map_file_get(map_file_index);
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			native_cache_copy_verified = FALSE;
@@ -824,10 +821,30 @@ boolean cache_files_precache_map_begin(
 				error(_error_silent, "couldn't verify the source or invalidate its cache certificate for map '%s'", cache_map_name);
 				return FALSE;
 			}
+#endif
+			/* port: and the file names no map until the copy is done. The
+			copy writes the map's header last, once the rest is in the file:
+			one stopped before that (cache_files_precache_map_end, when
+			another map is asked for or loaded) left the header of the map
+			the file held before, over that map's data overwritten in part,
+			and the file was taken for that map again
+			(cached_map_file_read_header), whose tags then read as damaged */
+			if (!cached_map_file_write_blank_header(map_file_index))
+			{
+				error(_error_silent, "couldn't clear cache file %d for map '%s'", map_file_index, cache_map_name);
+				if (copy_map)
+				{
+					display_error_damaged_media();
+				}
+
+				return FALSE;
+			}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			native_cache_copy_header = header;
 			native_cache_copy_verified = TRUE;
-			buffer = texture_cache_steal_memory(buffer_size);
 #endif
+			buffer = texture_cache_steal_memory(buffer_size);
+			map_file = cached_map_file_get(map_file_index);
 			memset(
 				&map_file->header,
 				0,
@@ -1528,7 +1545,9 @@ static short cached_map_files_find_free_map(
 		{
 			struct cached_map_file *map_file = cached_map_file_get(map_file_index);
 
-			if (cached_map_file_get_size(map_file_index) >= file_length)
+			/* port: a failed write closes this file until the cache reopens */
+			if (map_file->file != INVALID_HANDLE_VALUE &&
+				cached_map_file_get_size(map_file_index) >= file_length)
 			{
 				if (best_map_file_index == NONE ||
 					cached_map_file_get_size(map_file_index) < cached_map_file_get_size(best_map_file_index) ||
@@ -1546,7 +1565,8 @@ static short cached_map_files_find_free_map(
 	match_assert(
 		"c:\\halo\\SOURCE\\cache\\cache_files_windows.c",
 		1200,
-		cache_file_globals.open_map_file_index!=best_map_file_index);
+		/* port: there may be no writable file left */
+		best_map_file_index == NONE || cache_file_globals.open_map_file_index != best_map_file_index);
 
 	return best_map_file_index;
 }
@@ -1782,6 +1802,33 @@ static void cached_map_file_read_header(
 	}
 
 	return;
+}
+
+/* port: a cache file's header blanked on the disc, as a new cache file's
+is (cache_files_open_cache_files), and in memory: the file then holds no
+map. One that cannot be written is closed, used no more */
+static boolean cached_map_file_write_blank_header(
+	short map_file_index)
+{
+	struct cached_map_file *map_file = cached_map_file_get(map_file_index);
+	OVERLAPPED overlapped;
+	unsigned long written = 0;
+
+	memset(&map_file->header, 0, sizeof(map_file->header));
+	if (map_file->file == INVALID_HANDLE_VALUE)
+		return FALSE;
+
+	/* (the port's WriteFile reports the result of the positioned write
+	directly, even when a failed write would complete its async request) */
+	memset(&overlapped, 0, sizeof(overlapped));
+	if (!WriteFile(map_file->file, &map_file->header, sizeof(map_file->header), &written, &overlapped) ||
+		written != sizeof(map_file->header))
+	{
+		cached_map_file_invalidate(map_file_index);
+		return FALSE;
+	}
+
+	return TRUE;
 }
 
 static struct cache_file_request *cache_request_get(
