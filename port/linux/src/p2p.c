@@ -32,7 +32,7 @@ link games as if they were on one LAN, without a server of this project's.
   tunnel packet is sealed with a key of the session's for its direction,
   its header (the sender and the packet's number, the nonce) authenticated
   too, and a packet already received, or from further back than the last
-  64, is dropped.
+  1024, is dropped.
 - Each peer gets a virtual address in 100.64.0.0/10, which the game sees
   (XNetXnAddrToInAddr maps the peer's XNADDR to it). The game's datagrams
   to a peer go onto the tunnel from xnet.c at once (p2p_send_datagram);
@@ -77,8 +77,9 @@ enum
 	datagram (WSAStartup's iMaxUdpDg) with its ports */
 	MAXIMUM_INNER_SIZE = 1400,
 	MAXIMUM_PACKET_SIZE = TUNNEL_HEADER_SIZE + MAXIMUM_INNER_SIZE + P2P_TAG_SIZE,
-	/* the packets received out of order that are still taken */
-	REPLAY_WINDOW = 64,
+	/* the packets received out of order that are still taken (16 * 64 = 1024) */
+	REPLAY_WINDOW_WORDS = 16,
+	REPLAY_WINDOW = REPLAY_WINDOW_WORDS * 64,
 
 	/* a host needs a UDP stand-in for two or three ports of every other
 	machine, and a stream for each one's connection; one peer can have no
@@ -180,7 +181,7 @@ struct peer
 	REPLAY_WINDOW before it were (bit n: highest - n) */
 	unsigned long long send_counter;
 	unsigned long long receive_highest;
-	unsigned long long receive_window;
+	unsigned long long receive_window[REPLAY_WINDOW_WORDS];
 	unsigned long virtual_address;
 	int is_host;
 	int connected;
@@ -1263,7 +1264,7 @@ int p2p_peer_offered(const unsigned char *peer_identifier, const unsigned char *
 		memcpy(peer->send_key, is_host ? joiner_key : host_key, P2P_SHA256_SIZE);
 		memcpy(peer->receive_key, is_host ? host_key : joiner_key, P2P_SHA256_SIZE);
 		/* (packets are numbered from 1) */
-		peer->receive_window = 1;
+		peer->receive_window[0] = 1ULL;
 		peer->virtual_address = virtual_address_for(peer_identifier);
 		peer->is_host = is_host;
 		peer->offered_time = p2p_now();
@@ -1308,23 +1309,59 @@ nor from before the window */
 static int packet_fresh(const struct peer *peer, unsigned long long counter)
 {
 	unsigned long long behind;
+	unsigned int word, bit;
 
 	if (counter > peer->receive_highest)
 		return 1;
 	behind = peer->receive_highest - counter;
-	return behind < REPLAY_WINDOW && !((peer->receive_window >> behind) & 1);
+	if (behind >= REPLAY_WINDOW)
+		return 0;
+	word = (unsigned int)(behind >> 6);
+	bit = (unsigned int)(behind & 63);
+	return !((peer->receive_window[word] >> bit) & 1ULL);
 }
 
 static void packet_received(struct peer *peer, unsigned long long counter)
 {
+	unsigned long long behind;
+	unsigned int word, bit;
+
 	if (counter > peer->receive_highest)
 	{
 		unsigned long long ahead = counter - peer->receive_highest;
 
-		peer->receive_window = ahead >= REPLAY_WINDOW ? 0 : peer->receive_window << ahead;
+		if (ahead >= REPLAY_WINDOW)
+		{
+			memset(peer->receive_window, 0, sizeof(peer->receive_window));
+		}
+		else
+		{
+			unsigned int word_shift = (unsigned int)(ahead >> 6);
+			unsigned int bit_shift = (unsigned int)(ahead & 63);
+			int index;
+
+			for (index = REPLAY_WINDOW_WORDS - 1; index >= 0; index--)
+			{
+				unsigned long long value = 0;
+
+				if (index >= (int)word_shift)
+				{
+					value = peer->receive_window[index - (int)word_shift] << bit_shift;
+					if (bit_shift && index > (int)word_shift)
+						value |= peer->receive_window[index - (int)word_shift - 1] >> (64 - bit_shift);
+				}
+				peer->receive_window[index] = value;
+			}
+		}
 		peer->receive_highest = counter;
 	}
-	peer->receive_window |= 1ULL << (peer->receive_highest - counter);
+	behind = peer->receive_highest - counter;
+	if (behind < REPLAY_WINDOW)
+	{
+		word = (unsigned int)(behind >> 6);
+		bit = (unsigned int)(behind & 63);
+		peer->receive_window[word] |= 1ULL << bit;
+	}
 }
 
 /* newest: the packet is the highest numbered yet (a replayed or delayed one
