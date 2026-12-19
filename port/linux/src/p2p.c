@@ -118,7 +118,7 @@ enum
 	LOOP_INTERVAL = 10,
 	PUNCH_INTERVAL = 200,
 	PING_INTERVAL = 1000,
-	ENDPOINT_SWITCH_TIME = 3000,
+	ENDPOINT_SWITCH_TIME = 250,
 	PEER_TIMEOUT = 20000,
 	PUNCH_TIMEOUT = 30000,
 	JOIN_TIMEOUT = 90000,
@@ -2883,8 +2883,8 @@ static void update_hosting(void)
 	{
 		char text[2 * (P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE) + 1];
 
-		/* one invite for the whole run, so a link keeps working from game
-		to game */
+		/* Generate a fresh invite token whenever starting host mode so past
+		public or ended sessions' links cannot join later games. */
 		if (!p2p.has_token)
 		{
 			unsigned char bytes[P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE];
@@ -2913,6 +2913,10 @@ static void update_hosting(void)
 	else if (!want && p2p.hosting)
 	{
 		p2p.hosting = 0;
+		p2p.has_token = 0;
+		memset(p2p.token, 0, sizeof(p2p.token));
+		p2p.invite[0] = 0;
+		p2p.invite_copied = 0;
 		game_directory_set_invite(NULL);
 		p2p_signal_stop_hosting();
 		p2p_discord_set_hosting(NULL, 0, 0);
@@ -2930,6 +2934,44 @@ static void update_hosting(void)
 			p2p.reported_player_maximum = maximum;
 			p2p_discord_set_hosting(p2p.invite + sizeof(P2P_INVITE_PREFIX) - 1, count, maximum);
 		}
+	}
+}
+
+/* Rotate the invite if a live host transitions from public directory hosting
+to private hosting, so the previously published link stops working. */
+static void update_hosting_privacy(void)
+{
+	static int hosting_was_public;
+
+	if (!p2p.hosting)
+	{
+		hosting_was_public = 0;
+		return;
+	}
+	{
+		int is_public = config_boolean("network.public_games") ? 1 : 0;
+
+		if (hosting_was_public && !is_public)
+		{
+			unsigned char bytes[P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE];
+			char text[2 * (P2P_KEY_HASH_SIZE + P2P_TOKEN_SIZE) + 1];
+
+			posix_random_bytes(p2p.token, sizeof(p2p.token));
+			p2p.has_token = 1;
+			p2p_key_hash(p2p_public_key(), bytes);
+			memcpy(bytes + P2P_KEY_HASH_SIZE, p2p.token, P2P_TOKEN_SIZE);
+			p2p_hex(bytes, sizeof(bytes), text);
+			snprintf(p2p.invite, sizeof(p2p.invite), P2P_INVITE_PREFIX "%s", text);
+			memcpy(p2p.clipboard, p2p.invite, sizeof(p2p.clipboard));
+			p2p.has_clipboard = 1;
+			p2p.invite_copied = 1;
+			game_directory_set_invite(p2p.invite);
+			p2p_signal_stop_hosting();
+			p2p_signal_host(p2p.token);
+			p2p.reported_player_count = -1;
+			platform_log("Internet play: rotated invite after leaving the public directory.");
+		}
+		hosting_was_public = is_public;
 	}
 }
 
@@ -3496,6 +3538,7 @@ static void *p2p_thread(void *unused)
 		update_peers();
 		expire_proxies();
 		stun_update();
+		update_hosting_privacy();
 		update_hosting();
 		update_joining();
 		update_upnp();
