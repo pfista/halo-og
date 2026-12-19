@@ -494,6 +494,26 @@ static void sample(struct xgpu_text *text, const struct nv2a_pixel_shader_key *k
 	}
 }
 
+/* The effect's ordinary tint multiplies t0.rgb by v1.rgb, then optionally
+by the fog factor. Its final combiner copies that product. Other combiners
+can add colour even in black parts of the primary map. */
+static BOOL black_zsprite_adds_nothing(const struct nv2a_pixel_shader_key *key)
+{
+	const DWORD *state = key->combiner_state;
+	int count = state[D3DRS_PSCOMBINERCOUNT] & 0xff;
+
+	return (key->coverage_alpha & XGPU_PS_ADDITIVE_ZSPRITE_BIT) != 0 &&
+		!(key->coverage_alpha & XGPU_PS_COVERAGE_ALPHA_BIT) &&
+		key->sampler_type[1] == _xgpu_sampler_2d &&
+		!key->border_axes[1] && !key->alpha_kill[0] &&
+		state[D3DRS_PSFINALCOMBINERINPUTSABCD] == 0x0000000c &&
+		state[D3DRS_PSRGBINPUTS0] == 0x08050000 && state[D3DRS_PSRGBOUTPUTS0] == 0xc0 &&
+		(count == 1 || (count == 2 && state[D3DRS_PSRGBINPUTS0 + 1] == 0x0c140000 &&
+			state[D3DRS_PSRGBOUTPUTS0 + 1] == 0xc00)) &&
+		!*config_string("debug.gpu_debug_expression") &&
+		!config_boolean("debug.gpu_debug_texture0") && !config_boolean("debug.gpu_debug_flat");
+}
+
 static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader_key *key, int stage,
 	enum shader_language language, unsigned int alpha_border_mask, unsigned int volume_border_mask)
 {
@@ -515,6 +535,17 @@ static void texture_stage(struct xgpu_text *text, const struct nv2a_pixel_shader
 	{
 	case _mode_project2d:
 	case _mode_project3d:
+		if (stage == 1 && language != _shader_msl && black_zsprite_adds_nothing(key))
+		{
+			/* The neighbouring fragments may discard. Take the gradients
+			before that decision so the depth map retains its mip level. */
+			xgpu_text_append(text,
+				"\tvec2 depth_uv = (xT1.xy / (xT1.w != 0.0 ? xT1.w : 1.0)) * texture_scale[1].xy;\n"
+				"\tvec2 dx = dFdx(depth_uv), dy = dFdy(depth_uv);\n"
+				"\tif (all(equal(t0.rgb, vec3(0.0)))) discard;\n"
+				"\tt1 = textureGrad(tex1, depth_uv, dx, dy);\n");
+			break;
+		}
 		snprintf(coordinates, sizeof(coordinates), "%s(xT%d.xyz / (xT%d.w != 0.0 ? xT%d.w : 1.0), 1.0)", vec4, stage, stage, stage);
 		xgpu_text_append(text, "\tt%d = ", stage);
 		sample(text, key, stage, coordinates, language, alpha_border_mask, volume_border_mask);
@@ -786,7 +817,7 @@ static void pixel_shader_body(struct xgpu_text *text, const struct nv2a_pixel_sh
 		xgpu_text_append(text, ";\n\t%s result = %s(fA * fB + (1.0 - fA) * fC + fD, fG);\n", vec4, vec4);
 	}
 
-	if (key->coverage_alpha)
+	if (key->coverage_alpha & XGPU_PS_COVERAGE_ALPHA_BIT)
 		xgpu_text_append(text, "\tresult.a = mix(1.0, result.a, t0.g);\n");
 	if (key->alpha_test_function)
 	{

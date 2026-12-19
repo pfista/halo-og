@@ -116,13 +116,21 @@ struct nv2a_pixel_shader_key
 	unsigned char fog_table_mode;
 	/* inside a visibility test: count the samples that pass (Android) */
 	unsigned char count_samples;
-	/* a high-res HUD meter (hud_hires.h) drawn with the meter's blend (the
-	destination kept by the source's alpha): that alpha is eased to 1 by the
-	coverage texture 0's green holds, so that the meter darkens what is
-	behind it only where it covers it (the Xbox's point-sampled meters stop
-	at their texels' edges; filtered ones have a fringe of faint texels) */
+	/* bit 0 (XGPU_PS_COVERAGE_ALPHA_BIT): a high-res HUD meter (hud_hires.h)
+	drawn with the meter's blend (the destination kept by the source's alpha):
+	that alpha is eased to 1 by the coverage texture 0's green holds, so that
+	the meter darkens what is behind it only where it covers it (the Xbox's
+	point-sampled meters stop at their texels' edges; filtered ones have a
+	fringe of faint texels).
+	bit 1 (XGPU_PS_ADDITIVE_ZSPRITE_BIT): GL-only flag for an additive z-sprite
+	draw whose only observable output is RGB, letting nv2a_psh.c discard black
+	primary texels before sampling the depth map without growing the 260-byte
+	Metal pixel-shader key ABI. */
 	unsigned char coverage_alpha;
 };
+
+#define XGPU_PS_COVERAGE_ALPHA_BIT 1u
+#define XGPU_PS_ADDITIVE_ZSPRITE_BIT 2u
 
 /* A dependent bump or dot stage consumes the earlier texture as vector data,
    including on converted maps where it is no longer stored as P8. */

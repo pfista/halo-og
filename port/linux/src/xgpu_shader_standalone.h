@@ -35,6 +35,8 @@ struct nv2a_pixel_shader_key {
     unsigned long alpha_test_function;
     unsigned char fog_enable, fog_table_mode, count_samples, coverage_alpha;
 };
+#define XGPU_PS_COVERAGE_ALPHA_BIT 1u
+#define XGPU_PS_ADDITIVE_ZSPRITE_BIT 2u
 struct xgpu_capabilities { int border_clamp; const char *shading_language; };
 extern struct xgpu_capabilities xgpu_capabilities;
 static inline const char *config_string(const char *name) { (void)name; return ""; }
