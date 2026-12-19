@@ -238,7 +238,8 @@ static int directory_game(struct directory_json *j, struct halo_directory_game *
         directory_map(game->map) && directory_read_invite(game->invite) && game->network_version > 0 &&
         game->max_players > 0 && game->player_count <= game->max_players && game->gametype[0];
 }
-int halo_directory_parse_games(const char *json, int size, struct halo_directory_game *games, int capacity)
+int halo_directory_parse_games_filtered(const char *json, int size, struct halo_directory_game *games, int capacity,
+    int primary_version, int alternate_version)
 {
     struct directory_json j;
     struct halo_directory_game game;
@@ -259,8 +260,24 @@ int halo_directory_parse_games(const char *json, int size, struct halo_directory
             bit = 4;
             if (!directory_token(&j, '[')) return -1;
             if (!directory_token(&j, ']')) do {
-                if (++scanned > 256 || !directory_game(&j, &game, &expiry)) return -1;
-                if (count < capacity) { games[count] = game; expiries[count++] = expiry; }
+                struct directory_json element_start = j;
+                if (++scanned > 256) return -1;
+                if (directory_game(&j, &game, &expiry)) {
+                    int version_ok = primary_version <= 0 ||
+                        game.network_version == primary_version ||
+                        (alternate_version > 0 && game.network_version == alternate_version);
+                    int live_ok = !(fields & 2) || expiry > server_time;
+                    if (version_ok && live_ok && count < capacity) {
+                        games[count] = game;
+                        expiries[count++] = expiry;
+                    }
+                } else {
+                    /* Skip an individual malformed or untrusted JSON entry so one
+                       bad listing cannot blank the entire server browser. Corrupt
+                       JSON syntax still fails the document. */
+                    j = element_start;
+                    if (!directory_skip(&j, 1)) return -1;
+                }
                 if (directory_token(&j, ']')) break;
                 if (!directory_token(&j, ',')) return -1;
             } while (1);
@@ -278,6 +295,10 @@ int halo_directory_parse_games(const char *json, int size, struct halo_directory
         games[kept++] = games[i];
     }
     return kept;
+}
+int halo_directory_parse_games(const char *json, int size, struct halo_directory_game *games, int capacity)
+{
+    return halo_directory_parse_games_filtered(json, size, games, capacity, 0, 0);
 }
 int halo_directory_parse_lease(const char *json, int size, char id[37], char token[65])
 {

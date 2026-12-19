@@ -31,7 +31,9 @@ class DirectoryTests(unittest.TestCase):
         command = ["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared"]
         if sys.platform == "win32":
             command += ["-D_CRT_SECURE_NO_WARNINGS"] + [
-                "-Wl,/EXPORT:" + name for name in ("halo_directory_parse_games", "halo_directory_encode",
+                "-Wl,/EXPORT:" + name for name in ("halo_directory_parse_games",
+                                                 "halo_directory_parse_games_filtered",
+                                                 "halo_directory_encode",
                                                  "halo_directory_parse_lease")]
         else:
             command += ["-fPIC"]
@@ -39,6 +41,9 @@ class DirectoryTests(unittest.TestCase):
         cls.lib = ctypes.CDLL(str(cls.library))
         cls.lib.halo_directory_parse_games.argtypes = [ctypes.c_char_p, ctypes.c_int,
                                                        ctypes.POINTER(Game), ctypes.c_int]
+        cls.lib.halo_directory_parse_games_filtered.argtypes = [
+            ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(Game), ctypes.c_int,
+            ctypes.c_int, ctypes.c_int]
         cls.lib.halo_directory_encode.argtypes = [ctypes.POINTER(Game), ctypes.c_char_p, ctypes.c_int]
         cls.lib.halo_directory_parse_lease.argtypes = [ctypes.c_char_p, ctypes.c_int,
                                                        ctypes.c_char_p, ctypes.c_char_p]
@@ -57,11 +62,13 @@ class DirectoryTests(unittest.TestCase):
         cls.temp.cleanup()
 
     def listing(self, **changes):
-        return dict(id="12345678-1234-1234-1234-123456789abc", name="Test host", map="downrush",
-                    gametype="Slayer", invite="halo-og://join/" + "a" * 64,
-                    player_count=1, max_players=16, network_version=11, expires_at=1090,
-                    netcode="distributed", open=True, in_progress=False, has_teams=False,
-                    score_limit=50, oddball_variant=False, **changes)
+        record = dict(id="12345678-1234-1234-1234-123456789abc", name="Test host", map="downrush",
+                      gametype="Slayer", invite="halo-og://join/" + "a" * 64,
+                      player_count=1, max_players=16, network_version=11, expires_at=1090,
+                      netcode="distributed", open=True, in_progress=False, has_teams=False,
+                      score_limit=50, oddball_variant=False)
+        record.update(changes)
+        return record
 
     def parse(self, games, capacity=64, **changes):
         document = dict(api_version=1, server_time=1000, games=games)
@@ -69,6 +76,14 @@ class DirectoryTests(unittest.TestCase):
         raw = json.dumps(document, ensure_ascii=False).encode()
         out = (Game * 64)()
         return self.lib.halo_directory_parse_games(raw, len(raw), out, capacity), out
+
+    def parse_filtered(self, games, primary_version, alternate_version=0, capacity=64, **changes):
+        document = dict(api_version=1, server_time=1000, games=games)
+        document.update(changes)
+        raw = json.dumps(document, ensure_ascii=False).encode()
+        out = (Game * 64)()
+        return self.lib.halo_directory_parse_games_filtered(
+            raw, len(raw), out, capacity, primary_version, alternate_version), out
 
     def test_expiry_server_clock_order_capacity_and_unknown_metadata(self):
         record = self.listing()
@@ -85,13 +100,24 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(self.parse([])[0], 0)
 
     def test_untrusted_paths_invites_counts_schema_and_unicode_names(self):
+        good = self.listing(name="Good host")
         for change in ({"map": "../stock"}, {"map": "bad/asset"}, {"map": "bad "},
                        {"invite": "https://evil.test/"}, {"player_count": 17},
                        {"max_players": 0}, {"open": "true"}, {"expires_at": -1},
                        {"score_limit": -1}, {"score_limit": 32768}, {"score_limit": True},
                        {"score_limit": 5.0}, {"oddball_variant": 1}, {"oddball_variant": "true"}):
             game = self.listing(); game.update(change)
-            self.assertEqual(self.parse([game])[0], -1, change)
+            # Individual malformed entries are skipped rather than blanking the browser.
+            self.assertEqual(self.parse([game])[0], 0, change)
+            count, out = self.parse([game, good])
+            self.assertEqual(count, 1, change)
+            self.assertEqual(out[0].name, b"Good host", change)
+        # Non-object entry or missing required field is skipped without dropping valid siblings.
+        count, out = self.parse([None, {}, {"name": "Partial"}, good])
+        self.assertEqual((count, out[0].name), (1, b"Good host"))
+        # Corrupt JSON syntax or invalid envelope still fails the whole parse.
+        corrupt = b'{"api_version":1,"server_time":1000,"games":[{"name":"unterminated'
+        self.assertEqual(self.lib.halo_directory_parse_games(corrupt, len(corrupt), (Game * 64)(), 64), -1)
         game = self.listing(); game["name"] = "é" * 32
         count, out = self.parse([game])
         self.assertEqual(count, 1)
@@ -99,6 +125,24 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(self.parse([], api_version=2)[0], -1)
         raw = b'{"api_version":1,"server_time":1,"games":[],"games":[]}'
         self.assertEqual(self.lib.halo_directory_parse_games(raw, len(raw), (Game * 64)(), 64), -1)
+
+    def test_version_filtering_runs_before_truncating_to_capacity(self):
+        # 70 incompatible listings ahead of 5 compatible ones (stock + practice bit):
+        # compatible listings must survive even though they sit past index 64.
+        incompatible = [self.listing(name=f"Old {i}", network_version=20006) for i in range(70)]
+        compatible = [
+            self.listing(name="MatchStock", network_version=20007),
+            self.listing(name="MatchPB", network_version=0xCE27),
+            self.listing(name="MatchStock2", network_version=20007),
+        ]
+        # Negative control: unfiltered parse truncates to 64 incompatible games.
+        raw_count, raw_out = self.parse(incompatible + compatible, capacity=64)
+        self.assertEqual(raw_count, 64)
+        self.assertTrue(all(raw_out[i].network_version == 20006 for i in range(raw_count)))
+        # Filtered parse keeps all 3 compatible entries past the 64-entry mark.
+        count, out = self.parse_filtered(incompatible + compatible, 20007, 0xCE27, capacity=64)
+        self.assertEqual(count, 3)
+        self.assertEqual([out[i].name for i in range(count)], [b"MatchStock", b"MatchPB", b"MatchStock2"])
 
     def test_host_encoding_escaping_bounds_and_lease(self):
         _, games = self.parse([self.listing()])

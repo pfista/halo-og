@@ -17,6 +17,15 @@ int game_directory_snapshot(struct halo_directory_game *games, int capacity) { r
 #include <SDL3/SDL.h>
 
 extern void platform_log(const char *format, ...);
+extern int halo_directory_parse_games_filtered(const char *json, int size,
+    struct halo_directory_game *games, int capacity, int primary_version, int alternate_version);
+#ifdef HALO_PORT_NETWORK_VERSION
+#define DIRECTORY_COMPATIBLE_VERSION HALO_PORT_NETWORK_VERSION
+#define DIRECTORY_COMPATIBLE_ALT_VERSION (HALO_PORT_NETWORK_VERSION | 0x8000)
+#else
+#define DIRECTORY_COMPATIBLE_VERSION 0
+#define DIRECTORY_COMPATIBLE_ALT_VERSION 0
+#endif
 static pthread_mutex_t directory_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct halo_directory_game hosted, cached[HALO_DIRECTORY_MAX_GAMES];
 static char host_invite[P2P_LINK_SIZE], directory_url[256];
@@ -197,7 +206,8 @@ static void *directory_worker(void *unused)
             size = request("GET", NULL, NULL, NULL, response, HALO_DIRECTORY_BODY_LIMIT, &status, &retry_after_seconds);
             browse_time = p2p_now();
             end_worker_http(NULL, NULL, 0);
-            count = size >= 0 && status == 200 ? halo_directory_parse_games(response, size, games, HALO_DIRECTORY_MAX_GAMES) : -1;
+            count = size >= 0 && status == 200 ? halo_directory_parse_games_filtered(response, size,
+                games, HALO_DIRECTORY_MAX_GAMES, DIRECTORY_COMPATIBLE_VERSION, DIRECTORY_COMPATIBLE_ALT_VERSION) : -1;
             if (count >= 0) {
                 browse_retry = browse_backoff = 0;
                 pthread_mutex_lock(&directory_lock);

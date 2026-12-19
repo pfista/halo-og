@@ -282,13 +282,13 @@ int main(int argc, char **argv)
 '''
 
 
-def compile_fixture(harness, path):
+def compile_fixture(harness, path, extra_flags=()):
     production = "\n".join(line for line in (PORT / "game_directory.c").read_text().splitlines()
                            if not line.startswith("#include "))
     fixture = path.with_suffix(".c")
     fixture.write_text(harness.replace("/* PRODUCTION_SOURCE */", production))
-    flags = ["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else []
-    subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
+    flags = ["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else ["-fsanitize=address,undefined"]
+    subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", *flags, *extra_flags,
                     "-Wno-unused-parameter", "-I", str(PORT), str(fixture),
                     str(PORT / "directory_protocol.c"), "-o", str(path)], check=True)
 
@@ -361,6 +361,131 @@ class DirectorySchedulerTests(unittest.TestCase):
     def test_registration_throttle_survives_host_toggle(self): self.run_fixture("host_throttle")
     def test_failed_renewal_retries_lease_then_resumes_normal_heartbeat(self): self.run_fixture("host_renew_failure")
     def test_page_exit_during_publication_does_not_send_queued_get(self): self.run_fixture("slow_publish")
+
+
+HARDENING = HARNESS.split("/* PRODUCTION_SOURCE */")[0] + r'''
+/* PRODUCTION_SOURCE */
+static int delete_calls, get_calls;
+static char last_delete_url[352], last_delete_lease[65];
+static const char *browse_payload;
+int halo_directory_http(const char *method, const char *url, const char *lease,
+    const char *body, char *response, int capacity, int *status, int *retry_after_seconds)
+{
+    (void)body;
+    assert(!directory_lock);
+    *retry_after_seconds = 0;
+    if (!strcmp(method, "POST")) {
+        *status = 201;
+        return snprintf(response, (unsigned)capacity,
+            "{\"id\":\"12345678-1234-1234-1234-123456789abc\",\"lease_token\":\"%064d\"}", 0);
+    }
+    if (!strcmp(method, "DELETE")) {
+        delete_calls++;
+        snprintf(last_delete_url, sizeof(last_delete_url), "%s", url);
+        snprintf(last_delete_lease, sizeof(last_delete_lease), "%s", lease ? lease : "");
+        *status = 204;
+        response[0] = 0;
+        return 0;
+    }
+    if (!strcmp(method, "GET")) {
+        int len = (int)strlen(browse_payload);
+        assert(len < capacity);
+        get_calls++;
+        memcpy(response, browse_payload, (size_t)len + 1);
+        *status = 200;
+        return len;
+    }
+    assert(0);
+    return -1;
+}
+static void SDL_Delay(unsigned delay)
+{
+    assert(!directory_lock);
+    ticks += delay;
+    if (!strcmp(mode, "quit_delete") && ticks == 200) {
+        /* Simulate clean quit while hosting: directory_release() sends DELETE
+           synchronously and stops the worker loop cleanly. */
+        directory_release();
+    }
+    if (!strcmp(mode, "filter_before_truncate") && ticks >= 200) {
+        longjmp(finished, 1);
+    }
+}
+int main(int argc, char **argv)
+{
+    (void)posts; (void)invite_b; (void)events; (void)expected_count; (void)event_count;
+    assert(argc == 2); mode = argv[1]; running = 1;
+    strcpy(directory_url, "https://directory.invalid");
+    if (!strcmp(mode, "quit_delete")) {
+        strcpy(invite_a, "halo-og://join/"); memset(invite_a + 15, 'a', 64); invite_a[79] = 0;
+        game_directory_set_invite(invite_a);
+        game_directory_publish("Quit host", "bloodgulch", 2, 1, 16, 20007, 1, 0, 0, 50, 0, 1);
+        /* directory_worker exits cleanly after directory_release() sets exiting=1. */
+        directory_worker(NULL);
+        assert(delete_calls == 1);
+        assert(strstr(last_delete_url, "/12345678-1234-1234-1234-123456789abc") != NULL);
+        assert(strlen(last_delete_lease) == 64);
+        /* Second release is a no-op (no duplicate DELETE). */
+        directory_release();
+        assert(delete_calls == 1);
+        return 0;
+    }
+    if (!strcmp(mode, "filter_before_truncate")) {
+        static char json_buf[HALO_DIRECTORY_BODY_LIMIT];
+        int pos = snprintf(json_buf, sizeof(json_buf), "{\"api_version\":1,\"server_time\":1000,\"games\":[");
+        /* 70 incompatible listings + 1 malformed entry ahead of 2 compatible games. */
+        for (int i = 0; i < 70; i++) {
+            pos += snprintf(json_buf + pos, sizeof(json_buf) - (size_t)pos,
+                "%s{\"id\":\"12345678-1234-1234-1234-%012d\",\"name\":\"Old %d\",\"map\":\"downrush\","
+                "\"gametype\":\"Slayer\",\"invite\":\"halo-og://join/%064x\",\"player_count\":1,"
+                "\"max_players\":16,\"network_version\":20006,\"expires_at\":1090,\"netcode\":\"distributed\"}",
+                i ? "," : "", i, i, i + 1);
+        }
+        pos += snprintf(json_buf + pos, sizeof(json_buf) - (size_t)pos,
+            ",{\"id\":\"bad\",\"map\":\"../evil\",\"invite\":\"https://evil.test/\"}");
+        pos += snprintf(json_buf + pos, sizeof(json_buf) - (size_t)pos,
+            ",{\"id\":\"12345678-1234-1234-1234-000000000101\",\"name\":\"CompatStock\",\"map\":\"bloodgulch\","
+            "\"gametype\":\"Slayer\",\"invite\":\"halo-og://join/%064x\",\"player_count\":4,"
+            "\"max_players\":16,\"network_version\":20007,\"expires_at\":1090,\"netcode\":\"distributed\"}", 0xaa01);
+        pos += snprintf(json_buf + pos, sizeof(json_buf) - (size_t)pos,
+            ",{\"id\":\"12345678-1234-1234-1234-000000000102\",\"name\":\"CompatPB\",\"map\":\"chillout\","
+            "\"gametype\":\"CTF\",\"invite\":\"halo-og://join/%064x\",\"player_count\":8,"
+            "\"max_players\":16,\"network_version\":%d,\"expires_at\":1090,\"netcode\":\"distributed\"}]}", 0xaa02, 0xCE27);
+        assert(pos > 0 && pos < (int)sizeof(json_buf));
+        browse_payload = json_buf;
+        game_directory_browse(1);
+        if (!setjmp(finished)) directory_worker(NULL);
+        assert(get_calls == 1);
+        struct halo_directory_game snap[HALO_DIRECTORY_MAX_GAMES];
+        int count = game_directory_snapshot(snap, HALO_DIRECTORY_MAX_GAMES);
+        assert(count == 2);
+        assert(!strcmp(snap[0].name, "CompatStock") && snap[0].network_version == 20007);
+        assert(!strcmp(snap[1].name, "CompatPB") && snap[1].network_version == 0xCE27);
+        return 0;
+    }
+    assert(0);
+    return 1;
+}
+'''
+
+
+@unittest.skipUnless(shutil.which("clang"), "clang required")
+class DirectoryHardeningTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="halo-directory-hardening-")
+        cls.executable = Path(cls.temp.name) / ("hardening.exe" if sys.platform == "win32" else "hardening")
+        compile_fixture(HARDENING, cls.executable, extra_flags=("-DHALO_PORT_NETWORK_VERSION=20007",))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_clean_quit_while_hosting_sends_delete_once(self):
+        subprocess.run([str(self.executable), "quit_delete"], check=True, timeout=10)
+
+    def test_worker_filters_compatible_versions_and_skips_malformed_before_truncating_to_64(self):
+        subprocess.run([str(self.executable), "filter_before_truncate"], check=True, timeout=10)
 
 
 if __name__ == "__main__":
