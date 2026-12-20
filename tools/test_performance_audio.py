@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools import import_performance_audio as importer
+from tools import embed_assets, import_performance_audio as importer
 from tools.test_performance_variants import block
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -303,12 +303,34 @@ int main(int argc, char **argv) {
             (managed / "sounds/performance/1.wav").write_bytes(malformed)
             self.compile_and_run(fixture, str(data), str(managed), "0", "0", str(ready))
 
-    def compile_and_run(self, fixture, *arguments):
+    def test_offline_pack_plays_every_cue(self):
+        source = (ROOT / "port/linux/src/dsound_sdl.c").read_text()
+        fixture = PREFIX + block(source, "static float audio_setting_volume(") + (ROOT / "port/linux/src/performance_audio.inc").read_text() + r'''
+int main(int argc, char **argv) {
+ assert(argc == 2); root = save_root = argv[1]; (void)spatialize;
+ assert(halo_performance_audio_available() && performance_audio_embedded);
+ for (unsigned i = 0; i < 46; ++i) {
+  assert(halo_performance_audio_duration_ticks(performance_audio_cues[i]) > 0);
+  assert(halo_performance_audio_play(performance_audio_cues[i], 1.0f));
+  assert(played_bytes == timer_clips[i].bytes);
+ }
+ halo_performance_audio_stop();
+ performance_audio_clear_clips();
+ return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as empty:
+            self.compile_and_run(fixture, empty, recordings=True)
+
+    def compile_and_run(self, fixture, *arguments, recordings=False):
         with tempfile.TemporaryDirectory(prefix="halo-audio-test-") as temporary:
             source = Path(temporary) / "test.c"
             binary = Path(temporary) / "test"
+            if "performance_audio.h" in fixture:
+                fixture += "\n" + ("\n".join(embed_assets.timer_assets()) if recordings else
+                                   "const struct timer_clip timer_clips[] = {{0}};")
             source.write_text(fixture)
-            subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-iquote", str(ROOT / "port/linux/include"), str(source), "-o", str(binary)], check=True)
+            subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", "-iquote", str(ROOT / "port/linux/include"), "-iquote", str(ROOT / "port/linux/src"), str(source), "-o", str(binary)], check=True)
             subprocess.run([str(binary), *arguments], check=True)
 
 

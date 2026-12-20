@@ -2,6 +2,7 @@
  * optional recordings in the existing mixer preserves the user's audio toggle,
  * master volume, output device and guest/host audio-thread handoff. */
 #include "performance_audio.h"
+#include "timer_clips.h"
 #include <stdio.h>
 
 enum
@@ -36,6 +37,7 @@ static struct performance_audio_clip performance_audio_clips[
 	sizeof(performance_audio_cues) / sizeof(performance_audio_cues[0])];
 static BOOL performance_audio_loaded;
 static BOOL performance_audio_complete;
+static BOOL performance_audio_embedded;
 static LPDIRECTSOUNDSTREAM performance_audio_stream;
 static float performance_audio_requested_volume;
 
@@ -128,9 +130,11 @@ static void performance_audio_clear_clips(void)
 	unsigned long index;
 	for (index = 0; index < sizeof(performance_audio_cues) / sizeof(performance_audio_cues[0]); index++)
 	{
-		free(performance_audio_clips[index].samples);
+		if (!performance_audio_embedded)
+			free(performance_audio_clips[index].samples);
 		memset(&performance_audio_clips[index], 0, sizeof(performance_audio_clips[index]));
 	}
+	performance_audio_embedded = FALSE;
 }
 
 static BOOL performance_audio_load_pack(const char *root)
@@ -150,18 +154,35 @@ static BOOL performance_audio_load_pack(const char *root)
 	return TRUE;
 }
 
+static BOOL performance_audio_load_embedded(void)
+{
+	unsigned long index;
+	const unsigned long count = sizeof(performance_audio_cues) / sizeof(performance_audio_cues[0]);
+	for (index = 0; index < count; index++)
+		if (!timer_clips[index].cue || strcmp(timer_clips[index].cue, performance_audio_cues[index]))
+			return FALSE;
+	for (index = 0; index < count; index++)
+	{
+		struct performance_audio_clip *clip = &performance_audio_clips[index];
+		const struct timer_clip *source = &timer_clips[index];
+		/* The stream borrows its input buffer. Never free the image's PCM. */
+		clip->samples = (unsigned char *)source->samples;
+		clip->bytes = source->bytes;
+		clip->sample_rate = source->sample_rate;
+		clip->channels = (unsigned short)source->channels;
+	}
+	performance_audio_embedded = TRUE;
+	return TRUE;
+}
+
 int halo_performance_audio_available(void)
 {
 	if (!performance_audio_complete)
 	{
 		performance_audio_loaded = TRUE;
-		/* User-local complete packs take priority over managed downloads.
-		Retry while unavailable so background-downloaded timer packs work
-		in the same session without requiring a restart. Once a complete
-		pack is loaded, keep it for this process. */
-		performance_audio_complete = performance_audio_load_pack(platform_data_root());
-		if (!performance_audio_complete)
-			performance_audio_complete = performance_audio_load_pack(platform_save_root());
+		/* Keep complete local packs, without mixing cues from different sources. */
+		performance_audio_complete = performance_audio_load_pack(platform_data_root()) ||
+			performance_audio_load_pack(platform_save_root()) || performance_audio_load_embedded();
 	}
 	return performance_audio_complete != FALSE;
 }

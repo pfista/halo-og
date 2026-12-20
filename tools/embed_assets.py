@@ -20,6 +20,7 @@ assembly through tools/android_asm_convert.py, which rewrites identifiers in
 operands and would garble a long .ascii string of binary data.
 """
 
+import hashlib
 import json
 import struct
 import sys
@@ -35,6 +36,8 @@ BUTTON_ASSETS = Path("port/assets/buttons")
 BUTTON_LIST = BUTTON_ASSETS / "buttons.json"
 FONT_ASSETS = Path("port/assets/fonts")
 FONT_LIST = FONT_ASSETS / "fonts.json"
+TIMER_ASSETS = Path("port/assets/timer")
+TIMER_LIST = TIMER_ASSETS / "manifest.json"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
@@ -81,14 +84,17 @@ def hud_asset_inputs() -> List[Path]:
     if not inputs:
         return []
     files = sorted({folder / texture_file(asset) for folder, asset, _ in textures() if texture_file(asset)})
-    return [*inputs, *files, *(FONT_ASSETS / name for name in font_files())]
+    recordings = json.loads((ROOT / TIMER_LIST).read_text())["files"]
+    return [*inputs, *files, *(FONT_ASSETS / name for name in font_files()),
+            TIMER_LIST, Path("tools/timer_audio_pack.py"), Path("tools/import_performance_audio.py"),
+            *(TIMER_ASSETS / (entry["cue"] + ".wav") for entry in recordings)]
 
 
 def hud_configure_inputs() -> List[Path]:
     """What configure.py is run again for: the lists of assets (and the
     folders, for files added or removed), not each file, which a change of a
     list may rename or remove."""
-    inputs = []
+    inputs = [TIMER_LIST]
     for folder, listing in ((HUD_ASSETS, LAYOUT), (TITLE_ASSETS, TITLE_LIST), (BUTTON_ASSETS, BUTTON_LIST),
                             (FONT_ASSETS, FONT_LIST)):
         if (ROOT / listing).is_file():
@@ -128,6 +134,29 @@ def png_size(data: bytes, name: str) -> tuple:
     if depth != 8 or colour != 6 or interlace != 0:
         sys.exit(f"{name}: must be 8-bit RGBA and not interlaced")
     return width, height
+
+
+def timer_assets() -> List[str]:
+    """Embed only the reviewed timer pack, in the mixer's cue order."""
+    if __package__:
+        from .timer_audio_pack import CUES, validate_manifest, validate_wav
+    else:
+        from timer_audio_pack import CUES, validate_manifest, validate_wav
+    manifest = validate_manifest((ROOT / TIMER_LIST).read_bytes())
+    entries = {entry["cue"]: entry for entry in manifest["files"]}
+    lines = ['#include "timer_clips.h"']
+    table = []
+    for index, cue in enumerate(CUES):
+        entry = entries[cue]
+        data = (ROOT / TIMER_ASSETS / (cue + ".wav")).read_bytes()
+        if len(data) != entry["file_bytes"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError(f"Timer recording does not match manifest: {cue}")
+        info = validate_wav(data)
+        lines.append(f"static const unsigned int timer_pcm{index}[] = {{")
+        lines.extend(words(data[44:]))
+        lines.append("};")
+        table.append(f'    {{ "{cue}", timer_pcm{index}, {len(data)-44}, {info["sample_rate"]}, {info["channels"]} }},')
+    return [*lines, "const struct timer_clip timer_clips[] = {", *table, "    { 0 }", "};"]
 
 
 def main() -> None:
@@ -201,6 +230,7 @@ def main() -> None:
         lines.append("\t{ 0 },")
     lines.append("};")
     lines.append(f"const unsigned int text_hires_embedded_count = {len(fonts)};")
+    lines.extend(timer_assets())
     output = Path(sys.argv[1])
     output.parent.mkdir(parents=True, exist_ok=True)
     text = "\n".join(lines) + "\n"

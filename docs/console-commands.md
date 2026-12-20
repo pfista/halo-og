@@ -163,8 +163,7 @@ raw lowercase forms; `(pb ...)` is not supported.
 
 Inspection works for joining players. Changes require an existing **multiplayer
 host** and compatible joined peers, so they may be refused in a solo campaign.
-Timer audio needs the complete timer recordings installed and the game restarted
-after installation. **Team Slayer Pro** is locked; choose another gametype to
+The timer recordings are included on every platform. **Team Slayer Pro** is locked; choose another gametype to
 change its options. A refusal leaves the settings unchanged.
 
 The numeric interface is an advanced alternative. Add the values for options

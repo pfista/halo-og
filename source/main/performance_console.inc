@@ -151,7 +151,7 @@ boolean console_process_native_command(char const *command)
 		}
 		console_printf(FALSE, "performance options change refused: host and compatible peers required");
 		if ((flags & _performance_option_timer_audio) && !halo_performance_audio_available())
-			console_printf(FALSE, "Timer recordings are missing. Install the complete timer pack and restart Halo, or use pb audio off.");
+			console_printf(FALSE, "Timer recordings are missing. Update Halo OG or use pb audio off.");
 		return TRUE;
 	}
 	performance_console_status();

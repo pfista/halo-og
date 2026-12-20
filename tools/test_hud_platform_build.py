@@ -71,7 +71,8 @@ class HudPlatformBuildTests(unittest.TestCase):
         titles = json.loads((ROOT / "port/assets/titles/titles.json").read_text())["assets"]
         buttons = json.loads((ROOT / "port/assets/buttons/buttons.json").read_text())["assets"]
         # (A sheet the game enlarges from the map's own art has no picture to embed.)
-        expected_inputs = {"tools/embed_assets.py", "port/assets/hud/layout.json",
+        expected_inputs = {"tools/embed_assets.py", "tools/timer_audio_pack.py", "tools/import_performance_audio.py",
+            "port/assets/timer/manifest.json", *(str(p.relative_to(ROOT).as_posix()) for p in (ROOT / "port/assets/timer").glob("*.wav")), "port/assets/hud/layout.json",
             "port/assets/titles/titles.json", "port/assets/buttons/buttons.json", "port/assets/fonts/fonts.json",
             *("port/assets/hud/" + asset["name"] + ".png" for asset in assets if "enlarge" not in asset),
             *("port/assets/titles/" + asset["name"] + ".png" for asset in titles),

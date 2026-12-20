@@ -1,6 +1,5 @@
 /* The real menu/settings and SDL bridge, in a separate bundle with test saves. */
 #import <Cocoa/Cocoa.h>
-#import "HaloTimerAudio.h"
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -113,14 +112,10 @@ static void check_main_loop(const char *image, const char *data) {
         } else if (step == 1 && elapsed > 400) {
             assert(window.visible);
             assert([window.title isEqualToString:@"Halo OG Settings"]);
-            NSButton *recordings = [(id)target valueForKey:@"timerDownloadButton"];
-            assert([recordings.title isEqualToString:@"Check Recordings / Retry"] && !recordings.enabled);
-            NSButton *automaticRecordings = [(id)target valueForKey:@"timerDownloadsButton"];
-            assert(automaticRecordings.state == NSControlStateValueOff);
-            HaloTimerAudio *timerAudio = [(id)target valueForKey:@"timerAudio"];
-            assert(!timerAudio.downloading);
             for (NSView *view in window.contentView.subviews) {
                 assert(NSContainsRect(window.contentView.bounds, view.frame));
+                if ([view isKindOfClass:NSButton.class])
+                    assert(![[(NSButton *)view title] containsString:@"Recordings"]);
                 if ([view isKindOfClass:NSPopUpButton.class])
                     for (NSString *title in [(NSPopUpButton *)view itemTitles])
                         assert(![title containsString:@"ANGLE"]);

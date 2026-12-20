@@ -1,36 +1,20 @@
-# Optional timer recordings
+# Timer recordings
 
-Timer Audio is a separate optional third-party extra. The recordings are not
-bundled in the app, maps or tag files, and are not part of the original Xbox
-baseline. The client stores reviewed WAVs under its save root's
-`sounds/performance` directory. Timer Audio should remain off unless selected.
+All five builds include the 46 Performance Build timer recordings (7.4 MB
+of WAV audio). The host still chooses Timer Sounds in the game type. Stock
+leaves it off. A complete custom pack in the game data's `sounds/performance`
+takes priority, followed by a previously installed pack in the saves folder,
+then the embedded audio. Restart after changing a custom pack.
 
-The local recordings in `assets/sounds/performance` were imported from existing
-user-owned extracted sound tags. Their import manifest records conversion
-provenance, **not redistribution permission or authorship**. The operator confirmed
-permission to rehost these recordings on October 4, 2026. Keep that confirmation
-with the local pack evidence, outside the prepared object directory; it does not
-change the manifest or establish an independent third-party license record.
-Preparing or validating a different pack does not authorize uploading it.
+The reviewed `performance-timer-v1` clips in `port/assets/timer` came from
+the operator's extracted H1 Performance Build 2.0 Beta 3 sound tags. The
+asset generator verifies each file against the same size, SHA-256 and PCM
+checks as the hosted pack before embedding the samples. No game maps or
+original tags are included. The operator requested bundling this pack.
+The October 4, 2026 confirmation covered separate rehosting and does not
+establish an independent license for redistribution in binaries.
 
-## Install the recordings
-
-Mac, Windows, Linux and Android download recordings automatically in the
-background by default after game data is selected. On Mac, **Halo OG → Settings**
-shows progress and lets you opt out or retry a failed download. On Windows,
-Linux and Android, set `auto_download = false` under `[timer_audio]` in
-`config.toml` to opt out. Restart Halo OG after the first installation
-before enabling Timer Sounds in the host's game type. Downloading recordings
-does not change game options.
-The pack contains 46 clips, about 7.4 MB, downloaded from Cloudflare over HTTPS.
-Each clip is checked against its exact size, SHA-256 and PCM format; the complete
-pack becomes available together. A failed or cancelled download can be retried.
-
-The managed pack lives at `sounds/performance` under the saves folder. A complete
-user-provided pack in the selected game-data folder takes priority. Existing
-recordings are preserved; a conflicting managed folder must be moved manually
-before downloading a replacement. Availability is fixed for each game launch
-to keep network capabilities consistent, so restart after installation.
+## Older builds and custom installations
 
 An explicit helper is also available for offline preparation or troubleshooting.
 With Python 3 and this repository, download the same verified pack into a

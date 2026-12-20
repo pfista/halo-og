@@ -2,7 +2,6 @@
 #import <Sparkle/Sparkle.h>
 #import "HaloPreferences.h"
 #import "HaloMapDownloads.h"
-#import "HaloTimerAudio.h"
 #import "HaloReleaseUpdates.h"
 #include "../../linux/include/halo_og_version.h"
 #include "../../linux/include/halo_contributors.h"
@@ -26,10 +25,6 @@
 @property(nonatomic, strong) NSButton *communityDownloadsButton;
 @property(nonatomic, strong) NSTextField *downloadsLabel;
 @property(nonatomic, strong) HaloMapDownloads *mapDownloads;
-@property(nonatomic, strong) HaloTimerAudio *timerAudio;
-@property(nonatomic, strong) NSButton *timerDownloadsButton;
-@property(nonatomic, strong) NSButton *timerDownloadButton;
-@property(nonatomic, strong) NSTextField *timerAudioLabel;
 @property(nonatomic, strong) SPUStandardUpdaterController *updater;
 @property(nonatomic, strong) HaloReleaseUpdates *releaseUpdates;
 @property(nonatomic, strong) id previousDelegate;
@@ -368,7 +363,7 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     else [NSApp terminate:self];
 }
 - (void)buildSettings {
-    self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 685)
+    self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 540)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     self.settingsWindow.title = @"Halo OG Settings";
     self.settingsWindow.releasedWhenClosed = NO;
@@ -416,24 +411,6 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     button(content, @"Check Maps / Retry", @selector(checkMaps:), NSMakeRect(20, 108, 164, 32));
     button(content, @"Cancel Downloads", @selector(cancelMaps:), NSMakeRect(190, 108, 151, 32));
     button(content, @"Open Library", @selector(openMapLibrary:), NSMakeRect(347, 108, 149, 32));
-    /* Leave the update/footer controls at the bottom and make room for the
-       optional recordings between them and the managed maps controls. */
-    for (NSView *view in content.subviews) {
-        if (view.frame.origin.y >= 108) {
-            NSRect frame = view.frame; frame.origin.y += 145; view.frame = frame;
-        }
-    }
-    label(content, @"Timer Audio Recordings", NSMakeRect(24, 220, 472, 22), NO).font = [NSFont boldSystemFontOfSize:13];
-    self.timerDownloadsButton = [NSButton checkboxWithTitle:@"Download Timer Audio recordings in the background"
-        target:self action:@selector(timerDownloads:)];
-    self.timerDownloadsButton.frame = NSMakeRect(24, 190, 472, 24);
-    [content addSubview:self.timerDownloadsButton];
-    self.timerAudioLabel = label(content, @"", NSMakeRect(24, 147, 472, 40), YES);
-    self.timerAudioLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    self.timerAudioLabel.maximumNumberOfLines = 2;
-    self.timerAudioLabel.font = [NSFont systemFontOfSize:11];
-    self.timerDownloadButton = button(content, @"Check Recordings / Retry", @selector(downloadTimerAudio:), NSMakeRect(20, 108, 205, 32));
-    button(content, @"Cancel Download", @selector(cancelTimerAudio:), NSMakeRect(232, 108, 170, 32));
     for (NSView *view in content.subviews) {
         NSRect frame = view.frame; frame.origin.y += 40; view.frame = frame;
     }
@@ -453,10 +430,6 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     self.communityDownloadsButton.state = self.preferences.communityDownloadsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.downloadsLabel.stringValue = self.mapDownloads.statusText ?: @"Map hosting is not configured for this build.";
     self.downloadsLabel.toolTip = self.downloadsLabel.stringValue;
-    self.timerAudioLabel.stringValue = self.timerAudio.statusText ?: @"Optional timer recordings are not available in this build.";
-    self.timerAudioLabel.toolTip = self.timerAudioLabel.stringValue;
-    self.timerDownloadsButton.state = self.preferences.timerAudioDownloadsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    self.timerDownloadButton.enabled = self.preferences.timerAudioDownloadsEnabled && self.timerAudio != nil && !self.timerAudio.downloading && !self.timerAudio.installed;
     [self refreshFullscreen];
 }
 - (void)showSettings:(id)sender {
@@ -513,16 +486,6 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
 }
 - (void)checkMaps:(id)sender { (void)sender; [self.mapDownloads checkForMaps]; }
 - (void)cancelMaps:(id)sender { (void)sender; [self.mapDownloads cancelDownloads]; }
-- (void)downloadTimerAudio:(id)sender { (void)sender; if (self.preferences.timerAudioDownloadsEnabled) [self.timerAudio downloadRecordings]; }
-- (void)timerDownloads:(NSButton *)sender {
-    NSError *error = nil;
-    BOOL enabled = sender.state == NSControlStateValueOn;
-    if (![self.preferences setTimerAudioDownloadsEnabled:enabled error:&error]) showError(error);
-    else if (enabled) [self.timerAudio downloadRecordings];
-    else [self.timerAudio cancelDownloads];
-    [self refreshSettings];
-}
-- (void)cancelTimerAudio:(id)sender { (void)sender; [self.timerAudio cancelDownloads]; }
 - (void)openMapLibrary:(id)sender {
     (void)sender;
     NSURL *library = [self.preferences.supportDirectory URLByAppendingPathComponent:@"Community Maps" isDirectory:YES];
@@ -878,9 +841,6 @@ int host_menu_prepare(const char *support, const char *fallback, char *data, siz
         __weak HaloMenu *weakMenu = menu;
         menu.mapDownloads.statusChanged = ^{ [weakMenu refreshSettings]; };
         [menu.mapDownloads startEnabled:menu.preferences.communityDownloadsEnabled];
-        menu.timerAudio = [[HaloTimerAudio alloc] initWithSupportDirectory:menu.preferences.supportDirectory sessionConfiguration:nil];
-        menu.timerAudio.statusChanged = ^{ [weakMenu refreshSettings]; };
-        if (menu.preferences.timerAudioDownloadsEnabled) [menu.timerAudio downloadRecordings];
         if (menu.preferences.releaseChecksEnabled && menu.releaseUpdates.automaticChecksAvailable)
             [menu.releaseUpdates checkForUpdates];
         if (!getenv("HALO_WINDOWED")) SDL_setenv_unsafe("HALO_WINDOWED", menu.preferences.windowed ? "1" : "0", 1);
@@ -895,7 +855,6 @@ void host_menu_finish_game(int exit_code) {
         [fullscreenPresentation update];
         menu.quitting = YES;
         [menu.mapDownloads cancelDownloads];
-        [menu.timerAudio cancelDownloads];
         [menu closeSettings:nil];
         menu.gameRunning = NO;
         if (!exit_code && menu.pendingInstall) {
