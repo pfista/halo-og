@@ -163,7 +163,11 @@ struct halo_metal_present {
 /* Optional extensions retain the legacy exact-present/whole-channel records.
  * Scaled presentation uses the drawable's current dimensions, opaque black
  * letterboxing, linear filtering and logical top-left source rows. */
-enum { HALO_METAL_DISPLAY_VSYNC = 1u };
+enum {
+    HALO_METAL_DISPLAY_VSYNC = 1u,
+    /* iOS scaled presents only. Hold the preceding drawable for 1/60 s. */
+    HALO_METAL_DISPLAY_PACE_60 = 2u
+};
 struct halo_metal_present_scaled {
     struct halo_metal_command command;
     struct halo_metal_ref source;

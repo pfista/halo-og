@@ -3004,6 +3004,10 @@ void WINAPI D3DDevice_Present(const RECT *source,const RECT *destination,void *u
         backbuffer_history_advance(back);
         struct halo_metal_present_scaled command={0};command.command.opcode=HALO_METAL_PRESENT_SCALED;
         command.source=back->ref;command.display_flags=config_boolean("display.vsync") ? HALO_METAL_DISPLAY_VSYNC:0;
+#ifdef HALO_IOS
+        if (halo_interpolation_enabled() && config_integer("display.frame_limit") == 60)
+            command.display_flags |= HALO_METAL_DISPLAY_PACE_60;
+#endif
         packet_begin(sizeof(command),NULL,0);command_append(&command,sizeof(command));packet_finish();packet_flush(NATIVE_FLUSH_PRESENT);
         visibility_checkpoint_pending=FALSE;
         /* Live settings may disable interpolation after async initialization.

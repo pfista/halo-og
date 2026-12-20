@@ -213,13 +213,19 @@ def display_configuration_checks(text, anti_aliasing=False):
     text = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
                   lambda token: token[0] if token[0].startswith(('"', "'")) else
                   re.sub(r'[^\n]', ' ', token[0]), text, flags=re.S)
-    required = {'display.frame_limit': ('integer', '"0"', 0),
+    required = {'display.frame_limit': ('integer', 'NATIVE_FRAME_LIMIT_DEFAULT', 0),
                 'display.render_height': ('integer', 'NATIVE_RENDER_HEIGHT_DEFAULT', 0)}
     if anti_aliasing:
         required['display.anti_aliasing'] = ('string', r'"\"off\""', 'off')
     result = {}
     for name, (kind, literal, default) in required.items():
-        entries = list(re.finditer(r'\{\s*"' + re.escape(name) + r'"\s*,', text))
+        # Only typed settings are declarations. Exclude the validation word
+        # list and the separate Windows/Linux render-height setting.
+        entries = [entry for entry in re.finditer(
+            r'\{\s*"' + re.escape(name) + r'"\s*,(?=\s*_config_)', text)
+            if not (name == 'display.render_height' and
+                    re.match(r'\s*_config_integer,\s*"0",\s*NULL,\s*_environment_value,\s*_platform_desktop,',
+                             text[entry.end():]))]
         if len(entries) != 1:
             raise ValueError('Expected one native display config entry: ' + name)
         fields = [field.strip() for field in text[entries[0].end():].split(',', 5)[:5]]
@@ -234,7 +240,7 @@ def display_configuration_checks(text, anti_aliasing=False):
                 condition = re.sub(r'\s+', '', condition)
                 guards.append(condition if keyword == 'if' and condition in (
                     'defined(HALO_MACOS_NATIVE_METAL)&&HALO_MACOS_NATIVE_METAL',
-                    'defined(HALO_MACOS)&&!defined(HALO_IOS)') else False)
+                    'defined(HALO_MACOS)', 'defined(HALO_MACOS)&&!defined(HALO_IOS)') else False)
             elif keyword in ('elif', 'else') and guards:
                 guards[-1] = False
             elif keyword == 'endif' and guards:
@@ -242,7 +248,7 @@ def display_configuration_checks(text, anti_aliasing=False):
         if not any(guards):
             raise ValueError('Display config entry is not Mac renderer guarded: ' + name)
         result[name] = {'type': kind, 'default': default, 'environment': None,
-                        'native_metal_only': 'defined(HALO_MACOS)&&!defined(HALO_IOS)' not in guards}
+                        'native_metal_only': 'defined(HALO_MACOS_NATIVE_METAL)&&HALO_MACOS_NATIVE_METAL' in guards}
     return result
 
 

@@ -1482,9 +1482,13 @@ void validate(const HaloMetalPacketView &packet, Prepared &prepared) {
                 }
                 case HALO_METAL_PRESENT_SCALED: {
                     auto c = record<halo_metal_present_scaled>(packet,position);
+                    uint32_t allowed = HALO_METAL_DISPLAY_VSYNC;
+#ifdef HALO_IOS
+                    allowed |= HALO_METAL_DISPLAY_PACE_60;
+#endif
                     check(command.byte_size == sizeof(c) && context.layer && !active_query.id &&
                         i + 1 == header.command_count && !c.reserved &&
-                        !(c.display_flags & ~HALO_METAL_DISPLAY_VSYNC),HALO_METAL_UNSUPPORTED);
+                        !(c.display_flags & ~allowed),HALO_METAL_UNSUPPORTED);
                     const auto &t = resource_const(textures,c.source);
                     check(target(t) && (t.initialized & HALO_METAL_COLOR) && (t.usage & HALO_METAL_SHADER_READ) &&
                         t.format != HALO_METAL_DEPTH32_STENCIL8,
@@ -1915,7 +1919,7 @@ fragment float4 present_fragment(PresentVaryings v [[stage_in]],
     float4 value=source.sample(linear_sampler,v.uv,level(0)); value.a=1.0; return value;
 }
 )MSL";
-void present_drawable(id<MTLCommandBuffer> buffer, id<CAMetalDrawable> drawable) {
+void present_drawable(id<MTLCommandBuffer> buffer, id<CAMetalDrawable> drawable, uint32_t flags = 0) {
 #if defined(HALO_IOS) && !TARGET_OS_SIMULATOR
     if (context.presentation_log) {
         auto log = context.presentation_log;
@@ -1923,6 +1927,14 @@ void present_drawable(id<MTLCommandBuffer> buffer, id<CAMetalDrawable> drawable)
             log->record(frame.drawableID, frame.presentedTime);
         }];
     }
+    // The CPU deadline limits submission rate. Pace actual display too, so
+    // ProMotion cannot alternate one and three refreshes for a 60 FPS cap.
+    if (flags & HALO_METAL_DISPLAY_PACE_60) {
+        [buffer presentDrawable:drawable afterMinimumDuration:1.0 / 60.0];
+        return;
+    }
+#else
+    (void)flags;
 #endif
     [buffer presentDrawable:drawable];
 }
@@ -1988,7 +2000,7 @@ bool present_scaled(id<MTLCommandBuffer> buffer, const Texture &t,uint32_t flags
     [encoder setViewport:MTLViewport{double((pixel_width-width)/2),double((pixel_height-height)/2),double(width),double(height),0,1}];
     [encoder setFragmentTexture:t.object atIndex:0];[encoder setFragmentSamplerState:context.present_sampler atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];[encoder endEncoding];
-    present_drawable(buffer, drawable);
+    present_drawable(buffer, drawable, flags);
     return true;
 }
 void fxaa(id<MTLCommandBuffer> buffer, Texture &source, const halo_metal_fxaa &c,

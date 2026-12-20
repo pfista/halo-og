@@ -26,6 +26,12 @@ void platform_log(const char *format, ...) { (void)format; }
 const char *SDL_GetBasePath(void) {
     static char path[1024]; snprintf(path,sizeof(path),"%s/",getenv("HALO_SAVE_ROOT")); return path;
 }
+bool SDL_GetPathInfo(const char *path, SDL_PathInfo *info) {
+    struct stat file;
+    if (stat(path, &file)) return false;
+    info->type = S_ISREG(file.st_mode) ? SDL_PATHTYPE_FILE : SDL_PATHTYPE_OTHER;
+    return true;
+}
 void *SDL_LoadFile(const char *path,size_t *size) {
     FILE *file=fopen(path,"rb"); if(!file) return NULL;
     assert(!fseek(file,0,SEEK_END)); long length=ftell(file); assert(length>=0); rewind(file);

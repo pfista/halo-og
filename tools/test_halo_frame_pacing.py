@@ -276,7 +276,10 @@ int main(void) {
             !strcmp(s->name,"debug.metal_texture_cache") ||
             !strcmp(s->name,"debug.metal_uniform_cache") ||
             !strcmp(s->name,"debug.metal_async_submit")) {
-            const char *expected = !strcmp(s->name,"debug.metal_async_submit") ? "false" : "true";
+            const char *expected = "true";
+#if !defined(HALO_IOS)
+            if (!strcmp(s->name,"debug.metal_async_submit")) expected = "false";
+#endif
             if(s->type!=_config_boolean || s->environment || strcmp(s->default_value,expected)) return 8;
             caches_found++;continue;
         }
@@ -293,7 +296,7 @@ int main(void) {
         if (strcmp(s->name, "display.frame_limit") && strcmp(s->name, "display.render_height")) continue;
         if (s->type != _config_integer || s->environment || s->platforms != _platform_all) return 1;
 #if defined(HALO_IOS)
-        if (strcmp(s->default_value, !strcmp(s->name, "display.frame_limit") ? "0" : "480")) return 2;
+        if (strcmp(s->default_value, !strcmp(s->name, "display.frame_limit") ? "60" : "0")) return 2;
 #else
         /* Since 0.7 the Mac draws at its display's own resolution by default. */
         if (strcmp(s->default_value, "0")) return 2;
@@ -397,15 +400,23 @@ class NativeConfigTests(unittest.TestCase):
             return tuple(map(int, values[:3])), path.read_text()
 
     def test_native_defaults_registered_as_integer_config_only(self):
-        for target, height in (("native", 0), ("ios", 480)):
+        for target, cap in (("native", 0), ("ios", 60)):
             with self.subTest(target=target):
                 values, text = self.config(target)
-                self.assertEqual(values, (2, 0, height))
-                self.assertIn("frame_limit = 0", text)
-                self.assertIn(f"render_height = {height}", text)
+                self.assertEqual(values, (2, cap, 0))
+                self.assertIn(f"frame_limit = {cap}", text)
+                self.assertIn("render_height = 0", text)
+                self.assertEqual(self.metal_caches[2], target == "ios")
                 self.assertEqual(self.anti_aliasing, "off")
                 self.assertIn('anti_aliasing = "off"', text)
                 self.assertNotIn("\nrenderer =", text)
+
+    def test_ios_preserves_player_video_choices(self):
+        content = '[display]\nframe_limit = 0\nrender_height = 480\n[debug]\nmetal_async_submit = false\n'
+        values, text = self.config("ios", content)
+        self.assertEqual(values, (2, 0, 480))
+        self.assertFalse(self.metal_caches[2])
+        self.assertIn("frame_limit = 0", text)
 
     def test_android_omits_native_metal_options(self):
         values, text = self.config("android")

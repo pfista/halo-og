@@ -69,13 +69,15 @@ struct config_setting
 	const char *comment;
 };
 
-/* The Mac draws at its display's own resolution unless a player chooses
-otherwise. The iPhone keeps the Xbox height, its lightest load, until a
-player chooses another in Video, Resolution. */
-#if defined(HALO_IOS)
-#define NATIVE_RENDER_HEIGHT_DEFAULT "480"
-#else
+/* Both Apple ports start at the drawable's pixel dimensions. On iPhone,
+   overlap Metal work with the next frame and pace presentation at 60 Hz. */
 #define NATIVE_RENDER_HEIGHT_DEFAULT "0"
+#if defined(HALO_IOS)
+#define NATIVE_FRAME_LIMIT_DEFAULT "60"
+#define METAL_ASYNC_SUBMIT_DEFAULT "true"
+#else
+#define NATIVE_FRAME_LIMIT_DEFAULT "0"
+#define METAL_ASYNC_SUBMIT_DEFAULT "false"
 #endif
 
 /* Direct Camera is a desktop config.toml choice, off by default. The iPhone
@@ -118,7 +120,7 @@ static const struct config_setting config_settings[] =
 #if defined(HALO_MACOS)
 	{ "display.stats_log", _config_boolean, "false", NULL, _environment_value, _platform_all,
 		"Write frame rate, game mode, map, renderer and view dimensions to the local log once per second." },
-	{ "display.frame_limit", _config_integer, "0", NULL, _environment_value, _platform_all,
+	{ "display.frame_limit", _config_integer, NATIVE_FRAME_LIMIT_DEFAULT, NULL, _environment_value, _platform_all,
 		"Native Metal render cap: 0 is uncapped, or choose 30, 60 or 120.\n"
 		"Higher rates require interpolation; VSync can limit the achieved rate.\n"
 		"Simulation remains 30 ticks a second." },
@@ -446,7 +448,7 @@ static const struct config_setting config_settings[] =
 		"Cache native Metal texture lookup and immutable layouts. Restart after changing." },
 	{ "debug.metal_uniform_cache", _config_boolean, "true", NULL, _environment_value, _platform_all,
 		"Share byte-identical native Metal shader constants within each packet. Restart after changing." },
-	{ "debug.metal_async_submit", _config_boolean, "false", NULL, _environment_value, _platform_all,
+	{ "debug.metal_async_submit", _config_boolean, METAL_ASYNC_SUBMIT_DEFAULT, NULL, _environment_value, _platform_all,
 		"Overlap native Metal submission with GPU execution when interpolation\n"
 		"is enabled. Bounded to two pending presentations; restart after changing." },
 	{ "debug.gpu_trace_frame", _config_integer, "-1", "HALO_GPU_TRACE", _environment_value, _platform_all,

@@ -323,7 +323,7 @@ class DisplayConfigurationTests(unittest.TestCase):
                 proof.display_configuration_checks(self.text.replace(original, replacement), True)
 
     def test_type_default_env_and_platform_changes_are_rejected(self):
-        for name, default in (('display.frame_limit','"0"'),('display.render_height','NATIVE_RENDER_HEIGHT_DEFAULT')):
+        for name, default in (('display.frame_limit','NATIVE_FRAME_LIMIT_DEFAULT'),('display.render_height','NATIVE_RENDER_HEIGHT_DEFAULT')):
             original = f'"{name}", _config_integer, {default}, NULL, _environment_value, _platform_all'
             for replacement in (original.replace('_config_integer','_config_boolean'),
                                 original.replace(default,'"720"'),
@@ -333,9 +333,9 @@ class DisplayConfigurationTests(unittest.TestCase):
                     proof.display_configuration_checks(self.text.replace(original,replacement))
 
     def test_guard_missing_negative_and_else_branch_reject(self):
-        native = '#if defined(HALO_MACOS) && !defined(HALO_IOS)'
+        native = '#if defined(HALO_MACOS)\n'
         for replacement in ('#if 1','#if !defined(HALO_MACOS)',
-                            native + '\n#else', '#if defined(HALO_MACOS)'):
+                            native + '#else\n', '#if defined(HALO_IOS)\n'):
             with self.assertRaisesRegex(ValueError, 'not Mac renderer guarded'):
                 proof.display_configuration_checks(self.text.replace(native,replacement))
 
@@ -347,8 +347,8 @@ class DisplayConfigurationTests(unittest.TestCase):
             proof.display_configuration_checks(self.text + '\n'+entry)
 
     def test_multiline_fields_are_supported(self):
-        text = self.text.replace('"display.frame_limit", _config_integer, "0", NULL,',
-                                 '"display.frame_limit",\n _config_integer,\n "0",\n NULL,')
+        text = self.text.replace('"display.frame_limit", _config_integer, NATIVE_FRAME_LIMIT_DEFAULT, NULL,',
+                                 '"display.frame_limit",\n _config_integer,\n NATIVE_FRAME_LIMIT_DEFAULT,\n NULL,')
         self.assertEqual(proof.display_configuration_checks(text), proof.display_configuration_checks(self.text))
 
 

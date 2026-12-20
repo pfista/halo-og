@@ -209,8 +209,8 @@ Since 0.7 a new installation uses the enhanced picture: the display's own
 resolution on Mac, Windows and Linux, **Asset Quality: Upres** and **Smooth
 Motion: On**. For the original Xbox picture choose **Resolution: 480p**, **Asset
 Quality: Original** and **Smooth Motion: Off**. The simulation runs at 30 Hz
-with either picture. The iPhone starts with a 480-line picture, its lightest
-load; its Video page offers the others.
+with either picture. New iPhone installs use Native resolution, Smooth Motion
+and a 60 FPS limit. Existing iPhone video settings are preserved.
 
 A settings file from 0.6 or earlier moves to these defaults once, and only if
 it never changed Resolution, Asset Quality, Smooth Motion or the Mac frame

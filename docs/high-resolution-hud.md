@@ -145,7 +145,9 @@ behavior remain unchanged.
 Asset resolution and framebuffer resolution are separate. Native Metal uses
 the selected physical render size. Linux/Windows fullscreen OpenGL uses the
 display resolution, while their windowed mode uses the original 640×480 target.
-Mac ANGLE, iOS and Android currently render the world and HUD into a 480-line
+On iPhone the Native setting renders the world and HUD at the drawable's
+resolution while keeping the original 480-line logical coordinates.
+Mac ANGLE and Android currently render the world and HUD into a 480-line
 target, then enlarge it to the drawable. Redraws improve outlines/filtering in
 those targets, but cannot provide the same display-resolution detail as native
 Metal. This option does not raise their world-rendering resolution. A separate

@@ -1,8 +1,8 @@
 # iPhone development build
 
 This port targets iPhone 17 Pro Max, arm64, iOS 26.0 or later. It uses the
-same native Metal renderer as the Mac, with a landscape view and a 480-pixel
-default internal height. Metal scales the image to the iPhone drawable.
+same native Metal renderer as the Mac. New installs render at the full
+landscape drawable resolution with a 60 FPS limit.
 The startup log identifies the active GPU with `Native Metal guest command interface`.
 
 ## Build
@@ -138,6 +138,12 @@ before `xcrun simctl launch`; the simulator may advertise a system gamepad.
 `HALO_TOUCH_CONTROLS=0` hides the overlay. The Mac window uses neither setting.
 
 ## Frame rate
+
+New installs use Native resolution, Smooth Motion, a 60 FPS limit and
+asynchronous Metal submission. The CPU prepares work while the GPU finishes
+earlier commands, with at most two pending presentations. At the 60 FPS
+setting, Metal holds the preceding drawable for at least 1/60 second.
+The CPU frame limiter still bounds submissions. Saved settings take priority.
 
 The app opts into ProMotion and SDL requests the display's maximum refresh
 rate. On ProMotion iPhones it can request 120 Hz. UIKit schedules Metal
