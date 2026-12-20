@@ -19,6 +19,12 @@ _Static_assert(sizeof(struct guest_address) == 16, "Xbox IPv4 address size");
 static int bound_socket(struct guest_address *address) {
     int fd = posix_socket(AF_INET, SOCK_DGRAM, 0);
     assert(fd >= 0);
+#ifdef HALO_IOS
+    int service = 0;
+    socklen_t size = sizeof(service);
+    assert(getsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, &service, &size) == 0);
+    assert(service == NET_SERVICE_TYPE_RD);
+#endif
     *address = (struct guest_address){.family = AF_INET, .address = htonl(INADDR_LOOPBACK)};
     assert(posix_socket_bind(fd, address, sizeof(*address)) == 0);
     int length = sizeof(*address);

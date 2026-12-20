@@ -3,6 +3,11 @@
 #include "directory_retry_after.h"
 #include <string.h>
 
+// The shared session and transfer registry outlive each request's autorelease pool.
+#if !__has_feature(objc_arc)
+#error "HaloDirectoryHTTP requires Objective-C ARC for persistent System Link requests"
+#endif
+
 @interface HaloDirectoryTransfer : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic, strong) NSMutableData *data;
 @property(nonatomic, strong) dispatch_semaphore_t done;

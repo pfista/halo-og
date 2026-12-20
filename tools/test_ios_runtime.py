@@ -16,6 +16,9 @@ def run(*args):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    run('clang', '-arch', 'arm64', '-O2', '-Wall', '-DHALO_IOS=1', '-I.', '-Iport/linux/src',
+        'port/macos/tests/host_network.c', 'port/macos/host/posix_net.c', '-o', OUT / 'host_network')
+    run(OUT / 'host_network')
     imports = OUT / 'probe_imports.list'
     imports.write_text('host_probe_arguments\n')
     run(sys.executable, 'tools/android_imports.py', '--ios', '--host-table', OUT / 'host_import_table.c',
@@ -56,7 +59,8 @@ def main():
         run('clang', *flags, *options, '-c', source, '-o', obj)
         objects.append(obj)
     run('clang++', '-arch', 'arm64', '-mmacosx-version-min=14.0', '-Wl,-dead_strip', *objects,
-        '-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'Foundation', '-o', OUT / 'signed_image')
+        '-framework', 'Metal', '-framework', 'QuartzCore', '-framework', 'CoreGraphics',
+        '-framework', 'Foundation', '-o', OUT / 'signed_image')
     run('codesign', '--force', '--sign', '-', OUT / 'signed_image')
     run('codesign', '--verify', '--strict', OUT / 'signed_image')
     run(OUT / 'signed_image')

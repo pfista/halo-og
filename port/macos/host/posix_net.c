@@ -99,6 +99,14 @@ static int darwin_socket(int family, int type, int protocol) {
         /* PR #22: Darwin uses SO_NOSIGPIPE in place of MSG_NOSIGNAL. */
         int enabled = 1;
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+#ifdef HALO_IOS
+        /* Ask iOS to favor interactive UDP over bulk map downloads. This is
+           advisory. Keep the socket usable even if the hint is rejected. */
+        if (family == AF_INET && (type & ~0x80000) == SOCK_DGRAM) {
+            int service = NET_SERVICE_TYPE_RD;
+            setsockopt(fd, SOL_SOCKET, SO_NET_SERVICE_TYPE, &service, sizeof(service));
+        }
+#endif
     }
     return fd;
 }
