@@ -48,6 +48,13 @@ static struct {
     float constants[8][4],viewport_scale[4],viewport_offset[4];
 } device;
 static struct native_resource *resources,*history_sample_override;
+/* CACHE STATE */
+static BOOL texture_cache_enabled=TRUE,draw_diagnostics,async_submit,visibility_checkpoint_pending;
+static struct { BOOL active; uint64_t d3d_begin,statistics_begin,statistics_end,d3d_end; } frame_phases;
+static uint64_t monotonic_ns(void) { return 0; }
+static void native_synchronize(enum native_flush_reason reason) { (void)reason;assert(0); }
+static void hud_bindings_refresh(void) {}
+static void resource_cache_sweep(void) {}
 static uint32_t next_resource_id=1,next_program_id=1;
 static uint32_t render_height=480,native_storage_width,native_storage_height;
 static BOOL render_settings_initialized=TRUE;
@@ -274,6 +281,19 @@ static void test_native(void) {
     for(unsigned i=before;i<event_count;i++)assert(events[i].opcode!=HALO_METAL_DELETE_TEXTURE && events[i].opcode!=HALO_METAL_CREATE_TEXTURE_EX);
     drawable_width=1920;drawable_height=1080;present();assert(back->storage_width==1920 && back->storage_height==1080 && history_sample_override);
 }
+static void test_ipad(void) {
+    // 12.9-inch iPad Pro in landscape. Keep Xbox coordinates while using
+    // every column of the native drawable, including the rounded edges.
+    setup(640);request(0);drawable_width=2732;drawable_height=2048;present();
+    assert(!render_height && back->storage_width==2732 && back->storage_height==2048);
+    struct halo_metal_render_dimensions d={640,480,back->storage_width,back->storage_height,back->scale_mode};
+    struct halo_metal_render_rectangle box;
+    require_status("iPad presentation",halo_metal_render_presentation_box(&d,2732,2048,&box));
+    assert(!box.x && !box.y && box.width==2732 && box.height==2048);
+    struct halo_metal_render_point p;
+    require_status("iPad center",halo_metal_render_window_point(&d,1366,1024,2732,2048,683,512,0,&p));
+    assert(p.x==320 && p.y==240);
+}
 static void test_aspect(void) {
     setup(640);requested_width=640;drawable_width=1920;drawable_height=1080;request(0);present();
     assert(screen_width==640 && back->storage_width==1440 && back->storage_height==1080);
@@ -306,6 +326,7 @@ int main(int argc,char **argv) {
     else if(!strcmp(argv[1],"history"))test_history();
     else if(!strcmp(argv[1],"visibility") || !strcmp(argv[1],"immediate") || !strcmp(argv[1],"unready"))test_deferral(argv[1]);
     else if(!strcmp(argv[1],"native"))test_native();
+    else if(!strcmp(argv[1],"ipad"))test_ipad();
     else if(!strcmp(argv[1],"aspect"))test_aspect();
     else if(!strcmp(argv[1],"repeated"))test_repeated();
     else assert(0);
@@ -322,12 +343,15 @@ class LiveResolutionTests(unittest.TestCase):
         cls.directory = Path(cls.temporary.name)
         source = SOURCE.read_text()
         names = ("native_render_height", "native_storage_dimensions", "surface_dimensions",
+                 "resource_cache_bucket", "hud_resource_bucket", "resource_cache_rebuild",
+                 "resource_insert", "resource_cache_remove", "resource_lookup_first", "resource_lookup_next",
+                 "target_cache_bucket", "target_cache_find", "target_cache_store",
                  "resource_create", "resource_delete", "target_storage_initialize", "target_get",
                  "rendered_alias", "rendered_serial_next", "backbuffer_color_copy",
                  "backbuffer_history_advance", "native_history_sample_retire", "native_resolution_commit",
                  "halo_metal_apply_video_settings", "D3DDevice_Present")
         production = "\n\n".join(function(source, name) for name in names)
-        texture = function(source, "texture_get").split("    for (entry=resources;entry;entry=entry->next)", 1)[0]
+        texture = function(source, "texture_get").split("    for (entry=resource_lookup_first(texture->Data);", 1)[0]
         production += "\n\n" + texture + '\n    (void)palette;(void)stage;native_fail("unexpected authored texture fallback",HALO_METAL_INVALID);\n}\n'
         resource = "struct native_resource {" + source.split("struct native_resource {", 1)[1].split("};", 1)[0] + "};"
         reasons = "enum native_flush_reason {" + source.split("enum native_flush_reason {", 1)[1].split("};", 1)[0] + "};"
@@ -336,6 +360,8 @@ class LiveResolutionTests(unittest.TestCase):
         if not format_enum:
             raise AssertionError("Original Xbox format enum is missing")
         harness = HARNESS.replace("/* FORMAT ENUM */", format_enum.group()).replace("/* RESOURCE */", resource)
+        cache = source[source.index("#define NATIVE_RESOURCE_BUCKETS"):source.index("#define NATIVE_TEXTURE_SWEEP_NS")]
+        harness = harness.replace("/* CACHE STATE */", cache)
         harness = harness.replace("/* FLUSH REASONS */", reasons).replace("/* PRODUCTION */", production)
         probe = cls.directory / "live_resolution.c"
         probe.write_text(harness_prefix() + harness)
@@ -373,6 +399,9 @@ class LiveResolutionTests(unittest.TestCase):
 
     def test_native_explicit_aspect_keeps_camera_canvas_and_pointer_mapping(self):
         self.run_case("aspect")
+
+    def test_native_ipad_fills_the_drawable_and_preserves_xbox_coordinates(self):
+        self.run_case("ipad")
 
     def test_repeated_switches_bound_gpu_storage_and_preserve_water_cache(self):
         self.run_case("repeated")
