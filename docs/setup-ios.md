@@ -1,16 +1,24 @@
 # Play Halo OG on iPhone or iPad
 
-You’ll need an iPhone or iPad on **iOS or iPadOS 26 or later**, a Mac with
-[Xcode](https://apps.apple.com/app/xcode/id497799835), a USB cable, a free
-Apple Account and your own original Xbox **Halo: Combat Evolved** disc image
-(USA NTSC). Leave room on the device for the image plus about 2 GB for the maps.
+## Before you start
+
+- **MacBook or other Mac** and a free Apple Account to sign in to Xcode.
+- **iPhone or iPad** running iOS or iPadOS 26 or later.
+- **USB data cable** that can transfer files between your Mac and your device.
+- **Your own Halo: Combat Evolved disc image** for the original Xbox (USA NTSC),
+  saved as an `.iso` or `.xiso` file.
+- [Get Xcode](https://apps.apple.com/app/xcode/id497799835) from the Mac App Store and install it on your Mac.
+- [Download Halo OG (ZIP)](https://www.oghalo.com/downloads/Halo-OG-iOS-Xcode.zip)
+  on your Mac. It contains the Xcode project for both devices.
+
+On your iPhone or iPad, leave room for the disc image plus about 2 GB for the maps.
 
 ## 1. Install Halo OG
 
 1. Open Xcode on your Mac, install iOS support if prompted and sign in
    under **Xcode → Settings → Apple Accounts**.
-2. [Download Halo OG for iPhone and iPad](https://www.oghalo.com/downloads/Halo-OG-iOS-Xcode.zip).
-   Double-click the ZIP if needed, then open **Halo OG.xcodeproj**.
+2. In Finder, open **Halo OG.xcodeproj**. If you see **Halo-OG-iOS-Xcode.zip**,
+   double-click it first.
 3. Connect and unlock your device. Confirm **Trust** on both the Mac and
    the device if prompted. Select your device in the Xcode toolbar.
 4. On the device, go to **Settings → Privacy & Security → Developer Mode**.
