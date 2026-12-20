@@ -18,13 +18,14 @@ Sign into Xcode → Settings → Accounts with your own Apple account. Connect a
 unlock the iPhone, trust the Mac, and enable Developer Mode in Settings →
 Privacy & Security (restart and confirm when prompted).
 
-A paid development team was required to provision
-`com.apple.developer.kernel.extended-virtual-addressing` in testing; Xcode rejected
-this capability for Personal Teams. The generic capability is in
-[Halo.entitlements](Halo.entitlements). It expands virtual address space without
-allocating that amount of physical RAM. If provisioning fails, check that your
-team/profile supports this capability; removing it will not produce a working
-physical-device build.
+The default app and IPA omit Extended Virtual Addressing. An iPhone 18 Pro
+Max running iOS 27.3 reserved the 2.25 GiB arena and loaded Beaver Creek
+without this entitlement. Both paid team and free Personal Team development
+signing worked on this phone. Older devices still need verification.
+
+For a signed development build only, add `--extended-virtual-addressing`
+to the device command below to use [Halo.entitlements](Halo.entitlements).
+This requires a team that can provision the capability.
 
 Find your own Team ID in your Apple developer membership, and choose a unique
 reverse-DNS app identifier. Replace both example values below:
@@ -43,8 +44,8 @@ provided by this repository. Outputs:
 
 Omit `--sign` and `--team` for an unsigned compile check. Pass `--ipa` (and
 optionally `--ipa-output PATH`) to package a data-free, ad-hoc-signed
-`Halo-OG-ios-arm64.ipa` carrying `Halo.entitlements` metadata for sideloading
-tools (no game data, Team ID, or provisioning profile is included). To use the
+`Halo-OG-ios-arm64.ipa` for sideloading. It omits the Team ID, provisioning
+profile and Extended Virtual Addressing. To use the
 Xcode UI, open the generated project, choose your team under Signing &
 Capabilities, select your connected iPhone, and run **Halo**. Use Release
 configuration for performance testing. Rerunning the build script regenerates

@@ -108,9 +108,8 @@ is not a prerequisite for these native builds.
 - [macOS: compile, launch, controls and performance](../port/macos/README.md#build).
   No Apple development account or special entitlement is needed.
 - [iPhone: compile, sign and install](../port/ios/README.md#build).
-  Use your own paid Apple development team, a unique bundle identifier and a
-  phone in Developer Mode. A Personal Team could not provision the required
-  Extended Virtual Addressing entitlement in testing.
+  Use your own signing team, a unique bundle identifier and a phone in
+  Developer Mode. Extended Virtual Addressing is optional for development.
 - [iOS simulator](../port/ios/README.md#simulator): useful for menu and touch
   checks without device signing; it does not establish device performance.
 
@@ -252,8 +251,8 @@ The iPhone IPA is built separately in
 [`ios-ipa.yml`](../.github/workflows/ios-ipa.yml), also on
 `namespace-profile-macos` with the same owner-only guard and ccache/third-party
 caching. It packages a data-free, ad-hoc-signed `Halo-OG-ios-arm64.ipa`
-(carrying `Halo.entitlements` metadata for sideloading, with no personal Team ID
-or provisioning profile) and audits the Mach-O binary, `Info.plist`, license
+without Extended Virtual Addressing, a personal Team ID or a provisioning
+profile. It audits the Mach-O binary, `Info.plist`, license
 notices, and zip contents before uploading `halo-ios-arm64-ipa`. Testing
 releases collect `Halo-OG-ios-arm64.ipa` from `main`'s `ios-ipa.yml` run
 alongside the Mac, Windows, Linux, and Android builds.

@@ -22,7 +22,7 @@ from tools.halo_og_version import read_version
 BUILD = ROOT / 'build/ios'
 IPA_FILENAME = 'Halo-OG-ios-arm64.ipa'
 APP_NAME = 'Halo OG'
-REQUIRED_ENTITLEMENT = 'com.apple.developer.kernel.extended-virtual-addressing'
+EXTENDED_ADDRESSING = 'com.apple.developer.kernel.extended-virtual-addressing'
 FORBIDDEN_SUFFIXES = {'.map', '.iso', '.xiso', '.xbe', '.p12', '.pfx', '.pem', '.mobileprovision'}
 REQUIRED_LICENSE_FILES = (
     'Project.txt',
@@ -216,9 +216,9 @@ def audit_ios_app(app, *, adhoc=True, expected_sha=None, check_macho=True, expec
             ['codesign', '-d', '--entitlements', ':-', str(app)],
             stderr=subprocess.DEVNULL,
         )
-        entitlements = plistlib.loads(entitlements_xml)
-        if entitlements.get(REQUIRED_ENTITLEMENT) is not True:
-            raise RuntimeError(f'iOS bundle signature is missing required entitlement: {REQUIRED_ENTITLEMENT}')
+        entitlements = plistlib.loads(entitlements_xml) if entitlements_xml.strip() else {}
+        if adhoc and EXTENDED_ADDRESSING in entitlements:
+            raise RuntimeError('Redistributable iOS signature must omit Extended Virtual Addressing')
         if adhoc:
             details = subprocess.check_output(
                 ['codesign', '-dvv', str(app)], stderr=subprocess.STDOUT, text=True
@@ -298,15 +298,12 @@ def _write_ipa_zip(stage_root, destination):
                     archive.writestr(info, stream.read(), compress_type=zipfile.ZIP_DEFLATED)
 
 
-def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, entitlements=None, check_macho=True):
+def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, check_macho=True):
     app = Path(app)
     output = Path(output).resolve()
     validate_build_number(build_number)
-    entitlements = Path(entitlements) if entitlements is not None else (ROOT / 'port/ios/Halo.entitlements')
     if not app.is_dir():
         raise RuntimeError(f'Missing built iOS app bundle: {app}')
-    if adhoc and not entitlements.is_file():
-        raise RuntimeError(f'Missing iOS entitlements file: {entitlements}')
 
     with tempfile.TemporaryDirectory(prefix='halo-ipa-stage-') as temporary:
         stage_root = Path(temporary)
@@ -331,7 +328,7 @@ def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, e
             if frameworks_dir.is_dir():
                 for framework in sorted(frameworks_dir.glob('*.framework')):
                     run('codesign', '--force', '--sign', '-', '--timestamp=none', framework)
-            run('codesign', '--force', '--sign', '-', '--entitlements', entitlements, '--timestamp=none', staged_app)
+            run('codesign', '--force', '--sign', '-', '--timestamp=none', staged_app)
         audit_ios_app(staged_app, adhoc=adhoc, check_macho=check_macho)
 
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -424,6 +421,7 @@ def build_app(platform, args):
         '-DCMAKE_SYSTEM_NAME=iOS', f'-DCMAKE_OSX_SYSROOT={sdk}',
         '-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_DEPLOYMENT_TARGET=26.0',
         f'-DHALO_IOS_SDL_PREFIX={sdl_prefix}',
+        f'-DHALO_IOS_EXTENDED_VIRTUAL_ADDRESSING={"ON" if args.extended_virtual_addressing else "OFF"}',
         f'-DHALO_BUNDLE_MAPS={"OFF" if args.no_bundle_maps else "ON"}',
         f'-DHALO_BUNDLE_IDENTIFIER={args.bundle_id}',
         f'-DHALO_BUILD_NUMBER={args.build_number}',
@@ -467,6 +465,8 @@ def main():
     p.add_argument('--build-number', default='1',
                    help='iOS CFBundleVersion (1-3 dot-separated integers, default: 1)')
     p.add_argument('--sign', action='store_true', help='Use Xcode automatic device signing')
+    p.add_argument('--extended-virtual-addressing', action='store_true',
+                   help='Opt in to extra address space for signed development builds only')
     p.add_argument('--jobs', type=int, default=6)
     p.add_argument('--compiler-launcher', metavar='BINARY',
                    help='A program that runs each compile of the game, such as ccache; see configure.py')
@@ -480,6 +480,8 @@ def main():
         return
     if args.ipa_output:
         args.ipa = True
+    if args.extended_virtual_addressing and (not args.sign or args.ipa or args.platform not in ('device', 'both')):
+        p.error('--extended-virtual-addressing requires --sign --platform device or both, without --ipa')
     if args.ipa:
         if args.platform == 'simulator':
             p.error('--ipa builds an iphoneos device app and cannot be combined with --platform simulator')

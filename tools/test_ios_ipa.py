@@ -74,8 +74,7 @@ class IosIpaPackagingTests(unittest.TestCase):
 
         self.assertTrue(ipa.is_file())
         self.assertEqual(len(signed_calls), 1)
-        self.assertIn("--entitlements", signed_calls[0])
-        self.assertIn(str(ROOT / "port/ios/Halo.entitlements"), signed_calls[0])
+        self.assertNotIn("--entitlements", signed_calls[0])
 
         info, build_info = ios_build.audit_ipa(
             ipa, adhoc=True, expected_sha="a" * 40, check_macho=False
@@ -157,7 +156,8 @@ class IosIpaPackagingTests(unittest.TestCase):
         self.assertEqual(testing_release.WORKFLOWS["ios-ipa.yml"], {"halo-ios-arm64-ipa": ios_build.IPA_FILENAME})
 
         entitlements = plistlib.loads((ROOT / "port/ios/Halo.entitlements").read_bytes())
-        self.assertIs(entitlements.get(ios_build.REQUIRED_ENTITLEMENT), True)
+        self.assertIs(entitlements.get(ios_build.EXTENDED_ADDRESSING), True)
+        self.assertNotIn("--extended-virtual-addressing", workflow)
 
 
 if __name__ == "__main__":
