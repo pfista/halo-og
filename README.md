@@ -229,8 +229,7 @@ and reference-Xbox fidelity still require acceptance testing. See
 [Community-map conversion](docs/community-maps.md) ·
 [Report a playtest problem](docs/playtesting.md#report-a-problem)
 
-The experimental [iPhone port](port/ios/README.md) is a developer build with no
-installation package in this testing release. Halo OG builds on
+For iPhone, [sideload the IPA](docs/setup-ios.md) or [build with Xcode](port/ios/README.md). Halo OG builds on
 [bnunu/halo-1](https://github.com/bnunu/halo-1),
 [punpckhdq/halo](https://github.com/punpckhdq/halo), and the platform work in
 [cybersecurity/halo-ce-universal](https://github.com/cybersecurity/halo-ce-universal).

@@ -1,61 +1,77 @@
-# Getting started on iPhone (iOS)
+# Play Halo OG on iPhone
 
-You need an **Apple Silicon iPhone running iOS 26.0 or later**, your own
-original **USA NTSC** Xbox Halo: Combat Evolved disc image (`.iso` / `.xiso`)
-or extracted `maps/` folder, a Mac or Windows PC, and several GB of free space.
-PC, Custom Edition, Anniversary, and MCC files do not work.
+You’ll need an **iPhone with iOS 26 or later**, a Mac or Windows PC, a USB
+cable, your Apple Account and your own **Halo: Combat Evolved** disc image
+(original Xbox, USA NTSC). Leave room on the iPhone for the image plus about
+2 GB for the maps.
 
-## Install Halo OG
+## 1. Install Halo OG
 
-Halo OG distributes a data-free `.ipa` for sideloading rather than an App Store
-build. On a physical iPhone, Halo OG requires
-`com.apple.developer.kernel.extended-virtual-addressing`
-([Halo.entitlements](../port/ios/Halo.entitlements)), which Apple currently
-rejects for free Personal Team Apple IDs — you need a paid Apple Developer
-account or signing certificate that supports Extended Virtual Addressing.
+On a Mac, you can [sign the IPA with Xcode](../port/ios/README.md#sign-an-ipa-with-xcode)
+to keep your Apple Account sign-in inside Xcode. The steps below use AltServer,
+a third-party app that asks for your Apple Account credentials.
 
-1. **Sideload or build:**
-   - **Sideload (Mac or Windows):** Download `Halo-OG-ios-arm64.ipa` from a
-     published release or CI artifact (or package one locally with
-     `python3 tools/ios_build.py --ipa`), then install it with free
-     **Sideloadly**, **SideStore**, or **AltStore Classic** signed with your
-     Apple Developer account.
-   - **Xcode (Mac):** Complete [Apple build setup](apple-build.md) and follow
-     the [iPhone build and install steps](../port/ios/README.md#build). Pass
-     `--no-bundle-maps` if you prefer to copy `maps/` separately below.
-2. **Enable Developer Mode:** Open **Settings → Privacy & Security → Developer
-   Mode** on your iPhone, turn it on, and restart when prompted.
-3. **Trust your profile:** If iOS warns about an untrusted developer, open
-   **Settings → General → VPN & Device Management** and trust your profile.
+1. On your computer, [download Halo OG for iOS](https://www.oghalo.com/).
+   Keep the `.ipa` file intact.
+2. On a Mac, [download AltServer](https://cdn.altstore.io/file/altstore/altserver.zip).
+   Unzip it, move AltServer to **Applications** and open it. Look for a
+   diamond in the menu bar. On Windows, [set up iTunes and AltServer](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
+3. Plug your unlocked iPhone into the computer. Tap **Trust** if asked.
+4. Hold **Option ⌥** and click the AltServer diamond. On Windows, hold
+   **Shift** while clicking the icon in the system tray. Choose
+   **Sideload .ipa → your iPhone**, then select the Halo OG `.ipa`.
+   Sign in with your Apple Account when prompted.
+5. Open **Halo OG** on your iPhone. This creates the `GameData` folder.
+   Leave the app on **Import game data**.
 
-## Load your Xbox game files
+If iOS stops you from opening the app, follow the matching prompt and try again.
 
-iPhone currently reads extracted map files (`maps/ui.map`), not a raw `.iso` or
-`.xiso`. If your build does not bundle maps:
+- **Developer Mode Required** — Open **Settings → Privacy & Security →
+  Developer Mode**. Turn it on, restart and confirm.
+- **Untrusted Developer** — Open **Settings → General → VPN & Device
+  Management**, select your Apple Account and tap **Trust**.
 
-1. **Extract `maps/` on a computer:**
-   - **Desktop Halo OG:** Import your disc image once on Mac, Windows, or Linux
-     and copy its extracted `maps` folder (on Mac:
-     `~/Library/Application Support/Halo OG/Game Data/<import-id>/maps/`).
-   - **Or `extract-xiso`:** Extract with
-     [XboxDev/extract-xiso](https://github.com/XboxDev/extract-xiso) (see
-     [Supply game data to play](apple-build.md#2-supply-game-data-to-play)).
-2. **Create `GameData`:** Open **Halo OG** once on your iPhone so it creates
-   **On My iPhone → Halo OG → GameData**, then close the app.
-3. **Copy `maps/` into `GameData/`** so `ui.map` is at
-   `Halo OG → GameData → maps → ui.map`:
-   - **Wireless:** Send `maps` (or a ZIP) via **AirDrop** or **iCloud Drive**,
-     unzip if needed, and move `maps` into **On My iPhone → Halo OG → GameData**
-     in the **Files** app.
-   - **USB:** Connect your iPhone and drag `maps` into **Halo OG → GameData**
-     in **Finder** (Mac) or **Apple Devices / iTunes** (Windows).
-4. **Launch and play:** Reopen **Halo OG**, create a profile, and test a stock
-   map. `Documents/GameData/maps/` takes priority over bundled maps.
+## 2. Copy the disc image
 
-**Community maps:** iPhone does not auto-download community maps yet. Copy
-verified `.map` files from
-[approved map downloads](playtesting.md#community-maps) into `GameData/maps/`
-and reopen Halo OG.
+Already have the image in Files on your iPhone? Go straight to step 3.
+
+**On a Mac**
+
+1. Keep your iPhone plugged in. Open **Finder**, select your iPhone under
+   **Locations** and click **Files**.
+2. From a second Finder window, drag the `.iso` or `.xiso` file **directly
+   onto Halo OG** in the app list. Wait for the copy to finish. Halo OG
+   fills the `GameData` folder for you. A file ending in `.xiso.iso` works as is.
+
+**On Windows**
+
+In [iTunes](https://support.apple.com/en-us/120403), select your iPhone and
+open **File Sharing → Halo OG**. Drag the disc image into **Documents** and
+wait for the copy to finish.
+
+## 3. Import and play
+
+1. In Halo OG, tap **Choose Disc Image**. Go to **Browse → On My iPhone →
+   Halo OG** and tap the file. If you saved it elsewhere, select it there.
+2. Keep Halo OG open while it imports the maps. Tap **Download Maps** for
+   optional community maps over Wi-Fi (about 1.1 GB), or **Skip**.
+   You can play either way.
+
+Timer recordings, high-resolution HUD and menu graphics, fonts and controller
+icons are included. Community maps download while the app is open. Reopen the
+map list to see them. To change your choice, go to **Settings → Apps →
+Halo OG → Download Community Maps**. Turning it off keeps downloaded maps.
+
+**Already extracted your maps?** Tap **Choose Maps Folder** instead of
+**Choose Disc Image** and select the folder containing `ui.map` and `a10.map`.
+
+## Keep playing
+
+With a free Apple Account, refresh the app every seven days. In Xcode, open
+the same project and press **⌘R** with the same team. If you used AltServer,
+repeat the [sideload step](https://faq.altstore.io/release-notes/altserver)
+with the same account and IPA. **Keep Halo OG installed** to preserve your
+maps and saves.
 
 ## Controls and settings
 
@@ -75,15 +91,15 @@ hide whenever a Bluetooth or USB-C gamepad connects.
 | Pause / scoreboard | Start / Back |
 
 Open **Settings → Game Settings** (or Pause → **Game Settings**) and choose
-**Accept** to save. **Video** defaults to **480p** internal resolution (scaled
-by Metal), with **Resolution**, **FPS Limit** (up to 120 Hz on ProMotion),
-**Smooth Motion** (30 Hz simulation), **Direct Camera**, and **Asset Quality**
+**Accept** to save. New installs start with **Resolution** set to **Native**,
+**FPS Limit** set to **60**, and **Smooth Motion** on. You can change these
+under **Video**. The game simulation stays at 30 ticks per second
 ([Video settings](native-settings.md#video),
 [Controller settings](native-settings.md#controller)).
 
 ## Host or join a game
 
-Match your friends' release (`0.7.x`) and map, allow **Local Network** access,
+Use the same release and map as your friends, allow **Local Network** access,
 and avoid isolated guest Wi-Fi. Because iOS blocks UDP broadcast without a
 special multicast entitlement, iPhone uses the directory at **games.oghalo.com**
 (same-Wi-Fi devices still connect directly over LAN once matched).
@@ -98,13 +114,10 @@ See [public games and private hosting](system-link-directory.md) and
 
 ## If something goes wrong
 
-- **Signing fails on `extended-virtual-addressing`:** Use a paid Apple
-  Developer account/profile that supports this capability; do not remove it.
-- **No maps found:** Verify `ui.map` is at
-  `On My iPhone → Halo OG → GameData → maps → ui.map` (not nested under
-  `maps/maps/` and not a raw `.iso`/`.xiso`), then reopen Halo OG.
-- **Updating without losing data:** Reinstall with the same bundle identifier.
-  Deleting the app removes `GameData` and saves — back them up first.
+- **Import failed.** Use an original Xbox disc image. PC, Custom Edition,
+  Anniversary and MCC files won’t work. If the app reports an existing
+  `maps` folder, move it out of `GameData` in Files and try again.
+- **App won’t open after a week?** See [Keep playing](#keep-playing).
 - **Logs and saves:** Profiles, `config.toml`, and `halo.log` live in
   `Library/Application Support/Halo/` inside the app container (accessible via
   Xcode **Devices and Simulators → Download Container…** or `xcrun devicectl`).

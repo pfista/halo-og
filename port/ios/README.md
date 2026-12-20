@@ -56,6 +56,43 @@ command-line builds.
 when game sources, compiler code or generated bridges change. `--platform both`
 builds the simulator and device hosts from the same engine image.
 
+## Sign an IPA with Xcode
+
+On a Mac, you can use a free Personal Team and sign in only through Xcode.
+This uses the prebuilt game. You can skip the compiler and game build above.
+Install Xcode with iOS support and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+(`brew install xcodegen`). Save the matching Halo OG IPA in Downloads.
+Run this from the repository root to create a fresh project.
+
+```sh
+(
+set -e
+mkdir -p build/ios
+kit=$(mktemp -d "$PWD/build/ios/PersonalTeam.XXXXXX")
+cp port/ios/personal-team.yml "$kit/project.yml"
+unzip -q "$HOME/Downloads/Halo-OG-ios-arm64.ipa" 'Payload/Halo.app/*' -x '*/_CodeSignature/*' '*/PkgInfo' -d "$kit"
+mv "$kit/Payload/Halo.app" "$kit/Game"
+plutil -replace CFBundleIdentifier -string '$(PRODUCT_BUNDLE_IDENTIFIER)' "$kit/Game/Info.plist"
+plutil -remove UIDeviceFamily "$kit/Game/Info.plist"
+(cd "$kit" && xcodegen generate)
+open "$kit/Halo OG.xcodeproj"
+)
+```
+
+1. Sign in under **Xcode → Settings → Apple Accounts**. Connect and unlock
+   your iPhone and tap **Trust** if asked.
+2. Select the blue **Halo OG** project, then **Targets → Halo OG → Signing
+   & Capabilities**. Choose your Personal Team and keep automatic signing on.
+3. Choose your iPhone in the toolbar and press **⌘R**. Follow the
+   [Developer Mode and trust instructions](../../docs/setup-ios.md#1-install-halo-og)
+   if needed. Open Halo OG and [copy the disc image](../../docs/setup-ios.md#2-copy-the-disc-image).
+4. Keep the generated folder. To refresh a free profile after seven days,
+   open the same project and press **⌘R** again with the same team.
+   Leave the app installed to preserve maps and saves.
+
+The project stages the executable in a build script before Xcode signs it.
+Copying the executable as a resource can replace the signed copy on repeat runs.
+
 ## Install on a phone
 
 With `DEVELOPER_DIR` set as in the setup guide:
