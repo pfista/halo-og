@@ -42,6 +42,7 @@ def main():
         objects.append(obj)
     subprocess.run(['clang++', '-arch', 'arm64', *objects, f'-L{sdl / "lib"}', '-lSDL3',
                     '-framework', 'Foundation', '-framework', 'Metal', '-framework', 'QuartzCore',
+                    '-framework', 'CoreGraphics',
                     '-o', BUILD / 'halo'], check=True)
     subprocess.run(['codesign', '--force', '--sign', '-', str(BUILD / 'halo')], check=True)
     print(BUILD / 'halo')

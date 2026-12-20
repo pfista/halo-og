@@ -34,8 +34,8 @@ add_executable(Halo MACOSX_BUNDLE ${HOST_SOURCES} ${MINIUPNPC_SOURCES} host/host
     "${HALO_ROOT}/port/macos/native/HaloDirectoryHTTP.m"
     "${HALO_ROOT}/port/macos/host/entry.s" "${HALO_BUILD}/host/host_import_table.c"
     "${HALO_BUILD}/embed/guest_image.s")
-target_sources(Halo PRIVATE Assets.xcassets)
-set_source_files_properties(Assets.xcassets PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_sources(Halo PRIVATE Assets.xcassets MetalStartup.bin)
+set_source_files_properties(Assets.xcassets MetalStartup.bin PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 # Runtime font licenses and provenance remain readable in the signed bundle.
 set(HALO_FONT_NOTICES
     "${HALO_ROOT}/port/assets/fonts/Overpass-OFL.txt"

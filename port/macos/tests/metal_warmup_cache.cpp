@@ -46,6 +46,31 @@ int main(int argc,char **argv) {
         HaloMetalWarmupCache oversized;
         assert(oversized.learn({four+"v",true,false,true})==UINT32_MAX);
         assert(oversized.learn(key(""))==UINT32_MAX && oversized.learn({std::string("a\0b",3),true,false,true})==UINT32_MAX);
+    } else if(test=="supplement") {
+        auto seed=fixture();
+        auto compact=seed.pipelines[0];compact.compact=1;
+        assert(seed.learn(compact));
+        HaloMetalWarmupCache plan;
+        assert(plan.learn(key("fragment",false))==0 && plan.learn(key("vertex",true,true))==1);
+        plan.supplement(seed,false);
+        assert(plan.functions.size()==3 && plan.pipelines.size()==1 && plan.pipelines[0].vertex==2 &&
+               plan.pipelines[0].fragment==0 && !plan.pipelines[0].compact);
+        plan.supplement(seed,true);plan.supplement(seed,true);
+        assert(plan.functions.size()==3 && plan.pipelines.size()==2 && plan.pipelines[1].compact);
+        HaloMetalWarmupCache full;
+        for(unsigned i=0;i<255;i++)assert(full.learn({std::to_string(i),true,false,true})==i);
+        auto before=full.encode();full.supplement(seed,true);
+        assert(full.encode()==before); // No eviction or partial pipeline.
+        assert(full.learn(key("fragment",false))==255);
+        before=full.encode();full.supplement(seed,true);
+        assert(full.encode()==before);
+        auto bytes=fixture();
+        std::string four(4u*1024u*1024u,'v');
+        bytes.learn({four,true,false,true});bytes.learn({four.substr(16),false,false,true});
+        auto other=fixture();
+        auto extra=other.pipelines[0];extra.vertex=other.learn(key("different"));assert(other.learn(extra));
+        before=bytes.encode();bytes.supplement(other,true);
+        assert(bytes.encode()==before);
     } else if(test=="pipelines") {
         auto cache=fixture();auto p=cache.pipelines[0];
         assert(!cache.learn(p));

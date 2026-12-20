@@ -1,4 +1,4 @@
-/* Learned startup work only. Full emitted bytes and all compiler/pipeline
+/* Optional startup work only. Full emitted bytes and all compiler/pipeline
  * contracts are retained; fingerprints never authorize a cache hit. */
 #ifndef HALO_METAL_WARMUP_CACHE_H
 #define HALO_METAL_WARMUP_CACHE_H
@@ -64,6 +64,22 @@ struct HaloMetalWarmupCache {
         if (!valid(pipeline) || std::find(pipelines.begin(),pipelines.end(),pipeline) != pipelines.end()) return false;
         if (pipelines.size() >= MaximumPipelines) pipelines.erase(pipelines.begin());
         pipelines.push_back(pipeline); revision++; return true;
+    }
+    // Extend a temporary startup plan with complete pipelines from a decoded
+    // bundle. Never let a bundled variant evict a player's learned work.
+    void supplement(const HaloMetalWarmupCache &bundle, bool compactEnabled) {
+        for (auto p : bundle.pipelines) {
+            if (pipelines.size() == MaximumPipelines) break;
+            if (p.compact && !compactEnabled) continue;
+            const auto &vertex = bundle.functions[p.vertex], &fragment = bundle.functions[p.fragment];
+            const bool addVertex = find(vertex) == UINT32_MAX, addFragment = find(fragment) == UINT32_MAX;
+            if (functions.size() + addVertex + addFragment > MaximumFunctions ||
+                (addVertex ? vertex.source.size() : 0) + (addFragment ? fragment.source.size() : 0) >
+                    MaximumSourceBytes - sourceBytes) continue;
+            p.vertex = learn(vertex);
+            p.fragment = learn(fragment);
+            learn(p);
+        }
     }
     std::vector<uint8_t> encode() const {
         std::vector<uint8_t> bytes;

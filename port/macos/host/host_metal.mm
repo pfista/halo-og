@@ -849,46 +849,71 @@ void warmup_save() noexcept {
         else if (context.metrics.enabled) host_logf(HOST_LOG_INFO,"Native Metal warmup cache write skipped: %s",error.localizedDescription.UTF8String);
     } catch (...) { /* Optional cache I/O/allocation never changes transport success. */ }
 }
-void warmup_initialize() noexcept {
+bool warmup_load(NSString *path, HaloMetalWarmupCache &cache) {
+    if (!path) return false;
+    auto attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    const uint64_t length = [attributes[NSFileSize] unsignedLongLongValue];
+    if (!attributes || ![attributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
+        length > HaloMetalWarmupCache::MaximumFileBytes) return false;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data || data.length != length) return false;
+    std::vector<uint8_t> bytes(data.length);
+    if (data.length) memcpy(bytes.data(),data.bytes,data.length);
+    return HaloMetalWarmupCache::decode(bytes,cache);
+}
+size_t warmup_initialize(NSString *bundlePath = nil) noexcept {
     try {
-        if (!context.warmup_path) return;
-        auto attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:context.warmup_path error:nil];
-        const uint64_t length = [attributes[NSFileSize] unsignedLongLongValue];
-        if (!attributes || ![attributes[NSFileType] isEqualToString:NSFileTypeRegular] ||
-            length > HaloMetalWarmupCache::MaximumFileBytes) return;
-        NSData *data = [NSData dataWithContentsOfFile:context.warmup_path];
-        if (!data || data.length != length) return;
-        std::vector<uint8_t> bytes(data.length);
-        if (data.length) memcpy(bytes.data(),data.bytes,data.length);
-        if (!HaloMetalWarmupCache::decode(bytes,context.warmup)) return;
+        const auto started = std::chrono::steady_clock::now();
+        warmup_load(context.warmup_path,context.warmup);
+        HaloMetalWarmupCache bundle, combined;
+        const bool bundled = warmup_load(bundlePath,bundle);
+        if (bundled) {
+            combined = context.warmup;
+            combined.supplement(bundle,context.compact_vertices_enabled);
+        }
+        const auto &plan = bundled ? combined : context.warmup;
+        if (plan.pipelines.empty()) return 0;
         struct DiagnosticsScope {
             HaloMetalDrawEncoder *encoder; BOOL enabled;
             ~DiagnosticsScope() { encoder.diagnosticsEnabled = enabled; }
         } diagnostics{context.draw_encoder,context.draw_encoder.diagnosticsEnabled};
         context.draw_encoder.diagnosticsEnabled = NO;
-        const auto started = std::chrono::steady_clock::now();
-        std::vector<id<MTLFunction>> functions(context.warmup.functions.size(),nil);
+        std::vector<id<MTLFunction>> functions(plan.functions.size(),nil);
         std::vector<bool> eligible(functions.size(),false);
-        for (const auto &p : context.warmup.pipelines) {
+        for (const auto &p : plan.pipelines) {
             if (p.compact && !context.compact_vertices_enabled) continue;
             eligible[p.vertex] = eligible[p.fragment] = true;
         }
         size_t ready = 0, pipelines = 0;
-        for (size_t i = 0; i < context.warmup.functions.size(); i++) {
-            // Keep manifest indices stable. Orphan functions have no known
-            // draw mode; optional warming waits for a real eligible draw.
-            if (!eligible[i]) continue;
-            const auto &key = context.warmup.functions[i];
+        // Bound cold-start compiler concurrency. Only independent function
+        // slots are written in parallel. Publish and prepare PSOs in order.
+        auto compile = [&](size_t i) {
+            if (!eligible[i]) return;
+            const auto &key = plan.functions[i];
             NSString *source = [[NSString alloc] initWithBytes:key.source.data() length:key.source.size() encoding:NSUTF8StringEncoding];
-            if (!source) continue;
+            if (!source) return;
             NSError *error = nil;
             auto library = [context.device newLibraryWithSource:source options:compile_options(key) error:&error];
             auto function = [library newFunctionWithName:key.vertex ? @"xgpu_vertex" : @"xgpu_fragment"];
             if (!function || function.device != context.device || function.functionType !=
-                (key.vertex ? MTLFunctionTypeVertex : MTLFunctionTypeFragment)) continue;
-            context.compiled_functions.insert(key,function); functions[i] = function; ready++;
+                (key.vertex ? MTLFunctionTypeVertex : MTLFunctionTypeFragment)) return;
+            functions[i] = function;
+        };
+        if (bundled) {
+            constexpr size_t lanes = 3;
+            const size_t count = functions.size();
+            dispatch_apply(lanes, DISPATCH_APPLY_AUTO, ^(size_t lane) {
+                for (size_t i = lane; i < count; i += lanes) @autoreleasepool { compile(i); }
+            });
+        } else {
+            for (size_t i = 0; i < functions.size(); i++) compile(i);
         }
-        for (const auto &p : context.warmup.pipelines) {
+        for (size_t i = 0; i < functions.size(); i++) {
+            if (!functions[i]) continue;
+            context.compiled_functions.insert(plan.functions[i],functions[i]);
+            ready++;
+        }
+        for (const auto &p : plan.pipelines) {
             if (!functions[p.vertex] || !functions[p.fragment]) continue;
             HaloMetalPipelineWarmup descriptor{functions[p.vertex],functions[p.fragment],p.color,p.depth,
                 p.packed,p.mask,p.blend,p.source,p.destination,p.operation,p.compact};
@@ -897,9 +922,11 @@ void warmup_initialize() noexcept {
             if ([context.draw_encoder preparePipeline:descriptor error:&error]) pipelines++;
         }
         const uint64_t elapsed = (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-started).count();
-        host_logf(HOST_LOG_INFO,"Native Metal warmup: functions %zu/%zu, pipelines %zu/%zu, source-bytes %zu, duration %llu ns",
-            ready,functions.size(),pipelines,context.warmup.pipelines.size(),context.warmup.sourceBytes,(unsigned long long)elapsed);
-    } catch (...) { /* Stale, malformed or unavailable warmup is an ordinary miss. */ }
+        host_logf(HOST_LOG_INFO,"Native Metal warmup: functions %zu/%zu, pipelines %zu/%zu, source-bytes %zu, duration %llu ns, bundled pipelines %zu, learned pipelines %zu",
+            ready,functions.size(),pipelines,plan.pipelines.size(),plan.sourceBytes,(unsigned long long)elapsed,
+            bundle.pipelines.size(),context.warmup.pipelines.size());
+        return pipelines;
+    } catch (...) { return 0; /* Optional startup work must not prevent ordinary rendering. */ }
 }
 const HaloMetalFunctionKey *warmup_key(id<MTLFunction> function,const Prepared &prepared) {
     for (const auto &entry : prepared.compiled_functions.entries()) if (entry.second == function) return &entry.first;
@@ -2413,7 +2440,11 @@ extern "C" int host_metal_initialize(uint32_t window,uint32_t flags,uint32_t out
             if (!(flags & HALO_METAL_OFFSCREEN) && saves && *saves) {
                 NSString *root = [[NSString alloc] initWithUTF8String:saves];
                 if (root.length) context.warmup_path = [root stringByAppendingPathComponent:@"Cache/MetalWarmup-v1.bin"];
-                warmup_initialize();
+                NSString *bundlePath = nil;
+#if defined(HALO_IOS) && !defined(HALO_IOS_MAC_CHECK)
+                bundlePath = [NSBundle.mainBundle pathForResource:@"MetalStartup" ofType:@"bin"];
+#endif
+                warmup_initialize(bundlePath);
                 context.draw_encoder.warmupLearningEnabled = context.warmup_path != nil;
             }
             static bool exit_registered = false;
@@ -2445,6 +2476,10 @@ extern "C" void host_metal_set_backgrounded(int backgrounded) {
                     try { reap_pending(true); }
                     catch (...) { context.poisoned = true; }
                 }
+                // iOS can reclaim a suspended app without a normal shutdown.
+                // Persist newly learned effect pipelines only after GPU work
+                // drains, outside the live frame loop.
+                warmup_save();
             }
         }
     } else {

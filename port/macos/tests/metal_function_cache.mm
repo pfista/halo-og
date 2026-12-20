@@ -104,7 +104,7 @@ static std::vector<uint8_t> render(id<MTLFunction> vertex,id<MTLFunction> fragme
     std::vector<uint8_t> result(64);[texture getBytes:result.data() bytesPerRow:16 fromRegion:MTLRegionMake2D(0,0,4,4) mipmapLevel:0];
     return result;
 }
-int main() { @autoreleasepool {
+int main(int argc, char **argv) { @autoreleasepool {
     try {
         require(host_memory_initialize(base,1024u*1024u)==0,"guest memory");
         require(host_metal_initialize(0,HALO_METAL_OFFSCREEN,replyAddress,sizeof(halo_metal_reply))==0,"Metal device");
@@ -242,7 +242,9 @@ vertex V xgpu_vertex(uint id [[vertex_id]]) { return {float4(float(id))}; }
         require(context.warmup.functions.size()==2 && context.warmup.pipelines.size()==1 && context.warmup_dirty,"completed packet not learned");
         require(host_metal_readback(1,1,HALO_METAL_COLOR,resultAddress,64,replyAddress,sizeof(halo_metal_reply))==0 &&
             !memcmp(guest_pointer(resultAddress),expected.data(),64),"learned packet original pixels");
-        warmup_save();require(!context.warmup_dirty && [[NSFileManager defaultManager] fileExistsAtPath:path],"atomic learned cache write");
+        host_metal_set_backgrounded(1);
+        require(!context.warmup_dirty && [[NSFileManager defaultManager] fileExistsAtPath:path],"suspend saved learned pipelines");
+        host_metal_set_backgrounded(0);
         const auto learnedBytes=context.warmup.encode();host_metal_shutdown();
         require(host_metal_initialize(0,HALO_METAL_OFFSCREEN,replyAddress,sizeof(halo_metal_reply))==0,"prewarm context");
         context.metrics.enabled=true;context.draw_encoder.diagnosticsEnabled=YES;context.warmup_path=path;warmup_initialize();
@@ -282,10 +284,35 @@ vertex V xgpu_vertex(uint id [[vertex_id]]) { return {float4(float(id))}; }
         require(host_metal_initialize(0,HALO_METAL_OFFSCREEN,replyAddress,sizeof(halo_metal_reply))==0,"corrupt cache context");
         context.metrics.enabled=true;context.warmup_path=path;warmup_initialize();
         require(context.compiled_functions.size()==0 && context.warmup.functions.empty() && !context.poisoned,"corrupt cache did not fall back");
+        require(argc == 2,"expected iOS starter manifest path");
+        NSString *starter=[NSString stringWithUTF8String:argv[1]];
+        HaloMetalWarmupCache bundle;
+        require(warmup_load(starter,bundle) && bundle.functions.size()==91 && bundle.pipelines.size()==84,
+            "invalid iOS startup manifest");
+        host_metal_shutdown();
+        require(host_metal_initialize(0,HALO_METAL_OFFSCREEN|HALO_METAL_ENABLE_COMPACT_VERTICES,
+            replyAddress,sizeof(halo_metal_reply))==0,"iOS startup context");
+        context.metrics.enabled=true;context.warmup_path=path;
+        require(warmup_initialize(starter)==bundle.pipelines.size() && context.compiled_functions.size()==bundle.functions.size() &&
+            context.warmup.functions.empty() && !context.warmup_dirty && !context.submitted,"bundled startup with corrupt learned cache");
+        bool sniper=false;
+        for (const auto &key : bundle.functions) {
+            require(context.compiled_functions.find(key)!=nullptr,"startup missed an exact source contract");
+            if (!key.vertex && halo_metal_source_fingerprint(key.source)==UINT64_C(0x31e5eb26bf192c02)) sniper=true;
+        }
+        require(sniper,"missing sniper zoom fragment");
+        context.draw_encoder.warmupLearningEnabled=YES;
         Packet fallback(1);fallback.program(1,1,source);fallback.target();fallback.draw();require(fallback.submit()==0 &&
-            context.metrics.shader_compile_misses==2,"ordinary compile fallback");
+            context.metrics.shader_compile_misses==2 && context.warmup.functions.size()==2 &&
+            context.warmup.pipelines.size()==1,"unseen draw failed to compile or learn independently of bundle");
         require(host_metal_readback(1,1,HALO_METAL_COLOR,resultAddress,64,replyAddress,sizeof(halo_metal_reply))==0 &&
             !memcmp(guest_pointer(resultAddress),expected.data(),64),"fallback original output bytes");
+        host_metal_shutdown();
+        require(host_metal_initialize(0,HALO_METAL_OFFSCREEN|HALO_METAL_ENABLE_COMPACT_VERTICES,
+            replyAddress,sizeof(halo_metal_reply))==0,"combined startup context");
+        context.warmup_path=path;
+        require(warmup_initialize(starter)==bundle.pipelines.size()+1 && context.warmup.encode()==learnedBytes &&
+            context.compiled_functions.size()==bundle.functions.size()+2,"combined startup lost learned or bundled entries");
         host_metal_shutdown();[[NSFileManager defaultManager] removeItemAtPath:folder error:nil];
         std::printf("{\"exact_function_reuse\":true,\"compile_contract_separation\":true,\"failed_compile_retry\":true,\"atomic_packet_rejection\":true,\"shared_pipeline_retention\":true,\"device_context_reset\":true,\"identical_render_bytes\":true,\"bounded_async_pair\":true,\"single_stage_serial\":true,\"failed_pair_isolation\":true,\"lexical_validation_before_requests\":true,\"learned_startup_cache\":true,\"prewarmed_pipeline_hit\":true,\"warmup_exact_output\":true,\"rejected_warmup_isolation\":true,\"corrupt_warmup_fallback\":true,\"readback_hex\":\"");
         for(uint8_t byte:expected)std::printf("%02x",byte);std::puts("\"}");return 0;

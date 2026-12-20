@@ -536,7 +536,26 @@ is bounded to 256 functions, 8 MiB of source and 1,024 pipelines. FIFO retiremen
 keeps learning new maps and drops dependent pipelines. Invalid or unavailable
 cache entries use ordinary compilation. Only successfully completed packets
 teach the manifest; rejected packets do not. Dirty data is saved atomically on
-normal shutdown, with no per-frame disk writes.
+normal shutdown and when iOS backgrounds the game, with no per-frame disk writes.
+
+On iOS, `port/ios/MetalStartup.bin` supplies first-launch coverage. This is a
+version 2 manifest from the iPhone menu and multiplayer playtests, including
+active camouflage and sniper zoom. It contains the renderer's generated Metal
+source, compiler flags and pipeline descriptors only. At startup, the renderer
+adds missing pipelines to a temporary copy of the learned plan, within the
+same limits. Up to three workers compile functions on the current device.
+Pipeline creation follows in order. The starter never replaces learned entries
+on disk. Previously unseen combinations still compile on demand.
+
+To refresh the starter, run a trusted local iOS build without the starter on
+a fresh test container, exercise the target maps and effects, then background
+the app. Export only `Library/Application Support/Halo/Cache/MetalWarmup-v1.bin`.
+Review the emitted sources and pipeline coverage before replacing the starter.
+Update the expected counts in `port/macos/tests/metal_function_cache.mm` and run
+`PYTHONPATH=tools python3 -m unittest tools.test_metal_function_cache tools.test_metal_warmup_cache tools.test_ios_ipa`
+on a Mac with Metal. This exercises the bundled sources, learned fallback,
+and the sniper zoom regression. The following B30 measurements predate the
+iOS starter.
 
 Three fresh-process B30 captures use the same frozen diagnostic guest, original
 assets, 720p, FXAA, interpolation, uncapped rendering and VSync off on an Apple

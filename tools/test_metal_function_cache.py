@@ -44,11 +44,13 @@ class FunctionCacheGpuTests(unittest.TestCase):
                                   "-DHALO_MACOS=1","-I"+str(ROOT/"port/android/include"),
                                   str(ROOT/"port/macos/tests/metal_function_cache.mm"),
                                   str(ROOT/"port/macos/host/metal_draw_encoder.mm"),str(memory),
-                                  "-framework","Foundation","-framework","Metal","-framework","QuartzCore","-o",str(binary)],
+                                  "-framework","Foundation","-framework","Metal","-framework","QuartzCore",
+                                  "-framework","CoreGraphics","-o",str(binary)],
                                  capture_output=True,text=True,timeout=90)
             self.assertEqual(build.returncode,0,build.stdout+build.stderr)
             environment=os.environ.copy();environment["MTL_DEBUG_LAYER"]="1"
-            run=subprocess.run([str(binary)],env=environment,capture_output=True,text=True,timeout=90)
+            run=subprocess.run([str(binary), str(ROOT/"port/ios/MetalStartup.bin")],
+                               env=environment,capture_output=True,text=True,timeout=90)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr)
             self.assertIn("Metal API Validation Enabled",run.stderr)
             self.assertNotIn("Validation Error",run.stderr)

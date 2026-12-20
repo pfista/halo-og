@@ -41,6 +41,9 @@ class WarmupCacheTests(unittest.TestCase):
     def test_pipeline_count_limit_and_duplicate_elision(self):
         self.check_case("pipelines")
 
+    def test_starter_respects_learned_entries_capacity_and_compact_mode(self):
+        self.check_case("supplement")
+
     def test_truncation_corruption_version_and_atomic_rejection(self):
         self.check_case("malformed")
 
