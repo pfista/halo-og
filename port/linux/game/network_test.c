@@ -56,6 +56,7 @@ Called from the main loop every frame (main.c).
 #include "items/weapon_definitions.h"
 #include "items/projectile_definitions.h"
 #include "items/items.h"
+#include "items/equipment_definitions.h"
 #include "objects/damage.h"
 #include "scenario/scenario.h"
 #include "tag_files/tag_files.h"
@@ -693,6 +694,36 @@ static void network_test_second_weapon(
 	}
 }
 
+/* Move the actual map pickup into reach so the normal pickup effects run
+without also moving the camera or loading a different part of the map. */
+static void network_test_overshield(void)
+{
+	struct data_iterator players;
+	struct player_datum *player;
+	struct object_iterator items;
+
+	data_iterator_new(&players, player_data);
+	player = (struct player_datum *)data_iterator_next(&players);
+	if (!player || player->unit_index == NONE || data_iterator_next(&players))
+		return;
+	object_iterator_new(&items, _object_mask_equipment, 0);
+	while (object_iterator_next(&items))
+	{
+		struct object_datum *item = object_get(items.index);
+		if (item->object.parent_object_index == NONE && TEST_FLAG(item->object.flags, _object_connected_to_map_bit) &&
+			equipment_definition_get(item->definition_index)->equipment.powerup_type == _equipment_powerup_overshield)
+		{
+			real_point3d position = object_get(player->unit_index)->object.position;
+
+			position.z += 0.1f;
+			object_set_position(items.index, &position, NULL, NULL);
+			platform_log("network test: overshield in reach at tick %ld", game_time_get());
+			return;
+		}
+	}
+	platform_log("network test: no overshield available");
+}
+
 /* both machines stand the last player on the first weapon lying about that
 it does not carry (the same object on both: a client's own player is where
 it has it, within a tolerance) */
@@ -784,7 +815,15 @@ void network_test_update(
 
 			network_test_gather(network_test.vehicle_time > 0.0f && game_time_get() >= vehicle_time - 2 * TICKS_PER_SECOND);
 		}
-		if (network_test.pickup_time > 0.0f)
+		if (network_test.pickup_time > 0.0f && !strcmp(network_test.pickup_weapon, "overshield"))
+		{
+			long pickup_time = (long)(network_test.pickup_time * TICKS_PER_SECOND);
+
+			if (network_test.mode == _network_test_host && game_time_get() >= pickup_time &&
+				game_time_get() - pickup_time < TICKS_PER_SECOND)
+				network_test_overshield();
+		}
+		else if (network_test.pickup_time > 0.0f)
 		{
 			long pickup_time = (long)(network_test.pickup_time * TICKS_PER_SECOND);
 
@@ -799,11 +838,12 @@ void network_test_update(
 			{
 				network_test_pickup();
 			}
-			/* (standing there for four seconds, the button held from a second
-			on) */
-			if (network_test.mode == _network_test_join)
+			/* A solo test has no joining player to hold the action button.
+			Use the same pickup path on its only controller. */
+			if (network_test.mode == _network_test_join || network_test.mode == _network_test_host)
 			{
-				boolean hold = game_time_get() >= pickup_time &&
+				boolean hold = (network_test.mode == _network_test_join || player_data->actual_count == 1) &&
+					game_time_get() >= pickup_time &&
 					game_time_get() < pickup_time + 4 * TICKS_PER_SECOND;
 
 				test_input_hold_action(hold);

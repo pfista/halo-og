@@ -493,8 +493,6 @@ static unsigned test_input_gamepad(XINPUT_GAMEPAD *pad)
 		if (*presses == ',')
 			presses++;
 	}
-	if (seed < 0)
-		return 0;
 	if (test_input_holding_action)
 	{
 		/* (standing still, the button held from a second on) */
@@ -502,6 +500,8 @@ static unsigned test_input_gamepad(XINPUT_GAMEPAD *pad)
 			pad->bAnalogButtons[XINPUT_GAMEPAD_X] = 255;
 		return 0;
 	}
+	if (seed < 0)
+		return 0;
 	t = (double)SDL_GetTicks() / 1000.0 + seed * 1.7;
 	if (looking)
 	{

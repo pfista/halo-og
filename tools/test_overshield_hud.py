@@ -169,6 +169,8 @@ static boolean cinematic_in_progress(void) { return FALSE; }
 static boolean game_engine_has_shield(int32_t player_index) { (void)player_index; return TRUE; }
 static boolean game_engine_running(void) { return TRUE; }
 static boolean network_game_distributed_client(void) { return distributed_client; }
+/* All shield targets in this fixture are player units. */
+static boolean network_damage_client_updates_static_shield(int32_t index) { (void)index; return FALSE; }
 static real game_difficulty_get_team_value(int value, short team) { (void)value; (void)team; return 1.0f; }
 static void hud_play_sound(short local_index, uint32_t flags, int const *warnings,
     int32_t *handles, word *previous_flags) {
@@ -561,7 +563,7 @@ def production_code():
     # Keep event validation and aftermath handling while omitting unrelated
     # player-effect/kill cases and their larger game dependencies.
     event_handler = function(network_damage, "network_damage_handle_events")
-    before_cases = event_handler.split("case _damage_event_player_effect:", 1)[0]
+    before_cases = event_handler.split("switch (event->kind)", 1)[0] + "switch (event->kind) {\n"
     aftermath = event_handler.split("case _damage_event_aftermath:", 1)[1].split("case _damage_event_kill:", 1)[0]
     functions.append(before_cases + "case _damage_event_aftermath:" + aftermath + "default: assert(0);\n}\n}\n}")
     dispatcher = function(network, "network_distributed_handle_message")

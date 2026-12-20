@@ -161,12 +161,41 @@ reduce the rate for Low Power Mode, the Accessibility → Motion → Limit Frame
 Rate setting, or thermal conditions. See Apple's
 [ProMotion guidance](https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays).
 
-For device measurements, set `HALO_PERF_LOG=1` at launch. This writes per-frame
+For device measurements, set `HALO_PERF_LOG=1` at launch. For example,
+with the app closed, run:
+
+```sh
+DEVICECTL_CHILD_HALO_PERF_LOG=1 xcrun devicectl device process launch --device DEVICE_ID com.yourname.halo
+```
+
+This writes per-frame
 timings to `Library/Application Support/Halo/frames.csv` in the app container.
 Each profiled launch overwrites that file. The native renderer uses the Metal
 drawable's presentation timestamp. The interval between successive presentations
 is about 8.33 ms at 120 FPS or 16.67 ms at 60 FPS. Profiling is off on ordinary
 launches. The simulator does not expose drawable presentation timestamps.
+
+To isolate a pickup from camera movement, launch a solo test with the
+following options. Use an installed map with an overshield. This moves the
+map's own pickup into reach 12 seconds into play. Check for the tick 360
+marker in `halo.log` and verify the player's shield rises above 1.00 before
+interpreting the frame intervals. A normal launch clears the test options.
+
+```sh
+DEVICECTL_CHILD_HALO_PERF_LOG=1 DEVICECTL_CHILD_HALO_NET_ONLINE=0 \
+DEVICECTL_CHILD_HALO_NET_BROADCAST=127.0.0.1 \
+DEVICECTL_CHILD_HALO_NETWORK_TEST=host:worthy DEVICECTL_CHILD_HALO_NETWORK_TEST_START=2 \
+DEVICECTL_CHILD_HALO_NETWORK_TEST_PICKUP=12 DEVICECTL_CHILD_HALO_NETWORK_TEST_PICKUP_WEAPON=overshield \
+xcrun devicectl device process launch --device DEVICE_ID com.yourname.halo
+```
+
+For a weapon pickup test on Worthy, replace `overshield` with `sniper` and
+add `DEVICECTL_CHILD_HALO_TEST_INPUT=press:21=rs,24=rs,26=rs,29=y,31=y,33=rs`
+before `xcrun`. The test gives camouflage three seconds before moving the
+player to the rifle, holds the action button to swap, then uses the default
+zoom and weapon buttons. Check the inventory in the tick log before using
+the measurements. `DEVICECTL_CHILD_HALO_GPU_STATS=1` adds per-frame texture
+and shader timings to `halo.log`. Use it only for short diagnostic runs.
 
 ## Runtime design
 
