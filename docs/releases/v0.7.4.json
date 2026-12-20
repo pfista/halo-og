@@ -1,0 +1,10 @@
+{
+  "summary": "Halo OG v0.7.4 brings native iPad support and a simpler way to install on iPhone and iPad. Open one Xcode project on your Mac, choose your free Personal Team, then import your own original Xbox disc image from Files.",
+  "highlights": [
+    "Install with a free Apple Account. The iPhone and iPad builds no longer require Extended Virtual Addressing. Xcode handles signing, and the app can download community maps over Wi-Fi while you play.",
+    "Touch controls stay responsive when you hold a stick and tap several buttons. The game now runs on a separate thread so iOS can keep delivering touches.",
+    "New iPhone and iPad installs start at native resolution with a 60 FPS limit. Halo OG prepares common shaders, weapon scopes and pickup graphics during loading to reduce first-use pauses. Existing video settings are preserved.",
+    "Fixed a crash when hosting System Link games on iOS. Game traffic gets priority over community map downloads.",
+    "All five platforms include the timer recordings. Hosts can enable Timer Sounds without waiting for a separate download or restarting the game."
+  ]
+}
