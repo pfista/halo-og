@@ -132,8 +132,15 @@ which bitmaps have a texture, and keeps the textures it has already made
 Only a bitmap with the expected original dimensions and pixel checksum can use
 its replacement. Modified or localized bitmaps retain their own artwork. A
 decode failure also retains the original bitmap. Native Metal caches each
-replacement on first use, uploads a full RGBA mip chain, and preserves the
+replacement, uploads a full RGBA mip chain, and preserves the
 original meter thresholds while using the redraw's edge-coverage channel.
+
+On iPhone with Upres enabled, the first gameplay map prepares the matching
+full-screen pistol and sniper scopes, range markings and ammo sheets during
+loading. Standalone textures are ready before zooming, but the renderer
+still checks each map bitmap before using them. The pickup prompt combines
+the map's own artwork with controller icons, so it goes through the normal
+bitmap loader and checksum check. Other replacements load on demand.
 
 The shared GLES path also forces unbiased linear mip filtering for redraws.
 On drivers without native border clamp, it corrects each selected mip's border

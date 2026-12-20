@@ -124,6 +124,8 @@ static void fixture_free(void *pointer) {
 }
 
 void platform_log(const char *format, ...) { (void)format; }
+void hud_hires_map_loaded(const long *assets, long count) { (void)assets; (void)count; }
+void hud_hires_map_unloaded(void) {}
 long hud_hires_asset_count(void) { return 3; }
 const char *hud_hires_asset_tag(long asset) { return asset_names[asset]; }
 long hud_hires_asset_bitmap(long asset) { return asset_bitmaps[asset]; }
@@ -197,7 +199,7 @@ static int coexist(void) {
     add("UI\\HUD\\BITMAPS\\HUD_RETICLES", 0, 128, 128, 0x4000);
     add("__native_weapons\\og\\0123456789abcdef\\UI\\hud\\bitmaps\\hud_reticles", 0, 128, 128, 0x5000);
     add("__native_hud\\stock\\abcdef0123456789\\UI\\HUD\\bitmaps\\hud_reticles", 0, 128, 128, 0x6000);
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == 0);
     CHECK(hud_hires_asset_at(0x2000, 128, 128) == 0);
     CHECK(hud_hires_asset_at(0x2100, 64, 64) == 2);
@@ -241,7 +243,7 @@ static int malformed(void) {
     add(NULL, 0, 128, 128, 0x8000);
     long not_bitmap = add(RETICLE, 0, 128, 128, 0x9000);
     groups[not_bitmap].group_tag = 'weap';
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     for (long i = 0; i < group_count; i++)
         CHECK(hud_hires_asset_at((unsigned long)(uintptr_t)groups[i].bitmaps[0].base_address, 128, 128) == NONE);
     return 0;
@@ -254,7 +256,7 @@ static int dimensions(void) {
     add("__native_hud\\stock\\0123456789abcdef\\" BACKGROUND, 0, 128, 128, 0x3000);
     long missing = add(RETICLE, 0, 128, 128, 0x4000);
     groups[missing].bitmap_count = 0;
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x1000, 512, 512) == NONE);
     CHECK(hud_hires_asset_at(0x2000, 128, 127) == NONE);
     CHECK(hud_hires_asset_at(0x3000, 128, 128) == NONE);
@@ -266,7 +268,7 @@ static int cache_reuse(void) {
     reset();
     long eligible = add(RETICLE, 0, 128, 128, 0x1000);
     long unrelated = add("custom\\different_bitmap", 0, 128, 128, 0x2000);
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == 0);
     CHECK(hud_hires_asset_at(0x1000, 127, 128) == NONE);
     groups[eligible].bitmaps[0].cache_block_index = NONE;
@@ -290,7 +292,7 @@ static int capacity(void) {
         snprintf(name, sizeof(name), "%s\\%016x\\%s", prefix, i, RETICLE);
         add(name, 0, 128, 128, 0x1000 + i * 256);
     }
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     for (unsigned i = 0; i < 260; i++)
         CHECK(hud_hires_asset_at(0x1000 + i * 256, 128, 128) == 0);
     hud_hires_tags_unloaded();
@@ -301,7 +303,7 @@ static int capacity(void) {
 
 static int reload(void) {
     reset(); add(RETICLE, 0, 128, 128, 0x1000);
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == 0);
     hud_hires_tags_unloaded();
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == NONE);
@@ -309,11 +311,11 @@ static int reload(void) {
     memset(groups, 0, sizeof(groups)); group_count = 0;
     add("custom\\new_map_bitmap", 0, 128, 128, 0x1000);
     add(BACKGROUND, 0, 128, 32, 0x2000);
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == NONE);
     CHECK(hud_hires_asset_at(0x2000, 128, 32) == 1);
     /* Loading an empty map must also discard the previous registrations. */
-    group_count = 0; hud_hires_tags_loaded();
+    group_count = 0; hud_hires_tags_loaded(TRUE);
     CHECK(hud_hires_asset_at(0x2000, 128, 32) == NONE);
     hud_hires_tags_unloaded(); hud_hires_tags_unloaded();
     CHECK(hud_hires_asset_at(0x2000, 128, 32) == NONE);
@@ -323,7 +325,7 @@ static int reload(void) {
 static int allocation_failure(void) {
     reset(); add(RETICLE, 0, 128, 128, 0x1000);
     fail_after = 0;
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(allocation_attempts == 1 && live_allocations == 0);
     CHECK(hud_hires_asset_at(0x1000, 128, 128) == NONE);
     hud_hires_tags_unloaded(); CHECK(live_allocations == 0);
@@ -335,7 +337,7 @@ static int allocation_failure(void) {
         add(name, 0, 128, 128, 0x1000 + i * 256);
     }
     fail_after = 1; /* Initial 128 records succeed; growth allocation fails. */
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(allocation_attempts == 2 && successful_allocations == 1 && live_allocations == 1);
     for (unsigned i = 0; i < 128; i++)
         CHECK(hud_hires_asset_at(0x1000 + i * 256, 128, 128) == 0);
@@ -343,12 +345,12 @@ static int allocation_failure(void) {
         CHECK(hud_hires_asset_at(0x1000 + i * 256, 128, 128) == NONE);
     hud_hires_tags_unloaded(); CHECK(live_allocations == 0);
     fail_after = -1; allocation_attempts = successful_allocations = 0;
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(live_allocations == 1 && successful_allocations == 2);
     CHECK(hud_hires_asset_at(0x1000 + 169 * 256, 128, 128) == 0);
     /* A subsequent map allocation failure cannot retain the prior pointers. */
     allocation_attempts = 0; fail_after = 0;
-    hud_hires_tags_loaded();
+    hud_hires_tags_loaded(TRUE);
     CHECK(live_allocations == 0);
     CHECK(hud_hires_asset_at(0x1000 + 169 * 256, 128, 128) == NONE);
     hud_hires_tags_unloaded(); CHECK(live_allocations == 0);

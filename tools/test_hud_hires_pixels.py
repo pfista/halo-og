@@ -35,6 +35,7 @@ typedef unsigned char Byte;
 static int enabled = 1, lookups;
 void platform_log(const char *format, ...) { (void)format; }
 int config_boolean(const char *name) {
+    if (!strcmp(name, "debug.null_renderer")) return 0;
     assert(!strcmp(name, "display.high_res_hud")); return enabled;
 }
 int asset_quality_upres(void) { return config_boolean("display.high_res_hud"); }
@@ -43,9 +44,51 @@ long hud_hires_asset_at(unsigned long address, long width, long height) {
 }
 #include "hud_hires.c"
 #include "text_hires.h"
+static struct { int ready; } device;
+static int prepared[HUD_HIRES_MAXIMUM_TEXTURES];
+typedef int D3DBaseTexture;
+static D3DBaseTexture prompt;
+static int prompt_requests, prompt_uploads;
+void *hud_hires_pickup_texture(long asset) {
+    assert(hud_hires_override_needs_original(asset));
+    ++prompt_requests;
+    return &prompt;
+}
+static void texture_get(D3DBaseTexture *texture, void *palette, unsigned stage) {
+    assert(texture == &prompt && !palette && stage == 0);
+    ++prompt_uploads;
+}
+static void hud_texture_get(long asset, void *texture, unsigned long bytes) {
+    assert(!texture && !bytes && !hud_hires_override_needs_original(asset));
+    prepared[asset]++;
+}
+/* WEAPON PREPARATION */
 int main(int argc, char **argv) {
     assert(argc == 3);
-    if (!strcmp(argv[1], "decode")) {
+    if (!strcmp(argv[1], "weapons")) {
+        long assets[HUD_HIRES_MAXIMUM_TEXTURES], count = hud_hires_asset_count();
+        for (long i=0; i<count; ++i) assets[i] = i;
+        metal_prepare_weapon_hud(assets, count);
+        device.ready = 1;
+        enabled = 0;
+        metal_prepare_weapon_hud(assets, count);
+        for (long i=0; i<count; ++i) assert(!prepared[i]);
+        assert(!prompt_requests && !prompt_uploads);
+        enabled = 1;
+        metal_prepare_weapon_hud(assets, count);
+        assert(prompt_requests == 1 && prompt_uploads == 1);
+        int sniper = 0, pistol = 0;
+        unsigned long bytes = 0;
+        for (long i=0; i<count; ++i) {
+            const struct hud_hires_embedded *sheet = &hud_hires_embedded[i];
+            if (!prepared[i]) continue;
+            assert(prepared[i] == 1 && !sheet->title && !strstr(sheet->tag,"_sm") && !strstr(sheet->tag,"split"));
+            bytes += sheet->width * sheet->height * 4;
+            sniper |= strstr(sheet->tag,"sniper_scope_mask2") != NULL;
+            pistol |= strstr(sheet->tag,"pistol_scope_mask") != NULL;
+        }
+        assert(sniper && pistol && bytes <= 40 * 1024 * 1024);
+    } else if (!strcmp(argv[1], "decode")) {
         for (long asset = 0; asset < hud_hires_asset_count(); asset++) {
             unsigned long width, height;
             const struct hud_hires_embedded *embedded = &hud_hires_embedded[asset];
@@ -166,7 +209,9 @@ class HudHiresPixelsTests(unittest.TestCase):
         embedded = folder / "embedded.c"
         subprocess.run([sys.executable, str(ROOT / "tools/embed_assets.py"), str(embedded)], check=True)
         wrapper = folder / "decoder.c"
-        wrapper.write_text(HARNESS)
+        from tools.test_metal_backbuffer_history import function
+        metal = (ROOT / "port/linux/src/d3d8_metal.c").read_text()
+        wrapper.write_text(HARNESS.replace("/* WEAPON PREPARATION */", function(metal, "metal_prepare_weapon_hud")))
         # Only the game's allocator boundary is supplied by the host. Inflate,
         # PNG filters and checksums all remain production implementations.
         shim = folder / "cseries.h"
@@ -296,6 +341,9 @@ class HudHiresPixelsTests(unittest.TestCase):
 
     def test_invalid_asset_and_missing_dimensions_are_rejected(self):
         self.run_fixture("invalid")
+
+    def test_ios_prepares_weapon_sheets_and_validates_pickup_art_separately(self):
+        self.run_fixture("weapons")
 
     def test_modified_bitmap_does_not_select_redraw(self):
         self.run_fixture("modified")

@@ -969,9 +969,9 @@ long scenario_tags_load(
 			}
 			/* port: the bitmaps the high-res HUD stands for (port/linux/game/hud_hires_tags.c) */
 			{
-				extern void hud_hires_tags_loaded(void);
+				extern void hud_hires_tags_loaded(boolean gameplay);
 
-				hud_hires_tags_loaded();
+				hud_hires_tags_loaded(csstrcasecmp(stripped_scenario_name, "ui") != 0);
 			}
 			result = cache_file_globals.tag_header->scenario_tag_index;
 		}

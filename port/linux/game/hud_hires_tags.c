@@ -18,6 +18,9 @@ reused for another bitmap, or a map unloaded, is a write, which asks again.
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/bitmap_group_lookup.h"
 #include "cache/cache_files.h"
+#if defined(HALO_IOS) && defined(HALO_MACOS_NATIVE_METAL)
+#include "cache/texture_cache.h"
+#endif
 #include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
 
@@ -28,7 +31,7 @@ char const *hud_hires_asset_tag(long asset);
 long hud_hires_asset_bitmap(long asset);
 long hud_hires_asset_fits(long asset, long width, long height);
 
-void hud_hires_tags_loaded(void);
+void hud_hires_tags_loaded(boolean gameplay);
 void hud_hires_tags_unloaded(void);
 long hud_hires_asset_at(unsigned long address, long width, long height);
 
@@ -128,6 +131,24 @@ static boolean hud_hires_register_bitmap(
 
 /* ---------- public code */
 
+#if defined(HALO_IOS) && defined(HALO_MACOS_NATIVE_METAL)
+/* Only request a stock-shaped 2D A8Y8 pickup sheet. The renderer checks
+   its pixel checksum before drawing any enlarged controller icons. */
+void *hud_hires_pickup_texture(long asset)
+{
+	enum { type_2d = 0, format_a8y8 = 3 };
+	for (long i = 0; i < hires_bitmap_count; i++)
+	{
+		struct bitmap_data *bitmap = hires_bitmaps[i].bitmap;
+		if (hires_bitmaps[i].asset == asset && bitmap->width == 128 && bitmap->height == 128 &&
+			bitmap->type == type_2d && bitmap->format == format_a8y8 && bitmap->depth == 1 &&
+			bitmap->pixels_size >= 128 * 128 * 2)
+			return _texture_cache_bitmap_get_hardware_format(bitmap, TRUE, TRUE);
+	}
+	return NULL;
+}
+#endif
+
 struct bitmap_data *hud_hires_prompt_face(short button)
 {
 	static char const *const tags[] = {
@@ -144,7 +165,7 @@ struct bitmap_data *hud_hires_prompt_face(short button)
 }
 
 void hud_hires_tags_loaded(
-	void)
+	boolean gameplay)
 {
 	long asset_count = hud_hires_asset_count();
 	long asset;
@@ -192,6 +213,15 @@ void hud_hires_tags_loaded(
 			assets[present++] = asset;
 	}
 	hud_hires_map_loaded(assets, present);
+#if defined(HALO_IOS) && defined(HALO_MACOS_NATIVE_METAL)
+	if (gameplay)
+	{
+		extern void metal_prepare_weapon_hud(const long *assets, long count);
+		metal_prepare_weapon_hud(assets, present);
+	}
+#else
+	(void)gameplay;
+#endif
 	platform_log("high-res hud: %ld of %ld assets in this map, %ld bitmap copies (%ld not in it)",
 		present, asset_count, hires_bitmap_count, missing);
 

@@ -1860,7 +1860,7 @@ static unsigned long palette_hash(const D3DCOLOR *palette) {
 }
 /* One immutable native GPU texture per embedded HUD sheet, independent of the
  * map's source address. Each source still has to pass its tag/size/CRC check.
- * Only an enabled, matching HUD bitmap reaches this allocation/upload path. */
+ * iOS can prepare complete sheets before binding a validated source. */
 static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *texture,unsigned long source_bytes) {
     struct native_resource *entry;
     if (texture_cache_enabled && !resource_index_ready) resource_cache_rebuild();
@@ -1870,6 +1870,7 @@ static struct native_resource *hud_texture_get(long asset,D3DBaseTexture *textur
     unsigned long width=0,height=0;
     unsigned char *pixels;
     if (hud_hires_override_needs_original(asset)) {
+        if (!texture) return NULL;
         /* Drawn for part of the bitmap, or not at all: the rest is the map's own
          * art, enlarged. The source passed its CRC check, so these pixels are the
          * ones every copy of the bitmap has and the result is cached like a redraw. */
@@ -2157,6 +2158,42 @@ static struct native_resource *texture_get(D3DBaseTexture *texture,D3DPalette *p
     entry->generation=generation;entry->palette_hash=hash;entry->authored_uploaded=TRUE;
     return entry;
 }
+#ifdef HALO_IOS
+/* Prime the map's full-screen weapon sheets during loading. Standalone
+ * sheets have no source association until texture_get validates dimensions
+ * and CRC. The pickup prompt also needs the map's art, so use the full path. */
+void metal_prepare_weapon_hud(const long *assets,long count) {
+    static const char *const tags[]={
+        "ui\\hud\\bitmaps\\pistol\\pistol_scope_mask",
+        "ui\\hud\\bitmaps\\sniper\\sniper_scope_crosshairs2",
+        "ui\\hud\\bitmaps\\sniper\\sniper_scope_mask2",
+        "ui\\hud\\bitmaps\\sniper\\hud_reticles_scope",
+        "weapons\\sniper rifle\\bitmaps\\angle_ticks",
+        "weapons\\sniper rifle\\bitmaps\\angle_ticks2",
+        "weapons\\sniper rifle\\bitmaps\\angle_ticks_mask",
+        "ui\\hud\\bitmaps\\combined\\hud_ammo_alphas"
+    };
+    if (!device.ready || !asset_quality_upres() || config_boolean("debug.null_renderer")) return;
+    for (long i=0;i<count;i++) {
+        long asset=assets[i];
+        const struct hud_hires_embedded *sheet=&hud_hires_embedded[asset];
+        if (sheet->title) continue;
+        if (hud_hires_override_needs_original(asset)) {
+            if (sheet->bitmap==0 && !strcmp(sheet->tag,"ui\\hud\\bitmaps\\combined\\hud_msg_icons")) {
+                extern void *hud_hires_pickup_texture(long asset);
+                D3DBaseTexture *texture=hud_hires_pickup_texture(asset);
+                if (texture) texture_get(texture,NULL,0);
+            }
+            continue;
+        }
+        for (unsigned t=0;t<sizeof(tags)/sizeof(tags[0]);t++) {
+            if (strcmp(sheet->tag,tags[t])) continue;
+            hud_texture_get(asset,NULL,0);
+            break;
+        }
+    }
+}
+#endif
 /* Between frames: an accepted Asset Quality is drawn from the next frame, so
  * every bitmap asks again whether a HUD texture stands for it. The textures
  * already made are kept. Adapted from OpenCE b9e393c00. */
