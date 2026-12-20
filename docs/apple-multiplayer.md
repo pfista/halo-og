@@ -100,7 +100,7 @@ Edit Scheme → Run → Arguments, then run the app:
 | `HALO_NET_ADDRESS` | The iPhone's Wi-Fi IPv4 address |
 | `HALO_NET_BROADCAST` | The Mac's Wi-Fi IPv4 address |
 
-Alternatively, install using the [iPhone instructions](../port/ios/README.md#install-on-a-phone)
+Alternatively, install using the [iPhone and iPad instructions](../port/ios/README.md#install-on-a-device)
 and launch from the same shell as the Mac command. Replace the device and bundle
 identifiers with your own:
 
@@ -114,7 +114,7 @@ xcrun devicectl device process launch --terminate-existing \
 These environment settings apply only to that launch. To retain them for normal
 launches, edit the existing `[network]` section of each device's `config.toml`:
 set `address` to that device's IP and `broadcast` to the other device's IP. The
-[Mac guide](../port/macos/README.md#launch) and [iPhone guide](../port/ios/README.md#install-on-a-phone)
+[Mac guide](../port/macos/README.md#launch) and [iPhone and iPad guide](../port/ios/README.md#install-on-a-device)
 give the save locations. Update these values if Wi-Fi or DHCP changes the
 addresses. Keep personal addresses and generated Xcode schemes out of commits.
 

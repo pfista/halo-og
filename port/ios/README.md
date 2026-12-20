@@ -1,6 +1,6 @@
-# iPhone development build
+# iPhone and iPad development build
 
-This port targets iPhone 17 Pro Max, arm64, iOS 26.0 or later. It uses the
+This universal build targets arm64 iPhone and iPad on iOS or iPadOS 26 or later. It uses the
 same native Metal renderer as the Mac. New installs render at the full
 landscape drawable resolution with a 60 FPS limit.
 The startup log identifies the active GPU with `Native Metal guest command interface`.
@@ -8,14 +8,14 @@ The startup log identifies the active GPU with `Native Metal guest command inter
 ## Build
 
 First complete [Apple build setup](../../docs/apple-build.md), including full
-Xcode 26+, CMake and your local game maps. For an iPhone-only setup, run
+Xcode 26+, CMake and your local game maps. For an iOS-only setup, run
 `python3 tools/macos_setup.py --ios`.
 You do not need to build the Mac app or the simulator first.
 `DEVELOPER_DIR` defaults to `/Applications/Xcode.app/Contents/Developer`;
 the build does not change the system's selected developer directory.
 
 Sign into Xcode → Settings → Accounts with your own Apple account. Connect and
-unlock the iPhone, trust the Mac, and enable Developer Mode in Settings →
+unlock the iPhone or iPad, trust the Mac, and enable Developer Mode in Settings →
 Privacy & Security (restart and confirm when prompted).
 
 The default app and IPA omit Extended Virtual Addressing. An iPhone 18 Pro
@@ -47,7 +47,7 @@ optionally `--ipa-output PATH`) to package a data-free, ad-hoc-signed
 `Halo-OG-ios-arm64.ipa` for sideloading. It omits the Team ID, provisioning
 profile and Extended Virtual Addressing. To use the
 Xcode UI, open the generated project, choose your team under Signing &
-Capabilities, select your connected iPhone, and run **Halo**. Use Release
+Capabilities, select your connected device, and run **Halo**. Use Release
 configuration for performance testing. Rerunning the build script regenerates
 the project from source, so pass your team and bundle ID on subsequent signed
 command-line builds.
@@ -58,42 +58,27 @@ builds the simulator and device hosts from the same engine image.
 
 ## Sign an IPA with Xcode
 
-On a Mac, you can use a free Personal Team and sign in only through Xcode.
-This uses the prebuilt game. You can skip the compiler and game build above.
-Install Xcode with iOS support and [XcodeGen](https://github.com/yonaskolb/XcodeGen)
-(`brew install xcodegen`). Save the matching Halo OG IPA in Downloads.
-Run this from the repository root to create a fresh project.
+Unzip `Halo-OG-iOS-Xcode.zip` and open **Halo OG.xcodeproj**. This single
+project contains the game and resources for both iPhone and iPad. Use the
+[player guide](../../docs/setup-ios.md) to select a free Personal Team in Xcode.
+The build phase copies the game from the project bundle before Xcode signs it.
+Only the packager needs XcodeGen.
+
+To prepare the ZIP from an IPA, install [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+(`brew install xcodegen`). From the repository root run
 
 ```sh
-(
-set -e
-mkdir -p build/ios
-kit=$(mktemp -d "$PWD/build/ios/PersonalTeam.XXXXXX")
-cp port/ios/personal-team.yml "$kit/project.yml"
-unzip -q "$HOME/Downloads/Halo-OG-ios-arm64.ipa" 'Payload/Halo.app/*' -x '*/_CodeSignature/*' '*/PkgInfo' -d "$kit"
-mv "$kit/Payload/Halo.app" "$kit/Game"
-plutil -replace CFBundleIdentifier -string '$(PRODUCT_BUNDLE_IDENTIFIER)' "$kit/Game/Info.plist"
-plutil -remove UIDeviceFamily "$kit/Game/Info.plist"
-(cd "$kit" && xcodegen generate)
-open "$kit/Halo OG.xcodeproj"
-)
+python3 tools/ios_build.py --audit-ipa build/ios/Halo-OG-ios-arm64.ipa \
+  --xcode-zip build/ios/Halo-OG-iOS-Xcode.zip
 ```
 
-1. Sign in under **Xcode → Settings → Apple Accounts**. Connect and unlock
-   your iPhone and tap **Trust** if asked.
-2. Select the blue **Halo OG** project, then **Targets → Halo OG → Signing
-   & Capabilities**. Choose your Personal Team and keep automatic signing on.
-3. Choose your iPhone in the toolbar and press **⌘R**. Follow the
-   [Developer Mode and trust instructions](../../docs/setup-ios.md#1-install-halo-og)
-   if needed. Open Halo OG and [copy the disc image](../../docs/setup-ios.md#2-copy-the-disc-image).
-4. Keep the generated folder. To refresh a free profile after seven days,
-   open the same project and press **⌘R** again with the same team.
-   Leave the app installed to preserve maps and saves.
+Verify the extracted project has automatic signing enabled and no team
+selected. On iPad, maximize the app in landscape and check the `Native
+resolution` line in `halo.log`. At the Native setting the storage dimensions
+should match the drawable. The `640x480` logical canvas on a 4:3 display
+describes Xbox coordinates, not the number of rendered pixels.
 
-The project stages the executable in a build script before Xcode signs it.
-Copying the executable as a resource can replace the signed copy on repeat runs.
-
-## Install on a phone
+## Install on a device
 
 With `DEVELOPER_DIR` set as in the setup guide:
 
@@ -146,7 +131,7 @@ python3 tools/ios_build.py --platform simulator
 xcrun simctl list devices available
 ```
 
-Choose an installed iPhone simulator's UUID, then:
+Choose an installed iPhone or iPad simulator's UUID, then:
 
 ```sh
 xcrun simctl boot SIMULATOR_ID   # skip if already booted

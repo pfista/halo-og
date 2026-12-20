@@ -60,10 +60,22 @@ class FixtureAPI:
                     with zipfile.ZipFile(ipa_path, "w") as ipa_archive:
                         ipa_archive.writestr("Payload/Halo.app/Halo", b"synthetic ios binary")
                         ipa_archive.writestr("Payload/Halo.app/Info.plist", b"synthetic plist")
+                        ipa_archive.writestr("Payload/Halo.app/BuildInfo.txt", "Source: " + SHA + "\n")
                     data = ipa_path.read_bytes()
-                    files = {release.IPA: data, "README.txt": "Apple Silicon, iOS 26",
+                    project_path = root / f"{artifact_id}.xcode.zip"
+                    with zipfile.ZipFile(project_path, "w") as project:
+                        prefix = "Halo OG.xcodeproj/"
+                        project.writestr(prefix + "project.pbxproj", "CODE_SIGN_STYLE = Automatic;")
+                        for entry in ("Info.plist", "GameInputs.xcfilelist", "GameOutputs.xcfilelist",
+                                     "xcshareddata/xcschemes/Halo OG.xcscheme"):
+                            project.writestr(prefix + entry, b"fixture")
+                        project.writestr(prefix + "Game/Halo", b"synthetic ios binary")
+                        project.writestr(prefix + "Game/BuildInfo.txt", "Source: " + SHA + "\n")
+                    kit = project_path.read_bytes()
+                    files = {release.IPA: data, release.XCODE: kit, "README.txt": "Apple Silicon, iOS 26",
                              "BuildInfo.txt": "Source: " + SHA + "\n",
-                             "SHA256SUMS": hashlib.sha256(data).hexdigest() + "  " + release.IPA + "\n"}
+                             "SHA256SUMS": f"{hashlib.sha256(data).hexdigest()}  {release.IPA}\n"
+                                           f"{hashlib.sha256(kit).hexdigest()}  {release.XCODE}\n"}
                 elif "windows" in name:
                     files = {"halo.exe": DESKTOP_BINARY + name.encode() + b".zip", "SDL3.dll": b"synthetic dll"}
                 elif "linux" in name:
@@ -195,7 +207,7 @@ class TestingReleaseTests(unittest.TestCase):
         for path in ("README.md", "docs/playtesting.md", "docs/setup-ios.md", "port/linux/README.md#requirements"):
             self.assertIn(f"({source}/{path})", notes)
         self.assertIn("| Platform | Download |", notes)
-        for asset in (release.DMG, release.IPA, "halo-windows-release.zip", "halo-linux-release.zip", "halo-android-release.zip"):
+        for asset in (release.DMG, release.XCODE, release.IPA, "halo-windows-release.zip", "halo-linux-release.zip", "halo-android-release.zip"):
             self.assertIn(f"[{asset}](https://github.com/{release.REPOSITORY}/releases/download/{TAG}/{asset})", notes)
         self.assertIn("automatically download approved complete community maps", notes)
         self.assertNotIn("all 40", notes)
@@ -583,6 +595,21 @@ class TestingReleaseTests(unittest.TestCase):
                     archive.writestr(bad_entry, b"forbidden")
                 with self.assertRaises(RuntimeError):
                     release.check_ios_ipa(bad_ipa)
+
+    def test_ios_project_rejects_extra_files_mismatched_game_and_saved_team(self):
+        self.prepare()
+        path = self.directory / release.XCODE
+        with zipfile.ZipFile(path) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        for name, data in (("Game/Halo", b"loose binary"),
+                           ("Other.xcodeproj/project.pbxproj", b"other project"),
+                           ("Halo OG.xcodeproj/Game/Halo", b"different binary"),
+                           ("Halo OG.xcodeproj/project.pbxproj", b"CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = example;")):
+            with self.subTest(name=name), zipfile.ZipFile(path, "w") as archive:
+                for entry, content in {**files, name: data}.items():
+                    archive.writestr(entry, content)
+            with self.assertRaises(RuntimeError):
+                release.check_xcode_project(self.directory)
 
     def test_legacy_mac_filename_cannot_be_published_as_the_renamed_app(self):
         legacy = "Halo-CE-Universal-macos-arm64.dmg"

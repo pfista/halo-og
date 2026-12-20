@@ -83,7 +83,7 @@ keyboard controls, settings, and hosting or joining a game:
 - [Windows setup](docs/setup-windows.md)
 - [Linux setup](docs/setup-linux.md)
 - [Android setup](docs/setup-android.md)
-- [iPhone (iOS) setup](docs/setup-ios.md)
+- [iPhone and iPad setup](docs/setup-ios.md)
 
 1. Download and install the package for your platform.
 2. Supply your own original Xbox Halo disc image (`.iso` / `.xiso`) or complete
@@ -154,7 +154,7 @@ picture is [three settings away](docs/native-settings.md#video).
 Native platform and renderer improvements should reduce frame time and memory
 use while preserving gameplay. We compare the same maps, settings, and player
 counts; changing game speed, collision, weapon timing, or movement to gain FPS
-does not meet that goal. Mac and iPhone use native Metal. Windows and Linux
+does not meet that goal. Mac, iPhone and iPad use native Metal. Windows and Linux
 use OpenGL. Each platform still needs its own performance
 and gameplay checks; a successful build is not evidence of equivalent feel.
 
@@ -229,7 +229,7 @@ and reference-Xbox fidelity still require acceptance testing. See
 [Community-map conversion](docs/community-maps.md) ·
 [Report a playtest problem](docs/playtesting.md#report-a-problem)
 
-For iPhone, [sideload the IPA](docs/setup-ios.md) or [build with Xcode](port/ios/README.md). Halo OG builds on
+For iPhone or iPad, [follow the setup guide](docs/setup-ios.md) or [build with Xcode](port/ios/README.md). Halo OG builds on
 [bnunu/halo-1](https://github.com/bnunu/halo-1),
 [punpckhdq/halo](https://github.com/punpckhdq/halo), and the platform work in
 [cybersecurity/halo-ce-universal](https://github.com/cybersecurity/halo-ce-universal).

@@ -21,6 +21,7 @@ from tools.halo_og_version import read_version
 
 BUILD = ROOT / 'build/ios'
 IPA_FILENAME = 'Halo-OG-ios-arm64.ipa'
+XCODE_FILENAME = 'Halo-OG-iOS-Xcode.zip'
 APP_NAME = 'Halo OG'
 EXTENDED_ADDRESSING = 'com.apple.developer.kernel.extended-virtual-addressing'
 FORBIDDEN_SUFFIXES = {'.map', '.iso', '.xiso', '.xbe', '.p12', '.pfx', '.pem', '.mobileprovision'}
@@ -174,6 +175,8 @@ def audit_ios_app(app, *, adhoc=True, expected_sha=None, check_macho=True, expec
     validate_build_number(info.get('CFBundleVersion'))
     if info.get('LSRequiresIPhoneOS') is not True:
         raise RuntimeError('LSRequiresIPhoneOS must be true in iOS Info.plist')
+    if info.get('UIDeviceFamily') not in ([1, 2], [2, 1]):
+        raise RuntimeError('Halo OG must support both iPhone and iPad natively')
     if info.get('UIFileSharingEnabled') is not True or info.get('LSSupportsOpeningDocumentsInPlace') is not True:
         raise RuntimeError('iOS Info.plist must enable Files/Finder document sharing for GameData')
     minimum = _version_tuple(info.get('MinimumOSVersion', '99.0'))
@@ -233,8 +236,11 @@ def audit_ios_app(app, *, adhoc=True, expected_sha=None, check_macho=True, expec
     return info, build_info
 
 
-def audit_ipa(ipa_path, *, adhoc=True, expected_sha=None, check_macho=True, expected_version=None):
+def audit_ipa(ipa_path, *, adhoc=True, expected_sha=None, check_macho=True, expected_version=None,
+              xcode_zip=None):
     ipa_path = Path(ipa_path)
+    if xcode_zip and (not adhoc or ipa_path.resolve() == Path(xcode_zip).resolve()):
+        raise RuntimeError('Use a separate output path and an ad-hoc IPA for --xcode-zip')
     if not ipa_path.is_file():
         raise RuntimeError(f'Missing IPA archive: {ipa_path}')
     forbidden = FORBIDDEN_SUFFIXES if adhoc else (FORBIDDEN_SUFFIXES - {'.mobileprovision'})
@@ -270,24 +276,27 @@ def audit_ipa(ipa_path, *, adhoc=True, expected_sha=None, check_macho=True, expe
                     perm = (item.external_attr >> 16) & 0o777
                     if perm:
                         target.chmod(perm)
-            return audit_ios_app(
-                temp_root / 'Payload/Halo.app',
+            app = temp_root / 'Payload/Halo.app'
+            result = audit_ios_app(
+                app,
                 adhoc=adhoc,
                 expected_sha=expected_sha,
                 check_macho=check_macho,
                 expected_version=expected_version,
             )
+            if xcode_zip:
+                _package_xcode(app, xcode_zip)
+            return result
 
 
-def _write_ipa_zip(stage_root, destination):
+def _write_bundle_zip(payload, destination):
     with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-        payload = stage_root / 'Payload'
         entries = [payload, *sorted(payload.rglob('*'))]
         for entry in entries:
-            rel = entry.relative_to(stage_root).as_posix()
+            rel = entry.relative_to(payload.parent).as_posix()
             st = entry.lstat()
             if stat.S_ISLNK(st.st_mode):
-                raise RuntimeError(f'Unexpected symlink while writing IPA: {rel}')
+                raise RuntimeError(f'Unexpected symlink while packaging: {rel}')
             if entry.is_dir():
                 info = zipfile.ZipInfo(rel + '/')
                 info.external_attr = (st.st_mode & 0xFFFF) << 16
@@ -341,7 +350,7 @@ def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, c
         if staged_ipa.exists():
             staged_ipa.unlink()
         try:
-            _write_ipa_zip(stage_root, staged_ipa)
+            _write_bundle_zip(payload, staged_ipa)
             audit_ipa(staged_ipa, adhoc=adhoc, check_macho=False)
             staged_ipa.replace(output)
         except Exception:
@@ -350,6 +359,34 @@ def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, c
             raise
     print(f'Packaged {output}')
     return output
+
+
+def _package_xcode(app, output):
+    """Stage the exact audited game for the player's own Xcode signing."""
+    output = Path(output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as temp:
+        root = Path(temp)
+        # Finder presents the .xcodeproj bundle as a single document. Resolve
+        # files via PROJECT_FILE_PATH so moving or renaming it still works.
+        shutil.copyfile(ROOT / 'port/ios/personal-team.yml', root / 'project.yml')
+        run('xcodegen', 'generate', cwd=root)
+        project = root / 'Halo OG.xcodeproj'
+        game = project / 'Game'
+        shutil.copytree(app, game, ignore=shutil.ignore_patterns('_CodeSignature', 'PkgInfo'))
+        (game / 'Info.plist').unlink()
+        info = plistlib.loads((app / 'Info.plist').read_bytes())
+        info['CFBundleIdentifier'] = '$(PRODUCT_BUNDLE_IDENTIFIER)'
+        del info['UIDeviceFamily']  # Xcode derives this from the universal target.
+        (project / 'Info.plist').write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+        paths = [item.relative_to(game).as_posix() for item in sorted(game.rglob('*'))]
+        inputs = ''.join(f'$(PROJECT_FILE_PATH)/Game/{name}\n' for name in paths)
+        outputs = ''.join(f'$(TARGET_BUILD_DIR)/$(WRAPPER_NAME)/{name}\n' for name in paths)
+        (project / 'GameInputs.xcfilelist').write_text(inputs)
+        (project / 'GameOutputs.xcfilelist').write_text(outputs)
+        _write_bundle_zip(project, root / 'kit.zip')
+        (root / 'kit.zip').replace(output)
+    print(f'Packaged {output}')
 
 
 def build_sdl(platform, args):
@@ -462,6 +499,8 @@ def main():
                    help=f'Destination .ipa path (implies --ipa; default: build/ios/{IPA_FILENAME})')
     p.add_argument('--audit-ipa', type=Path, metavar='PATH',
                    help='Audit an existing .ipa archive and exit')
+    p.add_argument('--xcode-zip', type=Path, metavar='PATH',
+                   help='Package the audited IPA for Personal Team signing (requires XcodeGen)')
     p.add_argument('--expected-sha', metavar='SHA',
                    help='Require BuildInfo.txt in --audit-ipa to match this source commit SHA')
     p.add_argument('--team', help='Apple development team ID for device signing')
@@ -480,9 +519,12 @@ def main():
     args = p.parse_args()
     validate_build_number(args.build_number)
     if args.audit_ipa:
-        audit_ipa(args.audit_ipa, adhoc=not args.sign, expected_sha=args.expected_sha)
+        audit_ipa(args.audit_ipa, adhoc=not args.sign, expected_sha=args.expected_sha,
+                  xcode_zip=args.xcode_zip)
         print(f'Audited {args.audit_ipa}')
         return
+    if args.xcode_zip:
+        p.error('--xcode-zip requires --audit-ipa PATH')
     if args.ipa_output:
         args.ipa = True
     if args.extended_virtual_addressing and (not args.sign or args.ipa or args.platform not in ('device', 'both')):

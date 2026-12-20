@@ -247,15 +247,16 @@ job under: a step that adds ten seconds to every run can double what each run
 costs. Every push to an open pull request that touches those folders is a
 run, so push to one in batches.
 
-The iPhone IPA is built separately in
+The universal iPhone and iPad build runs separately in
 [`ios-ipa.yml`](../.github/workflows/ios-ipa.yml), also on
 `namespace-profile-macos` with the same owner-only guard and ccache/third-party
 caching. It packages a data-free, ad-hoc-signed `Halo-OG-ios-arm64.ipa`
 without Extended Virtual Addressing, a personal Team ID or a provisioning
-profile. It audits the Mach-O binary, `Info.plist`, license
-notices, and zip contents before uploading `halo-ios-arm64-ipa`. Testing
-releases collect `Halo-OG-ios-arm64.ipa` from `main`'s `ios-ipa.yml` run
-alongside the Mac, Windows, Linux, and Android builds.
+profile. It audits the binary, supported devices, licenses and archive
+contents. XcodeGen packages that same game in `Halo-OG-iOS-Xcode.zip` and CI
+builds the extracted project without signing. The `halo-ios-arm64-ipa`
+artifact carries both downloads. Testing releases verify both checksums
+and compare the project's game files with the IPA before publication.
 
 ### Who can start the Mac jobs
 

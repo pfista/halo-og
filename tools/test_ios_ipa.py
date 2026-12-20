@@ -30,7 +30,10 @@ def make_synthetic_ios_app(root, *, build_number="1", version=None):
         .replace("@HALO_OG_VERSION@", version or read_version())
         .replace("@HALO_BUILD_NUMBER@", build_number)
     )
-    (app / "Info.plist").write_text(rendered)
+    info = plistlib.loads(rendered.encode())
+    # Xcode adds this key from TARGETED_DEVICE_FAMILY at build time.
+    info["UIDeviceFamily"] = [1, 2]
+    (app / "Info.plist").write_bytes(plistlib.dumps(info))
     return app
 
 
@@ -105,6 +108,38 @@ class IosIpaPackagingTests(unittest.TestCase):
         for notice in ios_build.REQUIRED_LICENSE_FILES:
             self.assertIn(f"Payload/Halo.app/Licenses/{notice}", names)
 
+    @unittest.skipUnless(shutil.which("xcodegen"), "XcodeGen needed to generate the Personal Team project")
+    def test_xcode_kit_uses_the_audited_game_and_leaves_signing_to_the_player(self):
+        app = make_synthetic_ios_app(self.root / "src")
+        ios_build.write_build_info(app, build_number="1", guest_path=self.guest, revision="b" * 40)
+        ios_build.stage_licenses(app)
+        (app / "_CodeSignature").mkdir()
+        (app / "_CodeSignature/CodeResources").touch()
+        ipa = self.root / "game.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            for path in app.rglob("*"):
+                if path.is_file():
+                    archive.write(path, Path("Payload/Halo.app") / path.relative_to(app))
+        output = self.root / "kit.zip"
+        with self.assertRaisesRegex(RuntimeError, "expected SHA"):
+            ios_build.audit_ipa(ipa, check_macho=False, expected_sha="a" * 40, xcode_zip=output)
+        self.assertFalse(output.exists())
+        ios_build.audit_ipa(ipa, check_macho=False, xcode_zip=output)
+        with zipfile.ZipFile(output) as archive:
+            folder = "Halo OG.xcodeproj/"
+            self.assertTrue(all(name.startswith(folder) for name in archive.namelist()))
+            project = archive.read(folder + "project.pbxproj").decode()
+            self.assertIn('TARGETED_DEVICE_FAMILY = "1,2";', project)
+            self.assertIn("CODE_SIGN_STYLE = Automatic;", project)
+            self.assertNotIn("DEVELOPMENT_TEAM =", project)
+            self.assertFalse(any("_CodeSignature" in name for name in archive.namelist()))
+            game = folder + "Game/"
+            self.assertEqual(archive.read(game + "Halo"), (app / "Halo").read_bytes())
+            self.assertTrue(archive.getinfo(game + "Halo").external_attr >> 16 & 0o100)
+            info = plistlib.loads(archive.read(folder + "Info.plist"))
+            self.assertEqual(info["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
+            self.assertNotIn("UIDeviceFamily", info)
+
     def test_audit_ipa_rejects_forbidden_files_and_bad_metadata(self):
         app = make_synthetic_ios_app(self.root / "src")
         ios_build.write_build_info(app, build_number="1", guest_path=self.guest, revision="b" * 40)
@@ -140,8 +175,11 @@ class IosIpaPackagingTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     ios_build.audit_ipa(bad, adhoc=True, check_macho=False)
 
-        # Disabled Files sharing or raised MinimumOSVersion is rejected.
+        # An iPhone-only build would put iPad back into phone compatibility mode.
         for mutation in (
+            lambda info: info.pop("UIDeviceFamily"),
+            lambda info: info.__setitem__("UIDeviceFamily", [1]),
+            lambda info: info.__setitem__("UIDeviceFamily", [2]),
             lambda info: info.__setitem__("UIFileSharingEnabled", False),
             lambda info: info.__setitem__("LSSupportsOpeningDocumentsInPlace", False),
             lambda info: info.__setitem__("MinimumOSVersion", "27.0"),

@@ -1,58 +1,45 @@
-# Play Halo OG on iPhone
+# Play Halo OG on iPhone or iPad
 
-You’ll need an **iPhone with iOS 26 or later**, a Mac or Windows PC, a USB
-cable, your Apple Account and your own **Halo: Combat Evolved** disc image
-(original Xbox, USA NTSC). Leave room on the iPhone for the image plus about
-2 GB for the maps.
+You’ll need an iPhone or iPad on **iOS or iPadOS 26 or later**, a Mac with
+[Xcode](https://apps.apple.com/app/xcode/id497799835), a USB cable, a free
+Apple Account and your own original Xbox **Halo: Combat Evolved** disc image
+(USA NTSC). Leave room on the device for the image plus about 2 GB for the maps.
 
 ## 1. Install Halo OG
 
-On a Mac, you can [sign the IPA with Xcode](../port/ios/README.md#sign-an-ipa-with-xcode)
-to keep your Apple Account sign-in inside Xcode. The steps below use AltServer,
-a third-party app that asks for your Apple Account credentials.
-
-1. On your computer, [download Halo OG for iOS](https://www.oghalo.com/).
-   Keep the `.ipa` file intact.
-2. On a Mac, [download AltServer](https://cdn.altstore.io/file/altstore/altserver.zip).
-   Unzip it, move AltServer to **Applications** and open it. Look for a
-   diamond in the menu bar. On Windows, [set up iTunes and AltServer](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
-3. Plug your unlocked iPhone into the computer. Tap **Trust** if asked.
-4. Hold **Option ⌥** and click the AltServer diamond. On Windows, hold
-   **Shift** while clicking the icon in the system tray. Choose
-   **Sideload .ipa → your iPhone**, then select the Halo OG `.ipa`.
-   Sign in with your Apple Account when prompted.
-5. Open **Halo OG** on your iPhone. This creates the `GameData` folder.
-   Leave the app on **Import game data**.
-
-If iOS stops you from opening the app, follow the matching prompt and try again.
-
-- **Developer Mode Required** — Open **Settings → Privacy & Security →
-  Developer Mode**. Turn it on, restart and confirm.
-- **Untrusted Developer** — Open **Settings → General → VPN & Device
-  Management**, select your Apple Account and tap **Trust**.
+1. Open Xcode on your Mac, install iOS support if prompted and sign in
+   under **Xcode → Settings → Apple Accounts**.
+2. [Download Halo OG for iPhone and iPad](https://www.oghalo.com/downloads/Halo-OG-iOS-Xcode.zip).
+   Double-click the ZIP if needed, then open **Halo OG.xcodeproj**.
+3. Connect and unlock your device. Confirm **Trust** on both the Mac and
+   the device if prompted. Select your device in the Xcode toolbar.
+4. On the device, go to **Settings → Privacy & Security → Developer Mode**.
+   Turn it on, restart, unlock and confirm.
+5. In Xcode, click the blue **Halo OG** project. Under **Targets**, select
+   **Halo OG → Signing & Capabilities**. Leave **Automatically manage signing**
+   checked and choose your **Personal Team**.
+6. Press **⌘R**. Wait while Xcode prepares and registers your device and
+   copies the app.
+7. **Untrusted Developer?** On your device, open **Settings → General →
+   VPN & Device Management**. Under **Developer App**, select your Apple
+   Account, tap **Trust** and confirm. Return to Xcode and press **⌘R** again.
 
 ## 2. Copy the disc image
 
-Already have the image in Files on your iPhone? Go straight to step 3.
+Open **Halo OG** once to create `GameData`. Leave it on **Import game data**.
+If the game starts, your maps are already installed. If the disc image is
+already in Files, go to step 3.
 
-**On a Mac**
-
-1. Keep your iPhone plugged in. Open **Finder**, select your iPhone under
+1. Keep the USB cable connected. In Finder, select the device under
    **Locations** and click **Files**.
-2. From a second Finder window, drag the `.iso` or `.xiso` file **directly
-   onto Halo OG** in the app list. Wait for the copy to finish. Halo OG
+2. From a second Finder window, drag the `.iso` or `.xiso` file directly
+   onto **Halo OG** in the app list. Wait for the copy to finish. Halo OG
    fills the `GameData` folder for you. A file ending in `.xiso.iso` works as is.
-
-**On Windows**
-
-In [iTunes](https://support.apple.com/en-us/120403), select your iPhone and
-open **File Sharing → Halo OG**. Drag the disc image into **Documents** and
-wait for the copy to finish.
 
 ## 3. Import and play
 
-1. In Halo OG, tap **Choose Disc Image**. Go to **Browse → On My iPhone →
-   Halo OG** and tap the file. If you saved it elsewhere, select it there.
+1. In Halo OG, tap **Choose Disc Image**. Tap **Browse → On My iPad** or
+   **On My iPhone**, then **Halo OG** and select the file. If you saved it elsewhere, select it there.
 2. Keep Halo OG open while it imports the maps. Tap **Download Maps** for
    optional community maps over Wi-Fi (about 1.1 GB), or **Skip**.
    You can play either way.
@@ -67,15 +54,13 @@ Halo OG → Download Community Maps**. Turning it off keeps downloaded maps.
 
 ## Keep playing
 
-With a free Apple Account, refresh the app every seven days. In Xcode, open
-the same project and press **⌘R** with the same team. If you used AltServer,
-repeat the [sideload step](https://faq.altstore.io/release-notes/altserver)
-with the same account and IPA. **Keep Halo OG installed** to preserve your
-maps and saves.
+With a free Personal Team, refresh the app every seven days. Reconnect
+your device, open the same Xcode project and press **⌘R** with the same
+team. **Keep Halo OG installed** to preserve your maps and saves.
 
 ## Controls and settings
 
-Halo OG runs in landscape. On-screen touch controls appear automatically and
+Halo OG runs in landscape. On iPad, maximize the game window to use the full display. On-screen touch controls appear automatically and
 hide whenever a Bluetooth or USB-C gamepad connects.
 
 | Action | Xbox button |
@@ -101,7 +86,7 @@ under **Video**. The game simulation stays at 30 ticks per second
 
 Use the same release and map as your friends, allow **Local Network** access,
 and avoid isolated guest Wi-Fi. Because iOS blocks UDP broadcast without a
-special multicast entitlement, iPhone uses the directory at **games.oghalo.com**
+special multicast entitlement, Halo OG uses the directory at **games.oghalo.com**
 (same-Wi-Fi devices still connect directly over LAN once matched).
 
 1. **Host:** **Multiplayer → System Link → Create Game (Y)**. Keep Halo OG in
@@ -123,5 +108,5 @@ See [public games and private hosting](system-link-directory.md) and
   Xcode **Devices and Simulators → Download Container…** or `xcrun devicectl`).
 
 See [reporting a problem](playtesting.md#report-a-problem) and
-[iPhone build notes](../port/ios/README.md). Do not share disc images, private
+[iOS build notes](../port/ios/README.md). Do not share disc images, private
 invites, or signing files publicly.

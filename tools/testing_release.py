@@ -28,6 +28,7 @@ from tools.release_changelog import (format_changelog, generate_changelog, playe
 REPOSITORY = "pfista/halo-og"
 DMG = "Halo-OG-macos-arm64.dmg"
 IPA = "Halo-OG-ios-arm64.ipa"
+XCODE = "Halo-OG-iOS-Xcode.zip"
 WORKFLOWS = {
     "macos-dmg.yml": {"halo-macos-arm64-dmg": DMG},
     "ios-ipa.yml": {"halo-ios-arm64-ipa": IPA},
@@ -37,9 +38,9 @@ WORKFLOWS = {
 # The checks CI keeps run inside these workflows (the Apple jobs' own, and
 # build.yml's checks jobs), so a successful run of each is the regression gate.
 MAC_FILES = {DMG, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
-IOS_FILES = {IPA, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
+IOS_FILES = {IPA, XCODE, "README.txt", "BuildInfo.txt", "SHA256SUMS"}
 ASSETS = {DMG, "macos-README.txt", "macos-BuildInfo.txt",
-          IPA, "ios-README.txt", "ios-BuildInfo.txt",
+          IPA, XCODE, "ios-README.txt", "ios-BuildInfo.txt",
           "SHA256SUMS", "provenance.json",
           *(f"halo-{p}-release.zip" for p in ("windows", "linux", "android"))}
 # The Windows and Linux games already installed read a release's notes into a
@@ -233,6 +234,32 @@ def check_ios_ipa(path):
         raise RuntimeError("Incomplete or unsafe iOS IPA bundle")
 
 
+def check_xcode_project(directory):
+    names = validate_zip(directory / XCODE)
+    root = "Halo OG.xcodeproj/"
+    required = {"project.pbxproj", "Info.plist", "GameInputs.xcfilelist", "GameOutputs.xcfilelist",
+                "xcshareddata/xcschemes/Halo OG.xcscheme", "Game/Halo", "Game/BuildInfo.txt"}
+    if (not all(root + name in names for name in required)
+            or any(not name.startswith(root) or name.count(".xcodeproj/") != 1 or
+                   {"xcuserdata", "_CodeSignature", "GameData"}.intersection(PurePosixPath(name).parts)
+                   for name in names)):
+        raise RuntimeError("Expected one standalone Halo OG Xcode project")
+    with zipfile.ZipFile(directory / XCODE) as project, zipfile.ZipFile(directory / IPA) as ipa:
+        target = project.read(root + "project.pbxproj")
+        if b"DEVELOPMENT_TEAM =" in target or b"CODE_SIGN_STYLE = Automatic;" not in target:
+            raise RuntimeError("The player must choose their own Xcode team")
+        # The Mac runner audits the signature. Recheck that the project
+        # ships exactly the same executable and game resources as that IPA.
+        payload = "Payload/Halo.app/"
+        expected = {name[len(payload):] for name in ipa.namelist()
+                    if name.startswith(payload) and not name.endswith("/")
+                    and not name.startswith(payload + "_CodeSignature/")} - {"Info.plist", "PkgInfo"}
+        game = root + "Game/"
+        actual = {name[len(game):] for name in names if name.startswith(game) and not name.endswith("/")}
+        if actual != expected or any(project.read(game + name) != ipa.read(payload + name) for name in expected):
+            raise RuntimeError("Xcode project contents differ from the IPA")
+
+
 def collect_ios(archive_path, directory, sha):
     if validate_zip(archive_path) != IOS_FILES:
         raise RuntimeError("Unexpected files in iOS IPA artifact")
@@ -240,13 +267,14 @@ def collect_ios(archive_path, directory, sha):
         build_info = archive.read("BuildInfo.txt").decode()
         if f"Source: {sha}\n" not in build_info:
             raise RuntimeError("The packaged iOS BuildInfo source does not match CI")
-        for source, target in ((IPA, IPA), ("README.txt", "ios-README.txt"),
+        for source, target in ((IPA, IPA), (XCODE, XCODE), ("README.txt", "ios-README.txt"),
                                ("BuildInfo.txt", "ios-BuildInfo.txt")):
             with archive.open(source) as input_file, (directory / target).open("xb") as output:
                 shutil.copyfileobj(input_file, output)
-        if archive.read("SHA256SUMS").decode().strip() != f"{digest(directory / IPA)}  {IPA}":
-            raise RuntimeError("The packaged IPA does not match its CI checksum")
+        if archive.read("SHA256SUMS").decode().splitlines() != [f"{digest(directory / name)}  {name}" for name in (IPA, XCODE)]:
+            raise RuntimeError("The iOS downloads do not match their CI checksums")
     check_ios_ipa(directory / IPA)
+    check_xcode_project(directory)
 
 
 def check_platform_archive(path, name, *, source_sha=None, source_stamp=None):
@@ -276,7 +304,7 @@ def _notes(record, listed=None):
     source = f"{url}/blob/{record['sha']}"
     downloads = f"{url}/releases/download/{quote(record['tag'], safe='')}"
     platforms = (("macOS (Apple Silicon)", DMG),
-                 ("iOS (iPhone, sideload)", IPA),
+                 ("iPhone and iPad (Xcode on Mac)", XCODE),
                  ("Windows", "halo-windows-release.zip"),
                  ("Linux", "halo-linux-release.zip"),
                  ("Android", "halo-android-release.zip"))
@@ -296,7 +324,8 @@ def _notes(record, listed=None):
             f"[Timer Audio recordings]({source}/docs/timer-audio.md) are included on all five platforms. "
             "Timer Sounds remain off by default.\n\n"
             "The Mac app is ad-hoc signed and unnotarized; read `macos-README.txt` before first launch. "
-            f"The iOS IPA is sideloaded with your own Apple signing identity; see the [iOS setup guide]({source}/docs/setup-ios.md). "
+            f"On a Mac, unzip the [iPhone and iPad project]({downloads}/{XCODE}) and follow the [iOS setup guide]({source}/docs/setup-ios.md). "
+            f"The [{IPA}]({downloads}/{IPA}) is also available for other sideloading tools. "
             f"Linux needs [32-bit runtime dependencies]({source}/port/linux/README.md#requirements).\n\n"
             f"All five builds use source [{record['sha']}]({url}/commit/{record['sha']}) "
             f"and network protocol **{record['network_protocol']}**; players should use this same release. "
@@ -405,6 +434,7 @@ def verify_candidate(api, repository, sha, tag, directory):
         if digest(directory / name) != checksum:
             raise RuntimeError("Prepared asset changed: " + name)
     check_ios_ipa(directory / IPA)
+    check_xcode_project(directory)
     for platform in ("windows", "linux", "android"):
         name = f"halo-{platform}-release"
         check_platform_archive(directory / (name + ".zip"), name,

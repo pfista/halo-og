@@ -10,9 +10,9 @@ targets:
       base:
         PRODUCT_NAME: Halo
         PRODUCT_BUNDLE_IDENTIFIER: "org.oghalo.player.$(DEVELOPMENT_TEAM)"
-        INFOPLIST_FILE: Game/Info.plist
+        INFOPLIST_FILE: "$(PROJECT_FILE_PATH)/Info.plist"
         CODE_SIGN_STYLE: Automatic
-        TARGETED_DEVICE_FAMILY: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTED_PLATFORMS: iphoneos
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
@@ -21,28 +21,15 @@ targets:
         COPY_PHASE_STRIP: NO
         STRIP_INSTALLED_PRODUCT: NO
     postBuildScripts:
-      - name: Stage prebuilt executable
-        inputFiles: ["$(SRCROOT)/Game/Halo"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)"]
+      - name: Stage Halo OG before signing
+        inputFiles: ["$(PROJECT_FILE_PATH)/Game"]
+        inputFileLists: ["$(PROJECT_FILE_PATH)/GameInputs.xcfilelist"]
+        outputFileLists: ["$(PROJECT_FILE_PATH)/GameOutputs.xcfilelist"]
         script: |
           set -eu
-          /bin/cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
-    sources:
-      - path: Game
-        excludes: ["Halo","_CodeSignature","Info.plist","PkgInfo","Licenses","Settings.bundle"]
-        buildPhase:
-          copyFiles:
-            destination: wrapper
-      - path: Game/Licenses
-        type: folder
-        buildPhase:
-          copyFiles:
-            destination: wrapper
-      - path: Game/Settings.bundle
-        type: folder
-        buildPhase:
-          copyFiles:
-            destination: wrapper
+          for item in "$SCRIPT_INPUT_FILE_0"/*; do
+            /bin/cp -R "$item" "$TARGET_BUILD_DIR/$WRAPPER_NAME/"
+          done
 schemes:
   Halo OG:
     build:
