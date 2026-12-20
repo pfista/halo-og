@@ -6,8 +6,21 @@
 #ifndef HALO_IOS_MAC_CHECK
 #import <UIKit/UIKit.h>
 #import "HaloImport.h"
+#include <pthread.h>
+#include <pthread/qos.h>
 extern void host_metal_set_backgrounded(int backgrounded);
 static NSArray *lifecycle_observers;
+
+// Return from SDL_main so UIApplication can run its normal event loop.
+// The guest needs a stack in its own address arena, just like its other
+// threads. Never join it from UIKit: it calls back to the main queue.
+static void *run_game(void *argument) {
+    pthread_setname_np("Halo game");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    @autoreleasepool {
+        host_run_guest_main((uint32_t)(uintptr_t)argument);
+    }
+}
 #endif
 #include <errno.h>
 #include <stdio.h>
@@ -25,7 +38,15 @@ void host_fatal(const char *format, ...) {
     char message[2048];
     va_list a; va_start(a, format); vsnprintf(message, sizeof(message), format, a); va_end(a);
     host_logf(HOST_LOG_ERROR, "%s", message);
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo OG could not start", message, NULL);
+#ifndef HALO_IOS_MAC_CHECK
+    if (!pthread_main_np()) {
+        const char *text = message;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo OG could not start", text, NULL);
+        });
+    } else
+#endif
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo OG could not start", message, NULL);
     exit(1);
 }
 void host_abort(const char *reason) { host_fatal("Game stopped: %s", reason); }
@@ -126,9 +147,16 @@ int main(int argc, char **argv) {
     if (host_load_image(NULL, 0)) host_fatal("Could not load the signed game image. See halo.log for details.");
     uint32_t boot = make_boot();
     size_t stack_size = 16 * 1024 * 1024;
+#ifdef HALO_IOS_MAC_CHECK
     char *stack = host_low_map(stack_size + HALO_MACOS_PAGE, PROT_READ | PROT_WRITE);
     if (!stack) host_fatal("Cannot allocate game stack.");
     mprotect(stack, HALO_MACOS_PAGE, PROT_NONE);
     host_logf(HOST_LOG_INFO, "Halo iOS starting; data %s; saves %s", data_root, save_root);
     macos_enter_guest_stack(stack + stack_size + HALO_MACOS_PAGE, boot);
+#else
+    int error = host_native_thread_create(run_game, (void *)(uintptr_t)boot, stack_size);
+    if (error) host_fatal("Cannot start game thread: %s", strerror(error));
+    host_logf(HOST_LOG_INFO, "Halo iOS starting; dedicated game thread, native UIKit event loop");
+    return 0;
+#endif
 }

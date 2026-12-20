@@ -53,6 +53,7 @@ void host_logf(int priority, const char *format, ...) {
     va_list args; va_start(args, format); vfprintf(stderr, format, args); va_end(args);
     fputc('\n', stderr);
 }
+void host_ios_controls_after_poll(void) {} /* This probe has no touch overlay. */
 /*PRODUCTION_EVENT_BRIDGE*/
 int main(int argc, char **argv) {
     (void)argc; (void)argv;

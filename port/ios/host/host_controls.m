@@ -1,5 +1,6 @@
 /* UIKit controls drive SDL's virtual gamepad and the existing Xbox input path. */
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <GameController/GameController.h>
 #include <SDL3/SDL.h>
 #include "host.h"
@@ -7,6 +8,8 @@ static SDL_Joystick *touch_pad;
 @interface HaloStick : UIView
 @property int axis;
 @property(strong) UIView *thumb;
+- (void)reset;
+- (void)updateTouch:(UITouch *)touch;
 @end
 @implementation HaloStick
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -33,21 +36,37 @@ static SDL_Joystick *touch_pad;
     SDL_SetJoystickVirtualAxis(touch_pad, self.axis, (Sint16)(x * 32767));
     SDL_SetJoystickVirtualAxis(touch_pad, self.axis + 1, (Sint16)(y * 32767));
 }
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self updateTouch:touches.anyObject]; }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)event; [self updateTouch:touches.anyObject]; }
 - (void)reset {
     self.thumb.center = CGPointMake(self.bounds.size.width / 2, self.bounds.size.height / 2);
     SDL_SetJoystickVirtualAxis(touch_pad, self.axis, 0);
     SDL_SetJoystickVirtualAxis(touch_pad, self.axis + 1, 0);
 }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; [self reset]; }
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self touchesEnded:touches withEvent:event]; }
 @end
+
+// The overlay receives the entire multi-touch stream. Child views only render.
+@interface HaloContact : NSObject
+@property(weak) UITouch *finger;
+@property(strong) UIView *control;
+@property BOOL pressed;
+@end
+@implementation HaloContact
+@end
+
 @interface HaloControls : UIView
 @property(strong) HaloStick *moveStick;
 @property(strong) HaloStick *lookStick;
 @property(strong) NSMutableArray<UIButton *> *buttons;
+@property(strong) NSMutableArray<HaloContact *> *contacts;
+- (void)reset;
+- (void)reconcile:(UIEvent *)event released:(NSSet<UITouch *> *)released;
 @end
+static unsigned begins, moves, ends, cancels, recoveries, hits;
+static double worst_delivery_ms;
+static void record_delivery(UIEvent *event) {
+    if (!event.timestamp) return;
+    double delay = (CACurrentMediaTime() - event.timestamp) * 1000.0;
+    if (delay > worst_delivery_ms) worst_delivery_ms = delay;
+}
 @implementation HaloControls
 - (UIButton *)button:(NSString *)title input:(int)input {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -56,14 +75,14 @@ static SDL_Joystick *touch_pad;
     button.backgroundColor = [UIColor colorWithWhite:0 alpha:0.3];
     button.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.5].CGColor;
     button.layer.borderWidth = 1; button.layer.cornerRadius = 22; button.tag = input;
-    [button addTarget:self action:@selector(down:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-    [button addTarget:self action:@selector(up:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
     [self addSubview:button]; [self.buttons addObject:button];
     return button;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.multipleTouchEnabled = YES; self.buttons = [NSMutableArray new];
+        self.multipleTouchEnabled = YES;
+        self.buttons = [NSMutableArray new];
+        self.contacts = [NSMutableArray new];
         self.moveStick = [[HaloStick alloc] initWithFrame:CGRectMake(0, 0, 126, 126)];
         self.moveStick.axis = SDL_GAMEPAD_AXIS_LEFTX; self.moveStick.accessibilityLabel = @"Move";
         self.lookStick = [[HaloStick alloc] initWithFrame:CGRectMake(0, 0, 126, 126)];
@@ -110,24 +129,118 @@ static SDL_Joystick *touch_pad;
     if (button.tag >= 100) SDL_SetJoystickVirtualAxis(touch_pad, (int)button.tag - 100, -32768);
     else SDL_SetJoystickVirtualButton(touch_pad, (int)button.tag, false);
 }
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    for (UIView *view in self.subviews)
-        if (!view.hidden && [view pointInside:[view convertPoint:point fromView:self] withEvent:event]) return YES;
-    return NO;
+- (UIView *)controlAtPoint:(CGPoint)point {
+    for (UIView *view in self.subviews.reverseObjectEnumerator)
+        if (!view.hidden && CGRectContainsPoint(view.frame, point)) return view;
+    return nil;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha < 0.01 ||
+        ![self controlAtPoint:point]) return nil;
+    hits++;
+    return self;
+}
+- (void)updateContact:(HaloContact *)contact {
+    UITouch *finger = contact.finger;
+    if (!finger) return;
+    UIView *view = contact.control;
+    if (view == self.moveStick || view == self.lookStick) {
+        [(HaloStick *)view updateTouch:finger];
+    } else {
+        // Allow small movements near a button's edge while holding it.
+        BOOL inside = CGRectContainsPoint(CGRectInset(view.bounds, -10, -10), [finger locationInView:view]);
+        if (inside == contact.pressed) return;
+        contact.pressed = inside;
+        if (inside) [self down:(UIButton *)view]; else [self up:(UIButton *)view];
+    }
+}
+- (void)reconcile:(UIEvent *)event released:(NSSet<UITouch *> *)released {
+    // The callbacks only list changed fingers. Check the full event for
+    // owners that disappeared, without timing out stationary fingers.
+    NSSet<UITouch *> *all = event.allTouches;
+    for (NSUInteger i = self.contacts.count; i > 0; --i) {
+        HaloContact *contact = self.contacts[i - 1];
+        UITouch *finger = contact.finger;
+        BOOL releasedHere = finger && [released containsObject:finger];
+        if (!releasedHere && finger && finger.phase != UITouchPhaseEnded &&
+            finger.phase != UITouchPhaseCancelled && (!all || [all containsObject:finger])) continue;
+        if (!releasedHere) recoveries++;
+        UIView *view = contact.control;
+        if (view == self.moveStick || view == self.lookStick) [(HaloStick *)view reset];
+        else if (contact.pressed) [self up:(UIButton *)view];
+        [self.contacts removeObjectAtIndex:i - 1];
+    }
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    record_delivery(event);
+    begins += touches.count;
+    [self reconcile:event released:nil];
+    for (UITouch *touch in touches) {
+        UIView *view = [self controlAtPoint:[touch locationInView:self]];
+        if (!view) continue;
+        BOOL occupied = NO;
+        for (HaloContact *contact in self.contacts)
+            if (contact.control == view || contact.finger == touch) { occupied = YES; break; }
+        if (occupied) continue;
+        HaloContact *contact = [HaloContact new];
+        contact.finger = touch;
+        contact.control = view;
+        [self.contacts addObject:contact];
+        [self updateContact:contact];
+    }
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    record_delivery(event);
+    moves += touches.count;
+    [self reconcile:event released:nil];
+    for (HaloContact *contact in self.contacts)
+        if ([touches containsObject:contact.finger]) [self updateContact:contact];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    record_delivery(event);
+    ends += touches.count;
+    [self reconcile:event released:touches];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    record_delivery(event);
+    cancels += touches.count;
+    [self reconcile:event released:touches];
 }
 - (void)reset {
+    [self.contacts removeAllObjects];
     [self.moveStick reset]; [self.lookStick reset];
     for (UIButton *button in self.buttons) [self up:button];
 }
 @end
 static HaloControls *controls;
+void host_ios_controls_after_poll(void) {
+    if (!controls) return;
+    if (controls.contacts.count) [controls reconcile:nil released:nil];
+    static Uint64 next_report;
+    Uint64 now = SDL_GetTicks();
+    if (now >= next_report) {
+        next_report = now + 5000;
+        if (SDL_getenv("HALO_PERF_LOG")) {
+            host_logf(HOST_LOG_INFO, "Touch input: ms %llu hit %u begin %u move %u end %u cancel %u recovered %u held %lu key %d focus %d pad %d axes %d/%d/%d/%d max-delay-ms %.1f",
+                (unsigned long long)now, hits, begins, moves, ends, cancels, recoveries,
+                (unsigned long)controls.contacts.count, controls.window.isKeyWindow, SDL_GetKeyboardFocus() != NULL,
+                SDL_JoystickConnected(touch_pad), SDL_GetJoystickAxis(touch_pad, 0), SDL_GetJoystickAxis(touch_pad, 1),
+                SDL_GetJoystickAxis(touch_pad, 2), SDL_GetJoystickAxis(touch_pad, 3), worst_delivery_ms);
+        }
+        worst_delivery_ms = 0;
+        hits = begins = moves = ends = cancels = recoveries = 0;
+    }
+}
 static void refresh_controls(void) {
     BOOL physical = NO;
     for (GCController *controller in GCController.controllers)
         if (controller.extendedGamepad) physical = YES;
     const char *setting = SDL_getenv("HALO_TOUCH_CONTROLS");
     if (setting) physical = !SDL_atoi(setting);
-    controls.hidden = physical; [controls reset];
+    if (controls.hidden != physical) {
+        [controls reset];
+        controls.hidden = physical;
+    }
     host_logf(HOST_LOG_INFO, "Touch controls %s; %lu system controllers",
         physical ? "hidden" : "visible", (unsigned long)GCController.controllers.count);
 }
@@ -148,12 +261,14 @@ void host_ios_controls_initialize(SDL_Window *window) {
     controls = [[HaloControls alloc] initWithFrame:view.bounds];
     controls.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [view addSubview:controls];
-    for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification])
+    for (NSNotificationName name in @[GCControllerDidConnectNotification, GCControllerDidDisconnectNotification,
+                                      UIApplicationDidBecomeActiveNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
             usingBlock:^(NSNotification *notification) { (void)notification; refresh_controls(); }];
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
             usingBlock:^(NSNotification *notification) { (void)notification; [controls reset]; }];
+    [controls reset];
     refresh_controls();
     host_logf(HOST_LOG_INFO, "Touch controls ready (%u)", id);
 }

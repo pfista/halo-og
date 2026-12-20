@@ -2362,6 +2362,17 @@ void execute(const HaloMetalPacketView &packet, Prepared &prepared) {
 }
 
 extern "C" int host_metal_initialize(uint32_t window,uint32_t flags,uint32_t output,uint32_t size) {
+#if defined(HALO_IOS) && !defined(HALO_IOS_MAC_CHECK)
+    // Creating the SDL view touches UIKit. Dispatch before taking the Metal
+    // lock, which the main thread also takes when the scene deactivates.
+    if (window && ![NSThread isMainThread]) {
+        __block int status;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            status = host_metal_initialize(window,flags,output,size);
+        });
+        return status;
+    }
+#endif
     @autoreleasepool { std::lock_guard<std::mutex> guard(lock);
         try {
             validate_reply(output,size);
@@ -2623,10 +2634,13 @@ extern "C" int host_metal_readback(uint32_t id,uint32_t generation,uint32_t plan
     }
 }
 extern "C" void host_metal_shutdown(void) {
+    bool owned_view;
     @autoreleasepool { std::lock_guard<std::mutex> guard(lock);
         drain_pending_shutdown();
         warmup_save();
-        bool owned_view = context.layer != nil; context = Context{};
-        if (owned_view) host_sdl_native_metal_release();
+        owned_view = context.layer != nil; context = Context{};
     }
+    // Release the UIKit view only after dropping the lock. Offscreen
+    // callers have no view or main run loop to service a synchronous call.
+    if (owned_view) host_sdl_native_metal_release();
 }

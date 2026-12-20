@@ -24,6 +24,28 @@ SDL's stream lock recursively from a different thread.
 #include <pthread.h>
 #include <string.h>
 
+#if defined(HALO_IOS) && !defined(HALO_IOS_MAC_CHECK)
+#include <dispatch/dispatch.h>
+// SDL video and event pumping belong to UIKit. Keep the guest's synchronous
+// calling convention (including output pointers) without pumping nested loops.
+#define IOS_MAIN_RESULT(call) do { \
+    if (!pthread_main_np()) { \
+        __block __typeof__(call) result; \
+        dispatch_sync(dispatch_get_main_queue(), ^{ result = (call); }); \
+        return result; \
+    } \
+} while (0)
+#define IOS_MAIN_VOID(call) do { \
+    if (!pthread_main_np()) { \
+        dispatch_sync(dispatch_get_main_queue(), ^{ call; }); \
+        return; \
+    } \
+} while (0)
+#else
+#define IOS_MAIN_RESULT(call) ((void)0)
+#define IOS_MAIN_VOID(call) ((void)0)
+#endif
+
 #define HANDLE_COUNT 256
 
 enum handle_type {
@@ -128,6 +150,7 @@ static int native_metal_owned;
 /* ---------- general */
 
 int host_sdl_init(uint32_t flags) {
+    IOS_MAIN_RESULT(host_sdl_init(flags));
 #ifndef HALO_IOS
     /* Native AppKit presentation hides system chrome for the focused game.
        Keep borderless fullscreen below native settings and file panels. */
@@ -174,6 +197,7 @@ static SDL_HitTestResult SDLCALL window_hit_test(SDL_Window *window, const SDL_P
 #endif
 
 uint32_t host_sdl_create_window(const char *title, int width, int height, int64_t flags) {
+    IOS_MAIN_RESULT(host_sdl_create_window(title, width, height, flags));
     const char *windowed = SDL_getenv("HALO_WINDOWED");
     SDL_WindowFlags mode = SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     metal_window_hidden = (flags & SDL_WINDOW_HIDDEN) != 0;
@@ -196,6 +220,9 @@ uint32_t host_sdl_create_window(const char *title, int width, int height, int64_
 #endif
 #endif
 #if defined(HALO_IOS) && !defined(HALO_IOS_MAC_CHECK)
+        // SDL_main returned before window creation. Refresh SDL's lifecycle
+        // observer now that it can see the window. UIKit pumps its own events.
+        SDL_SetiOSEventPump(false);
         const SDL_DisplayMode *display = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(metal_window));
         const char *rate = SDL_getenv("HALO_IOS_REFRESH_RATE");
         int maximum = display ? (int)SDL_roundf(display->refresh_rate) : 60;
@@ -253,11 +280,13 @@ void host_sdl_request_quit(void) {
 #endif
 
 uint64_t host_sdl_window_flags(uint32_t window) {
+    IOS_MAIN_RESULT(host_sdl_window_flags(window));
     SDL_Window *object = handle_get(window, _handle_window);
     return object ? (uint64_t)SDL_GetWindowFlags(object) : 0;
 }
 
 void host_sdl_window_size_in_pixels(uint32_t window, int *width, int *height) {
+    IOS_MAIN_VOID(host_sdl_window_size_in_pixels(window, width, height));
     SDL_Window *object = handle_get(window, _handle_window);
 
     *width = 0;
@@ -267,17 +296,20 @@ void host_sdl_window_size_in_pixels(uint32_t window, int *width, int *height) {
 }
 
 void host_sdl_window_size(uint32_t window, int *width, int *height) {
+    IOS_MAIN_VOID(host_sdl_window_size(window, width, height));
     SDL_Window *object = handle_get(window, _handle_window);
     *width = *height = 0;
     if (object) SDL_GetWindowSize(object, width, height);
 }
 
 void host_sdl_warp_mouse(uint32_t window, float x, float y) {
+    IOS_MAIN_VOID(host_sdl_warp_mouse(window, x, y));
     SDL_Window *object = handle_get(window, _handle_window);
     if (object) SDL_WarpMouseInWindow(object, x, y);
 }
 
 int host_sdl_video_fullscreen(uint32_t window, int enabled) {
+    IOS_MAIN_RESULT(host_sdl_video_fullscreen(window, enabled));
     SDL_Window *object = handle_get(window, _handle_window);
     if (!object) return 0;
     if (enabled < 0) return (SDL_GetWindowFlags(object) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -289,6 +321,7 @@ int host_sdl_video_fullscreen(uint32_t window, int enabled) {
 }
 
 int host_sdl_set_relative_mouse(uint32_t window, int enabled) {
+    IOS_MAIN_RESULT(host_sdl_set_relative_mouse(window, enabled));
     SDL_Window *object = handle_get(window, _handle_window);
 
     if (metal_window_hidden) return 1;
@@ -327,6 +360,7 @@ void *host_sdl_native_metal_layer(uint32_t window) {
     return layer;
 }
 void host_sdl_native_metal_release(void) {
+    IOS_MAIN_VOID(host_sdl_native_metal_release());
     if (!native_metal_owned) return;
     SDL_Metal_DestroyView(metal_view);
     metal_view = NULL;
@@ -419,10 +453,16 @@ int host_sdl_gl_swap_window(uint32_t window) {
 #endif
 
 int host_sdl_poll_event(void *event) {
+    IOS_MAIN_RESULT(host_sdl_poll_event(event));
     SDL_Event host_event;
 
-    if (!SDL_PollEvent(&host_event))
+    if (!SDL_PollEvent(&host_event)) {
+#if defined(HALO_IOS) && !defined(HALO_IOS_MAC_CHECK)
+        extern void host_ios_controls_after_poll(void);
+        host_ios_controls_after_poll();
+#endif
         return 0;
+    }
 #ifndef HALO_IOS
     if (host_event.type == SDL_EVENT_KEY_DOWN || host_event.type == SDL_EVENT_KEY_UP) {
         command_held = host_event.key.scancode == SDL_SCANCODE_LGUI ||
@@ -455,10 +495,12 @@ int host_sdl_poll_event(void *event) {
 }
 
 int host_sdl_set_clipboard_text(const char *text) {
+    IOS_MAIN_RESULT(host_sdl_set_clipboard_text(text));
     return SDL_SetClipboardText(text);
 }
 
 void host_sdl_get_clipboard_text(char *buffer, uint32_t size) {
+    IOS_MAIN_VOID(host_sdl_get_clipboard_text(buffer, size));
     char *text = SDL_GetClipboardText();
     SDL_strlcpy(buffer, text ? text : "", size);
     SDL_free(text);
@@ -471,6 +513,7 @@ int host_sdl_show_toast(const char *message, int duration, int gravity, int x, i
 }
 
 int host_sdl_show_simple_message_box(uint32_t flags, const char *title, const char *message) {
+    IOS_MAIN_RESULT(host_sdl_show_simple_message_box(flags, title, message));
     return SDL_ShowSimpleMessageBox(flags, title, message, metal_window);
 }
 

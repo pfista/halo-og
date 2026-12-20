@@ -132,6 +132,25 @@ still need testing on the phone. Physical controllers use SDL's GameController
 backend, and touch controls hide when a system controller is present. Physical
 gamepad gameplay has not yet been validated on the iPhone.
 
+To check touch input on a phone, disconnect any physical gamepad. Hold Move
+while dragging Look and tapping Fire. Release and immediately press Look
+again. Repeat with the sticks reversed. Only the released stick should
+center. A stationary finger should keep moving or aiming. Hold Move while
+rapidly tapping X, X, Y, A and B. Lift both fingers, check that the stick
+centers and the buttons release, then move again without switching apps.
+Background the app during a drag and verify all controls are neutral on return.
+
+The game runs on a dedicated thread so UIKit can deliver touches on its
+normal main event loop. SDL window and event operations stay on the main
+thread. The overlay checks all fingers for releases, including when another
+finger moves. The app logs controller changes and recovered releases to
+`halo.log`. With `HALO_PERF_LOG=1`, five-second summaries show touch counts,
+held controls, window focus and the virtual pad's stick positions.
+`max-delay-ms` measures the longest delay from a touch event's timestamp to
+its callback in that interval. If no callbacks arrive, it stays at zero.
+Run `python3 -m unittest tools.test_ios_controls` on macOS to exercise the
+handlers with simulated touches.
+
 For simulator touch testing, launch with `SIMCTL_CHILD_HALO_TOUCH_CONTROLS=1`
 before `xcrun simctl launch`; the simulator may advertise a system gamepad.
 `HALO_TOUCH_CONTROLS=0` hides the overlay. The Mac window uses neither setting.
