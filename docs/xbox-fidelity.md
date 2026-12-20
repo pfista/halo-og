@@ -1167,7 +1167,9 @@ picture remains selectable in Video and in
 [the comparison profile](../port/macos/profiles/xbox-ntsc.toml);
 `display.direct_camera` stays `false` on Mac, Windows and Linux (the Mac shows
 it as a Controller row), and the simulation stays at 30 Hz. The iPhone starts
-at Native resolution with a 60 FPS limit. Video still offers 480p and the
+at Native resolution with a 60 FPS limit. Both iPhone and iPad enable
+asynchronous Metal submission to overlap rendering with the next frame.
+The Mac keeps synchronous submission by default. Video still offers 480p and the
 original 30 FPS presentation. On the iPhone Direct Camera has a
 Video row and defaults to on, at the project owner's request (November 26,
 2026): with Smooth Motion the view otherwise trails the sticks by up to two

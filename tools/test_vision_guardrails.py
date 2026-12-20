@@ -41,8 +41,8 @@ STOCK_DEFAULT_EXPECTATIONS = {
     "network.experimental_powerup_sync": "false",
 }
 
-# Only these debug.* boolean flags are intentional always-on Metal performance
-# toggles; every other debug.* boolean flag must default to false.
+# These Metal defaults are shared. Async submission is checked separately
+# because only iOS enables it for native 60 FPS pacing.
 ALLOWED_TRUE_DEBUG_BOOLEANS = {
     "debug.metal_gpu_vertex_decode",
     "debug.metal_geometry_cache",
@@ -113,7 +113,17 @@ class VisionGuardrailTests(unittest.TestCase):
         self.assertGreater(len(debug_booleans), 10)
         for name, val in sorted(debug_booleans.items()):
             with self.subTest(setting=name):
-                if name in ALLOWED_TRUE_DEBUG_BOOLEANS:
+                if name == "debug.metal_async_submit":
+                    self.assertEqual(val, "METAL_ASYNC_SUBMIT_DEFAULT")
+                    source = (ROOT / "port/linux/src/port_config.c").read_text()
+                    self.assertRegex(
+                        source,
+                        r'#if defined\(HALO_IOS\)\s+#define NATIVE_FRAME_LIMIT_DEFAULT "60"\s+'
+                        r'#define METAL_ASYNC_SUBMIT_DEFAULT "true"\s+#else\s+'
+                        r'#define NATIVE_FRAME_LIMIT_DEFAULT "0"\s+'
+                        r'#define METAL_ASYNC_SUBMIT_DEFAULT "false"\s+#endif',
+                    )
+                elif name in ALLOWED_TRUE_DEBUG_BOOLEANS:
                     self.assertEqual(val, "true")
                 else:
                     self.assertEqual(
