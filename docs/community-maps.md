@@ -64,12 +64,18 @@ configuration, data location and download controls.
 
 The `test-v0.3.0-net11-maps1` testing release and current main builds enable
 background downloads on Mac, Windows and Linux with fresh settings. Once
-compatible original NTSC game data is available, they queue all 40 approved
-community maps, about 863 MiB. Saved opt-outs remain off. Mac Settings controls
+compatible original NTSC game data is available, they queue all approved
+community maps. Saved opt-outs remain off. Mac Settings controls
 downloads; Windows/Linux use `community_maps.auto_download` in `config.toml`
 beside the executable. The older `test-v0.3.0-net11-dmg2` Mac build requires
 opt-in, and its Windows/Linux builds require manual community maps. Android
 still installs matching maps manually.
+
+The [iPhone importer](setup-ios.md#3-import-and-play) asks once after
+finding compatible data, including on upgrades. Choosing **Download Maps**
+enables automatic downloads over Wi-Fi while the app is open. The switch in
+**Settings → Apps → Halo OG** controls future transfers. The app stores
+verified maps in `Library/Application Support/Halo/Community Maps/maps/`.
 
 Mac stores downloads in `Community Maps/maps/` above; Windows/Linux store them
 in the active game data root's `maps/` directory. Transfers run off the

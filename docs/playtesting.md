@@ -157,13 +157,17 @@ These physical checks confirm whether the reported gameplay symptoms are gone.
 
 ## Community maps
 
-First verify a stock-map match. The public collection contains **40 approved
-community maps** for original Xbox v5 NTSC data, about **863 MiB** in total.
+First verify a stock-map match. The public collection contains **45 approved
+community maps** for original Xbox v5 NTSC data, about **1.1 GB** in total.
 This includes PB community variants with their normal embedded Halo dependencies;
 original disc images, stock map files, campaign files, and `ui.map` are excluded.
 
+On **iPhone** builds with [Files import](setup-ios.md#3-import-and-play),
+choose **Download Maps** after import. Leave Halo OG open on Wi-Fi and reopen
+map selection to see installed maps. **Skip** leaves automatic downloads off.
+
 The **test-v0.3.0-net11-gameplay1 Mac build** enables **Download approved community maps in the
-background** for fresh settings and queues **all 40** approved maps at launch
+background** for fresh settings and queues all approved maps at launch
 once original NTSC data is available. A saved opt-out stays off. Open
 **Halo OG → Settings…** to disable downloads or use **Check Maps / Retry** when
 enabled. Watch its progress/error text. Files go into
@@ -176,7 +180,7 @@ The published **test-v0.3.0-net11-dmg2 Mac build** still needs you to enable
 that checkbox and accept its prompt. It can download the existing complete-map
 collection, but it does not have the new fresh-settings default.
 
-The **test-v0.3.0-net11-gameplay1 Windows/Linux builds** download all 40 approved community maps in the
+The **test-v0.3.0-net11-gameplay1 Windows/Linux builds** download all approved community maps in the
 background once original NTSC game data is available. Downloads are enabled by
 default. To disable them, set `auto_download = false` in the `[community_maps]`
 section of `config.toml` beside the executable. Files go into the active game
@@ -205,10 +209,10 @@ the approved file. Keep `<id>.map` as its filename and use the catalog's
 `file_bytes` and `sha256` to check it. All players need the same map bytes.
 Downrush has completed two consecutive multiplayer matches on one Mac; the
 other maps have short local load/render checks, with multiplayer/mode testing
-still needed. All 40 public downloads have been checked against their hashes.
+still needed. All 45 public downloads have been checked against their hashes.
 
 <details>
-<summary>Manual downloads for all 40 community maps</summary>
+<summary>Manual downloads for the original 40 community maps</summary>
 
 | Map | Map | Map | Map |
 | --- | --- | --- | --- |

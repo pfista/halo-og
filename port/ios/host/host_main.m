@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #ifndef HALO_IOS_MAC_CHECK
 #import <UIKit/UIKit.h>
+#import "HaloImport.h"
 extern void host_metal_set_backgrounded(int backgrounded);
 static NSArray *lifecycle_observers;
 #endif
@@ -66,8 +67,13 @@ int main(int argc, char **argv) {
         NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         NSString *data = [documents stringByAppendingPathComponent:@"GameData"];
         [files createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:NULL];
-        if (![files fileExistsAtPath:[data stringByAppendingPathComponent:@"maps/ui.map"]])
-            data = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"GameData"];
+        NSString *bundled = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"GameData"];
+        if (![files fileExistsAtPath:[data stringByAppendingPathComponent:@"maps/ui.map"]]) {
+            if ([files fileExistsAtPath:[bundled stringByAppendingPathComponent:@"maps/ui.map"]])
+                data = bundled;
+            else
+                HaloChooseGameData([NSURL fileURLWithPath:data isDirectory:YES]);
+        }
         NSString *saves = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"Halo"];
 #endif
         [files createDirectoryAtPath:saves withIntermediateDirectories:YES attributes:nil error:NULL];
@@ -82,7 +88,11 @@ int main(int argc, char **argv) {
         if (profile && !strcmp(profile, "1"))
             setenv("HALO_PERF_LOG", [[saves stringByAppendingPathComponent:@"frames.csv"] fileSystemRepresentation], 1);
         if (![files fileExistsAtPath:[data stringByAppendingPathComponent:@"maps/ui.map"]])
-            host_fatal("Copy your Xbox Halo maps folder into Halo OG's GameData folder using Files or Finder, then reopen the app.");
+            host_fatal("The imported maps are no longer available. Reopen Halo OG to choose your game data.");
+#ifndef HALO_IOS_MAC_CHECK
+        HaloStartCommunityMaps([NSURL fileURLWithPath:data isDirectory:YES],
+                               [NSURL fileURLWithPath:saves isDirectory:YES]);
+#endif
     }
     host_install_signal_handlers();
     setenv("HALO_DATA_ROOT", data_root, 1); setenv("HALO_SAVE_ROOT", save_root, 1);

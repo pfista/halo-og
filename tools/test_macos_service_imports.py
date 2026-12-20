@@ -75,7 +75,7 @@ class MacServiceImportTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("clang"), "clang required")
 class IOSServiceStubTests(unittest.TestCase):
-    def test_ios_host_refuses_map_downloads_and_passes_directory_requests_on(self):
+    def test_ios_host_forwards_maps_and_directory_but_refuses_arsenal(self):
         fixture = r'''
 #include <assert.h>
 #include <stddef.h>
@@ -85,6 +85,14 @@ int host_halo_map_download_request(const char *);
 int host_halo_arsenal_download_request(const char *, const char *, const char *);
 int host_halo_directory_http(const char *, const char *, const char *, const char *, char *, int, int *, int *);
 static int directory_calls;
+int halo_map_download_directory(char *out, size_t capacity) {
+    if (!out || capacity < sizeof("test/maps")) return 0;
+    strcpy(out, "test/maps");
+    return 1;
+}
+int halo_map_download_request(const char *map) {
+    return map && !strcmp(map, "downrush") ? 2 : 0;
+}
 /* Stands in for the NSURLSession client the iPhone app links. */
 int halo_directory_http(const char *method, const char *url, const char *lease, const char *body,
                         char *response, int capacity, int *status, int *retry_after_seconds) {
@@ -99,10 +107,10 @@ int halo_directory_http(const char *method, const char *url, const char *lease, 
 int main(void) {
     char output[32] = "unchanged";
     int status = 201, retry_after_seconds = 30;
-    assert(host_halo_map_download_directory(output, sizeof(output)) == 0);
-    assert(!strcmp(output, "unchanged"));
+    assert(host_halo_map_download_directory(output, sizeof(output)) == 1);
+    assert(!strcmp(output, "test/maps"));
     assert(host_halo_map_download_directory(NULL, 0) == 0);
-    assert(host_halo_map_download_request("downrush") == 0);
+    assert(host_halo_map_download_request("downrush") == 2);
     assert(host_halo_map_download_request(NULL) == 0);
     assert(host_halo_arsenal_download_request("prisoner", "base", "cache") == 0);
     assert(host_halo_arsenal_download_request(NULL, NULL, NULL) == 0);

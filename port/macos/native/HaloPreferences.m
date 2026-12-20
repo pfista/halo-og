@@ -376,7 +376,10 @@ static NSArray<NSURL *> *copySources(NSURL *selection, NSError **error) {
     NSURL *root = HaloValidateGameData(selection, error);
     if (!root) return nil;
     NSMutableArray *sources = [NSMutableArray array];
-    NSDictionary<NSString *, NSURL *> *directories = entries(root, error);
+    /* A Files grant for maps does not include its parent or siblings. */
+    NSDictionary<NSString *, NSURL *> *directories =
+        [selection.lastPathComponent.lowercaseString isEqualToString:@"maps"]
+        ? @{@"maps": selection.URLByStandardizingPath.URLByResolvingSymlinksInPath} : entries(root, error);
     if (!directories) return nil;
     for (NSString *name in @[@"maps", @"maps_de", @"maps_fr", @"maps_es", @"maps_it"]) {
         NSURL *directory = directories[name];
@@ -439,7 +442,7 @@ static NSString *copiedFileHash(NSURL *file) {
 NSURL *HaloCopyGameData(NSURL *selection, NSURL *supportDirectory, xiso_progress_proc progress,
                        void *context, NSError **error) {
     NSURL *root = HaloValidateGameData(selection, error);
-    NSArray<NSURL *> *sources = root ? copySources(root, error) : nil;
+    NSArray<NSURL *> *sources = root ? copySources(selection, error) : nil;
     if (!sources) return nil;
     unsigned long long total = copySourcesSize(sources, error), done = 0;
     if (!total) return nil;
@@ -450,7 +453,11 @@ NSURL *HaloCopyGameData(NSURL *selection, NSURL *supportDirectory, xiso_progress
     NSMutableArray *records = [NSMutableArray array];
     for (NSURL *source in sources) {
         if (!success) break;
-        NSString *relative = [source.path substringFromIndex:root.path.length + 1];
+        // File providers can return /private/var paths for a /var selection.
+        NSString *path = source.path.stringByStandardizingPath;
+        NSString *prefix = [root.path.stringByStandardizingPath stringByAppendingString:@"/"];
+        if (![path hasPrefix:prefix]) { success = NO; break; }
+        NSString *relative = [path substringFromIndex:prefix.length];
         NSURL *target = [destination URLByAppendingPathComponent:relative];
         NSURL *folder = target.URLByDeletingLastPathComponent;
         success = [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:error];

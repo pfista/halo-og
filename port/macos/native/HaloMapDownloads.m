@@ -761,7 +761,12 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         _configuration = [config copy];
         _configured = HaloDownloadConfigurationIsValid(config) && [config[@"catalog_url"] isKindOfClass:NSString.class];
         _statusText = _configured ? @"Community downloads are off." : @"Map hosting is not configured for this build.";
-        _work = dispatch_queue_create("com.pfista.halo.maps", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_attr_t queueAttributes = DISPATCH_QUEUE_SERIAL;
+#ifdef HALO_IOS
+        // Keep map verification and disk writes below the game's render work.
+        queueAttributes = dispatch_queue_attr_make_with_qos_class(queueAttributes, QOS_CLASS_UTILITY, 0);
+#endif
+        _work = dispatch_queue_create("com.pfista.halo.maps", queueAttributes);
         _initGroup = dispatch_group_create();
         _states = [NSMutableDictionary dictionary];
         _failures = [NSMutableDictionary dictionary];
@@ -772,6 +777,9 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         _localEntries = @{};
         NSOperationQueue *delegates = [[NSOperationQueue alloc] init];
         delegates.maxConcurrentOperationCount = 1;
+#ifdef HALO_IOS
+        delegates.qualityOfService = NSQualityOfServiceUtility;
+#endif
         NSURLSessionConfiguration *session = sessionConfiguration ?: NSURLSessionConfiguration.ephemeralSessionConfiguration;
         session.timeoutIntervalForRequest = 30;
         session.timeoutIntervalForResource = 600;
@@ -835,6 +843,10 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         }
         if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:error]) return NO;
     }
+#ifdef HALO_IOS
+    // The entire collection can be downloaded again. Keep it out of iCloud backups.
+    [_library setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+#endif
     return YES;
 }
 - (NSURL *)verifiedStatsURL {

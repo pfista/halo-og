@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>PreferenceSpecifiers</key>
+    <array>
+        <dict>
+            <key>Type</key><string>PSGroupSpecifier</string>
+            <key>FooterText</key>
+            <string>Download approved multiplayer maps over Wi-Fi while Halo OG is open. Turning this off keeps maps already installed.</string>
+        </dict>
+        <dict>
+            <key>Type</key><string>PSToggleSwitchSpecifier</string>
+            <key>Title</key><string>Download Community Maps</string>
+            <key>Key</key><string>community_downloads</string>
+            <key>DefaultValue</key><false/>
+        </dict>
+    </array>
+</dict>
+</plist>

@@ -26,6 +26,7 @@ EXTENDED_ADDRESSING = 'com.apple.developer.kernel.extended-virtual-addressing'
 FORBIDDEN_SUFFIXES = {'.map', '.iso', '.xiso', '.xbe', '.p12', '.pfx', '.pem', '.mobileprovision'}
 REQUIRED_LICENSE_FILES = (
     'Project.txt',
+    'extract-xiso-LICENSE.txt',
     'Overpass-OFL.txt',
     'OpenCE-OFL.txt',
     'Newtown-LICENSE.txt',
@@ -111,6 +112,7 @@ def stage_licenses(app, root=ROOT):
     licenses.mkdir(parents=True, exist_ok=True)
     for source, name in (
         (root / 'LICENSE.md', 'Project.txt'),
+        (root / 'port/third_party/extract-xiso/LICENSE.TXT', 'extract-xiso-LICENSE.txt'),
         (root / 'build/android/third_party/SDL3/LICENSE.txt', 'SDL3.txt'),
         (root / 'build/android/third_party/musl-1.2.5/COPYRIGHT', 'musl.txt'),
         (root / 'port/third_party/kcp/LICENSE', 'KCP.txt'),
@@ -304,6 +306,9 @@ def package_ipa(app, output, *, build_number='1', adhoc=True, guest_path=None, c
     validate_build_number(build_number)
     if not app.is_dir():
         raise RuntimeError(f'Missing built iOS app bundle: {app}')
+    for resource in ('MetalStartup.bin', 'map-downloads.json', 'Settings.bundle/Root.plist'):
+        if not (app / resource).is_file():
+            raise RuntimeError(f'Missing iOS app resource: {resource}')
 
     with tempfile.TemporaryDirectory(prefix='halo-ipa-stage-') as temporary:
         stage_root = Path(temporary)

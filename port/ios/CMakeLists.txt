@@ -30,12 +30,17 @@ file(GLOB MINIUPNPC_SOURCES "${HALO_ROOT}/port/third_party/miniupnpc/src/*.c")
 list(FILTER HOST_SOURCES EXCLUDE REGEX "host_(main|loader)\\.c$")
 list(FILTER HOST_SOURCES EXCLUDE REGEX "host_(gl|gl_bridge|perf|renderer)\\.c$")
 add_executable(Halo MACOSX_BUNDLE ${HOST_SOURCES} ${MINIUPNPC_SOURCES} host/host_loader.c host/host_main.m host/host_controls.m
+    host/HaloImport.m host/HaloImportViewController.m
+    "${HALO_ROOT}/port/macos/native/HaloPreferences.m" "${HALO_ROOT}/port/linux/src/xiso.c"
     "${HALO_ROOT}/port/macos/host/host_metal.mm" "${HALO_ROOT}/port/macos/host/metal_draw_encoder.mm"
     "${HALO_ROOT}/port/macos/native/HaloDirectoryHTTP.m"
+    "${HALO_ROOT}/port/macos/native/HaloMapDownloads.m"
     "${HALO_ROOT}/port/macos/host/entry.s" "${HALO_BUILD}/host/host_import_table.c"
     "${HALO_BUILD}/embed/guest_image.s")
-target_sources(Halo PRIVATE Assets.xcassets MetalStartup.bin)
-set_source_files_properties(Assets.xcassets MetalStartup.bin PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+target_sources(Halo PRIVATE Assets.xcassets MetalStartup.bin "${HALO_ROOT}/port/macos/map-downloads.json" Settings.bundle/Root.plist)
+set_source_files_properties(Assets.xcassets MetalStartup.bin "${HALO_ROOT}/port/macos/map-downloads.json"
+    PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+set_source_files_properties(Settings.bundle/Root.plist PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/Settings.bundle")
 # Runtime font licenses and provenance remain readable in the signed bundle.
 set(HALO_FONT_NOTICES
     "${HALO_ROOT}/port/assets/fonts/Overpass-OFL.txt"
@@ -57,6 +62,7 @@ target_include_directories(Halo PRIVATE "${HALO_ROOT}" "${HALO_ROOT}/port/macos/
     "${HALO_BUILD}/embed"
     "${HALO_ROOT}/port/third_party/miniupnpc/include" "${HALO_ROOT}/port/third_party/miniupnpc/src")
 target_link_libraries(Halo PRIVATE SDL3::SDL3-static "-framework Foundation" "-framework UIKit"
+    "-framework UniformTypeIdentifiers"
     "-framework GameController" "-framework Metal" "-framework QuartzCore")
 set_target_properties(Halo PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"

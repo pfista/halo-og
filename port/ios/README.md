@@ -74,10 +74,9 @@ at build time. Alternatively, use Xcode's Run button. The default bundle ID is
 registration conflicts.
 
 The default local build includes `assets/maps` (roughly 1.8 GB). Use
-`--no-bundle-maps` to omit them, open the app once, then copy your `maps` folder
-into its `Documents/GameData/` through Finder file sharing or Files → On My iPhone
-→ Halo. Reopen the app after copying. It prefers `Documents/GameData/maps` over
-bundled maps. Saves, `config.toml` and `halo.log` are in `Library/Application Support/Halo`
+`--no-bundle-maps` to test [first-launch import from Files](../../docs/setup-ios.md#3-import-and-play).
+The app prefers existing `Documents/GameData/maps` over bundled maps.
+Saves, `config.toml` and `halo.log` are in `Library/Application Support/Halo`
 inside the app container. Do not publish the app bundle or local signing logs.
 
 For multiplayer on a physical phone, see [Mac and iPhone System Link](../../docs/apple-multiplayer.md).

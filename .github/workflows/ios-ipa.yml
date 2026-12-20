@@ -120,11 +120,12 @@ jobs:
               "Halo OG - iOS CI build\n\n"
               f"Requires Apple Silicon iPhone and iOS {info['MinimumOSVersion']} or later.\n"
               "Sideload Halo-OG-ios-arm64.ipa with your own Apple signing identity (for example Sideloadly, SideStore or AltStore Classic).\n"
-              "Provisioning requires Extended Virtual Addressing (com.apple.developer.kernel.extended-virtual-addressing); a paid Apple Developer account was required in testing.\n"
-              "Supply your own original Xbox Halo: Combat Evolved (USA NTSC 01.10.12.2276) maps separately after installing.\n"
-              "Open the app once, then copy your extracted maps/ folder into On My iPhone -> Halo OG -> GameData via Files or USB (Finder / Apple Devices).\n"
+              "Open Halo OG once on your iPhone to create GameData. Leave the app on Import game data.\n"
+              "Connect your iPhone to your Mac by USB. In Finder, select your iPhone under Locations and click Files.\n"
+              "Drag your original Xbox Halo: Combat Evolved (USA NTSC) .iso or .xiso onto Halo OG in the app list. Wait for the copy to finish.\n"
+              "Tap Choose Disc Image, then Browse → On My iPhone → Halo OG and select the file. Keep Halo OG open while it imports the maps.\n"
+              "Tap Download Maps for optional community maps over Wi-Fi (about 1.1 GB), or Skip. Change this in Settings → Apps → Halo OG.\n"
               "No game maps, disc images, personal certificates or provisioning profiles are included.\n"
-              "This IPA is ad-hoc signed only to preserve the required entitlement metadata for sideloading.\n"
               f"Setup, controls and joining games: https://github.com/pfista/halo-og/blob/{os.environ['GITHUB_SHA']}/docs/setup-ios.md\n\n"
               + build_info
           )

@@ -6,20 +6,12 @@
 
 int host_halo_map_download_directory(char *out, size_t capacity)
 {
-#ifdef HALO_IOS
-    return HALO_MAP_DOWNLOAD_UNAVAILABLE;
-#else
     return halo_map_download_directory(out, capacity);
-#endif
 }
 
 int host_halo_map_download_request(const char *map_name)
 {
-#ifdef HALO_IOS
-    return HALO_MAP_DOWNLOAD_UNAVAILABLE;
-#else
     return halo_map_download_request(map_name);
-#endif
 }
 
 int host_halo_arsenal_download_request(const char *logical_map,

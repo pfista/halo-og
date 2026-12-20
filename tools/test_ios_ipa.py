@@ -3,6 +3,7 @@
 import hashlib
 from pathlib import Path
 import plistlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,9 @@ def make_synthetic_ios_app(root, *, build_number="1", version=None):
     (app / "Halo").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 64)
     (app / "Halo").chmod(0o755)
     (app / "Assets.car").write_bytes(b"synthetic asset catalog")
+    shutil.copyfile(ROOT / "port/macos/map-downloads.json", app / "map-downloads.json")
+    shutil.copyfile(ROOT / "port/ios/MetalStartup.bin", app / "MetalStartup.bin")
+    shutil.copytree(ROOT / "port/ios/Settings.bundle", app / "Settings.bundle")
     raw_plist = (ROOT / "port/ios/Info.plist.in").read_text()
     rendered = (
         raw_plist.replace("@HALO_BUNDLE_IDENTIFIER@", "local.halo.og.ios")
@@ -37,6 +41,14 @@ class IosIpaPackagingTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.guest = self.root / "halo_guest.elf"
         self.guest.write_bytes(b"\x7fELFsynthetic-ios-guest")
+
+    def test_packaging_requires_app_resources(self):
+        for resource in ("MetalStartup.bin", "map-downloads.json", "Settings.bundle/Root.plist"):
+            with self.subTest(resource=resource):
+                app = make_synthetic_ios_app(self.root / Path(resource).stem)
+                (app / resource).unlink()
+                with self.assertRaisesRegex(RuntimeError, "Missing iOS app resource"):
+                    ios_build.package_ipa(app, self.root / ios_build.IPA_FILENAME)
 
     def test_validate_build_number(self):
         for valid in ("1", "42", "12.3", "1.2.3"):
