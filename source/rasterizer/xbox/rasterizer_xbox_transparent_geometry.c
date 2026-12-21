@@ -266,6 +266,13 @@ enum
 
 enum
 {
+	/* port: how deep extra layers may nest. A community map's layer can name
+	   its own shader, which never ended; retail's layers have none of their own. */
+	MAXIMUM_TRANSPARENT_GEOMETRY_LAYER_DEPTH = 4
+};
+
+enum
+{
 	_shader_radiosity_FILTHY_transparent_lit_bit = 2
 };
 
@@ -637,10 +644,18 @@ struct rasterizer_xbox_transparent_geometry_globals
 typedef char rasterizer_xbox_transparent_geometry_globals_size_assert[
 	sizeof(struct rasterizer_xbox_transparent_geometry_globals) == 16 ? 1 : -1];
 
+/* ---------- prototypes */
+
+static void transparent_geometry_layer_draw(
+	struct transparent_geometry_group const *group,
+	long shader_index,
+	boolean dirty);
+
 /* ---------- globals */
 
 static struct rasterizer_xbox_transparent_geometry_globals
 	rasterizer_xbox_transparent_geometry_globals = { 0 };
+static short transparent_geometry_layer_depth = 0;
 
 /* ---------- public code */
 
@@ -841,6 +856,35 @@ void rasterizer_transparent_geometry_dispose_aux_buffer(
 }
 
 /* ---------- private code */
+
+/* port: draw one extra layer of a transparent shader. A layer whose shader the
+   map does not have is skipped, and layers that name each other end. */
+static void transparent_geometry_layer_draw(
+	struct transparent_geometry_group const *group,
+	long shader_index,
+	boolean dirty)
+{
+	static boolean reported = FALSE;
+	struct transparent_geometry_group layer_group;
+
+	if (shader_index == NONE)
+		return;
+	if (transparent_geometry_layer_depth >= MAXIMUM_TRANSPARENT_GEOMETRY_LAYER_DEPTH)
+	{
+		if (!reported)
+			error(_error_silent, "### ERROR a transparent shader's extra layers nest too deep; the deeper ones are not drawn");
+		reported = TRUE;
+		return;
+	}
+	csmemcpy(&layer_group, group, sizeof(layer_group));
+	layer_group.sorted_index = NONE;
+	layer_group.shader = shader_definition_get(shader_index);
+	transparent_geometry_layer_depth++;
+	rasterizer_transparent_geometry_group_draw(&layer_group, dirty);
+	transparent_geometry_layer_depth--;
+
+	return;
+}
 
 void rasterizer_transparent_geometry_group_draw__internal(
 	struct transparent_geometry_group const *group,
@@ -1814,16 +1858,13 @@ void rasterizer_transparent_geometry_group_draw(
 								layer_index < shader_transparent_generic->generic.extra_layers.count;
 								layer_index++)
 							{
-								struct transparent_geometry_group layer_group;
-
-								csmemcpy(&layer_group, group, sizeof(layer_group));
-								layer_group.sorted_index = NONE;
-								layer_group.shader = shader_definition_get(
+								transparent_geometry_layer_draw(
+									group,
 									TAG_BLOCK_GET_ELEMENT(
 										&shader_transparent_generic->generic.extra_layers,
 										layer_index,
-										struct tag_reference)->index);
-								rasterizer_transparent_geometry_group_draw(&layer_group, dirty);
+										struct tag_reference)->index,
+									dirty);
 							}
 
 							rasterizer_set_vertex_shader_permutation(
@@ -2293,24 +2334,20 @@ void rasterizer_transparent_geometry_group_draw(
 							short map_index;
 							long result;
 
-							/* BUG (preserved for exact matching): January never advances layer_index, so the
-							 * loop redraws extra layer 0 for as long as the block is non-empty (the bytes push
-							 * index 0 and re-test the count). A corrected build should increment layer_index.
-							 */
+							/* port: January never advanced layer_index, so a chicago shader
+							   with a layer redrew it without end. Retail maps have no such
+							   layers; converted maps do. */
 							for (layer_index = 0;
 								layer_index < shader_transparent_chicago->chicago.extra_layers.count;
-								)
+								layer_index++)
 							{
-								struct transparent_geometry_group layer_group;
-
-								csmemcpy(&layer_group, group, sizeof(layer_group));
-								layer_group.sorted_index = NONE;
-								layer_group.shader = shader_definition_get(
+								transparent_geometry_layer_draw(
+									group,
 									TAG_BLOCK_GET_ELEMENT(
 										&shader_transparent_chicago->chicago.extra_layers,
 										layer_index,
-										struct tag_reference)->index);
-								rasterizer_transparent_geometry_group_draw(&layer_group, dirty);
+										struct tag_reference)->index,
+									dirty);
 							}
 
 							rasterizer_set_vertex_shader_permutation(

@@ -155,7 +155,9 @@ Not in, all CC0:
   `8b5671b16`, `70a28f42e`, `f90a8f3bf`, `cdfb64e83`, `3f6c0c37a`,
   `4d35b9cb1`, `9d8e471f7`).
 - Map hardening (`c3657ae91`, `d7efd3934`) and the field of view setting
-  (`cc41b768b`, `b1a71709e`), which have their own batches.
+  (`cc41b768b`, `b1a71709e`), which have their own batches. The guard on nested
+  shader layers from `d7efd3934` is in; see
+  [community map rendering](xbox-fidelity.md#community-map-rendering).
 - Voice chat (`f97b33391`), which needs OpenCE's online services, and a menu
   screen for the resampler (`5a1b8a409`), which is a PC menu. The resampler
   itself is in, as the setting `audio.resampler`.

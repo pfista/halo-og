@@ -114,6 +114,20 @@ versioned layout, placement checks and reliable join message. The host
 requires support only when a nonempty layout is active. Stock sessions
 retain their protocol version.
 
+## Community map rendering
+
+Converted maps reach original engine paths that the shipped maps never do.
+These corrections came out of two-player matches on the 75 Digsite maps. The
+Xbox's own maps draw as before.
+
+- **Layered shaders.** A chicago shader's extra layers never advanced past the
+  first, and a layer without a shader was drawn. The January code has the same
+  loop; no shipped map uses it. The battle rifle's ammunition counter, in all 75
+  Digsite maps, does: the first one in view filled the GPU's memory and ended
+  the game. The loop now advances, a missing layer is skipped and nesting stops
+  at four. Ported from OpenCE `d7efd3934` (MrBruh, October 7, 2026, before the
+  AGPL licence change of October 19).
+
 ## November 17 fog and audio fixes
 
 Halo OG v0.5.2 includes these selected OpenCE changes. The local commits
