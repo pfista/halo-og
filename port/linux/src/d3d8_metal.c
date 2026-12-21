@@ -2470,12 +2470,43 @@ static void geometry_upload(struct native_geometry *entry) {
     payload_append(offset,offsetof(struct halo_metal_create_geometry,indices_offset),entry->indices,entry->index_bytes);
     packet_finish();entry->uploaded=TRUE;
 }
+/* The NV2A reads whatever a stage holds, flat, volume or cube, by whichever
+ * texture mode the program names, and draws one wrong frame. A Metal function
+ * is compiled for one shape and cannot. Maps decide what is bound: a texture
+ * still loading leaves the previous pass's in the stage. Such a draw is left
+ * out and named once; unsupported state of every other kind still stops here. */
+static BOOL draw_samples_wrong_shape(void) {
+    static uint32_t reported[4][4];
+    for (unsigned stage=0;stage<4;stage++) {
+        unsigned mode=(D3D__RenderState[D3DRS_PSTEXTUREMODES]>>(stage*5))&31,wanted,held=_xgpu_sampler_none;
+        const D3DBaseTexture *texture=device.textures[stage];
+        switch (mode) {
+        case 1: case 6: case 7: case 9: case 15: case 16: wanted=_xgpu_sampler_2d;break;
+        case 2: case 13: wanted=_xgpu_sampler_3d;break;
+        case 3: case 11: case 12: case 14: case 18: wanted=_xgpu_sampler_cube;break;
+        default: continue;
+        }
+        if (texture && texture->Data)
+            held=(texture->Format&D3DFORMAT_CUBEMAP) ? _xgpu_sampler_cube:
+                ((texture->Format&D3DFORMAT_DIMENSION_MASK)>>D3DFORMAT_DIMENSION_SHIFT)==3 ? _xgpu_sampler_3d:_xgpu_sampler_2d;
+        if (held==wanted) continue;
+        if (!(reported[stage][held]&(1u<<mode))) {
+            static const char *const shapes[4]={"no texture","a 2D texture","a volume","a cube map"};
+            reported[stage][held]|=1u<<mode;
+            platform_log("Native Metal: left out a draw whose stage %u reads %s (mode %u) and holds %s, frame %lu",
+                stage,shapes[wanted],mode,shapes[held],device.frame);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
 static void draw_original(D3DPRIMITIVETYPE type,UINT first,UINT count,const WORD *indices,BOOL immediate) {
     if (!count || !device.ready) return;
     struct vertex_shader_object *vertex=device.fixed_function_selected ? &fixed_function_vertex:current_program();
     /* Match prepare_draw's pre-program startup path. A draw with no selected
        shader is rejected by the original frontend before any GPU operation. */
     if (!device.fixed_function_selected && (!vertex || !vertex->instructions || !device.vertex_shader)) return;
+    if (draw_samples_wrong_shape()) return;
     if (device.fixed_function_selected && !immediate)
         native_fail("fixed-function stream/FVF draw is unsupported",HALO_METAL_UNSUPPORTED);
     uint64_t profile_started=draw_diagnostics ? monotonic_ns():0,profile_submitted=submit_wall_ns;

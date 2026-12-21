@@ -276,11 +276,15 @@ void light_volume_render(
 				rasterizer_widget_begin(
 					_widget_type_internal_sprite,
 					FLAG(_rasterizer_widget_z_enable_bit));
-				rasterizer_widget_set_texture(
+				/* (port) the Xbox draws even while the texture is still on its
+				way, with whichever one the pass before left in the stage. That
+				can be a cube map, which this pass's program cannot read: the
+				Metal renderer stopped the game. The volume waits for it, as a
+				lens flare does. */
+				count = rasterizer_widget_set_texture(
 					0,
 					definition->map.index,
-					definition->sequence_index);
-				count = definition->count;
+					definition->sequence_index) ? 0 : definition->count;
 				for (sprite_index = 0; sprite_index < count; sprite_index++)
 				{
 					real offset_fraction = pow1((real)sprite_index / (real)(count - 1), frame->offset_exponent);

@@ -127,6 +127,14 @@ Xbox's own maps draw as before.
   the game. The loop now advances, a missing layer is skipped and nesting stops
   at four. Ported from OpenCE `d7efd3934` (MrBruh, October 7, 2026, before the
   AGPL licence change of October 19).
+- **Textures that are not there yet.** A light volume waits for its texture, as
+  lens flares already do, instead of drawing with the previous pass's. A volume
+  texture without room falls back to the volume default that the Xbox creates
+  but never uses, instead of the flat one. Both had stopped the Metal renderer.
+- **Draws of the wrong shape.** The NV2A samples whatever is bound. A Metal
+  function is compiled for a flat, volume or cube texture, so the Metal renderer
+  leaves out a draw that holds another shape and logs it once, where it used to
+  end the game. Every other unsupported state still does.
 
 ## November 17 fog and audio fixes
 

@@ -3459,7 +3459,11 @@ void *rasterizer_get_bitmap_default_hardware_format(
 		break;
 
 	case _bitmap_type_3d:
-		hardware_format = rasterizer_globals.default_2d_hardware_format;
+		/* (port) the Xbox gives the 2D default here as well, although it
+		creates a volume one. Its GPU samples a flat texture as a volume;
+		Metal and OpenGL have no such program, and the Metal renderer stopped
+		the game when a dynamic light's falloff texture did not fit. */
+		hardware_format = rasterizer_globals.default_3d_hardware_format;
 		break;
 
 	case _bitmap_type_cube_map:
