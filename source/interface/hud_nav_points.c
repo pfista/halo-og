@@ -124,6 +124,15 @@ symbols in this file:
 #include "scenario/scenario_definitions.h"
 #include "units/units.h"
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "game/game.h"
+#include "game/spawn_predictions.h"
+#include "interface/hud_messaging.h"
+#include "interface/ui_widget.h"
+#include "rasterizer/rasterizer_text.h"
+#include "text/draw_string.h"
+#include "../../port/linux/game/performance_options.h"
+#endif
 
 /* ---------- constants */
 
@@ -675,11 +684,31 @@ short hud_get_nav_point_render_type(
 	return render_type;
 }
 
-void custom_render_nav_point(
+struct spawn_nav_label;
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+struct spawn_nav_label
+{
+	real_argb_color color;
+	short percent, count;
+	point2d occupied[2 * SPAWN_PREDICTION_LIMIT];
+};
+
+static void spawn_odds_text(short x, short y, real_argb_color const *color, char const *text)
+{
+	long font = hud_get_font_index();
+	rectangle2d bounds = {y, x - 80, y + 32, x + 80};
+	if (font == NONE) return;
+	draw_string_set_draw_mode(font, NONE, 2, 0, color);
+	rasterizer_draw_string_scaled(&bounds, NULL, text, 0.72f, x, y);
+}
+#endif
+
+static void render_waypoint(
 	short local_player_index,
 	real_point3d const *position,
 	short nav_index,
-	short waypoint_type)
+	short waypoint_type,
+	struct spawn_nav_label *label)
 {
 	long return_eip = get_return_eip();
 	long stack_buffer[STACK_BUFFER_LENGTH];
@@ -773,6 +802,7 @@ void custom_render_nav_point(
 		radius_product*radius_product <=
 		vertical_component*vertical_component + horizontal_component*horizontal_component)
 	{
+		if (label && vertical_component == 0 && horizontal_component == 0) return;
 		real scale = square_root(
 			(radius_product*radius_product) /
 			(vertical_component*vertical_component + horizontal_component*horizontal_component));
@@ -826,6 +856,23 @@ void custom_render_nav_point(
 			rgb_temp.green *= PIN(fade, 0.0f, 1.0f);
 			rgb_temp.blue *= PIN(fade, 0.0f, 1.0f);
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (label)
+			{
+				short i;
+				/* A flat stack of labels on the rim obscures the highest
+				 * probability. Visits are in descending rank per team. */
+				for (i = 0; i < label->count; ++i)
+					if (abs(point.x - label->occupied[i].x) < 34 &&
+						abs(point.y - label->occupied[i].y) < 36) return;
+				label->occupied[label->count++] = point;
+				rgb_temp.red = label->color.red;
+				rgb_temp.green = label->color.green;
+				rgb_temp.blue = label->color.blue;
+				alpha = (byte)(255 * label->color.alpha);
+				arrow_scale = 0.8f;
+			}
+#endif
 			hud_draw_bitmap_direct(
 				bitmap,
 				_hud_anchor_center,
@@ -836,6 +883,18 @@ void custom_render_nav_point(
 				((pixel32)alpha<<24) | real_rgb_color_to_pixel32(&rgb_temp),
 				FALSE);
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (label)
+			{
+				char text[12];
+				short height = render.camera.viewport_bounds.y1 - render.camera.viewport_bounds.y0;
+				if (label->percent == 100) snprintf(text, sizeof(text), ">99%%");
+				else snprintf(text, sizeof(text), "%d%%", label->percent);
+				spawn_odds_text(point.x, point.y > height - 36 ? point.y - 26 : point.y + 14,
+					&label->color, text);
+			}
+			else
+#endif
 			if (waypoint_type!=_waypoint_off_screen)
 			{
 				struct number_hud_element_definition numbers;
@@ -896,6 +955,67 @@ void custom_render_nav_point(
 
 	return;
 }
+
+void custom_render_nav_point(
+	short local_player_index,
+	real_point3d const *position,
+	short nav_index,
+	short waypoint_type)
+{
+	render_waypoint(local_player_index, position, nav_index, waypoint_type, NULL);
+}
+
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+void hud_render_spawn_predictions(short local_player_index)
+{
+	unsigned flags = performance_options_get_flags();
+	long viewer;
+	short team, rank, side, nav;
+	struct spawn_nav_label label = {0};
+	struct spawn_forecast const *forecasts[2] = {NULL, NULL};
+	static real_argb_color const colors[] = {
+		{1, 1, 0.32f, 0.26f}, {1, 0.28f, 0.68f, 1}
+	};
+	if (!(flags & PERFORMANCE_SPAWN_FLAGS) || ui_widgets_active() ||
+		!hud_globals || hud_globals->waypoint.arrow_bitmap.index == NONE) return;
+	viewer = local_player_get_player_index(local_player_index);
+	if (viewer == NONE) return;
+	team = (short)player_get(viewer)->team_index;
+	if (!VALID_INDEX(team, 2)) return;
+	if (flags & _performance_option_ally_spawns)
+		forecasts[0] = spawn_predictions_get(viewer, team);
+	if (flags & _performance_option_enemy_spawns)
+		forecasts[1] = spawn_predictions_get(viewer, 1 - team);
+	if (!forecasts[0] && !forecasts[1]) return;
+	nav = find_nav_point("default");
+	if (nav == NONE) return;
+	for (rank = 0; rank < SPAWN_PREDICTION_LIMIT; ++rank)
+		for (side = 0; side < 2; ++side)
+		{
+			struct spawn_prediction const *prediction;
+			real_point3d point;
+			if (!forecasts[side]) continue;
+			prediction = &forecasts[side]->best[rank];
+			label.percent = (short)(prediction->probability * 100 + 0.5f);
+			if (!label.percent) continue;
+			label.color = colors[side ? 1 - team : team];
+			label.color.alpha = 0.65f + 0.35f * prediction->probability;
+			point = prediction->position;
+			point.z += 0.4f;
+			render_waypoint(local_player_index, &point, nav, _waypoint_on_screen, &label);
+		}
+	if (forecasts[0])
+	{
+		char text[24];
+		rectangle2d const *v = &render.camera.viewport_bounds;
+		int percent = (int)(forecasts[0]->nearby * 100 + 0.5f);
+		if (percent >= 100) snprintf(text, sizeof(text), "Nearby >99%%");
+		else if (!percent && forecasts[0]->nearby > 0) snprintf(text, sizeof(text), "Nearby <1%%");
+		else snprintf(text, sizeof(text), "Nearby %d%%", percent);
+		spawn_odds_text((short)((v->x1 - v->x0) / 3), (short)(v->y1 - v->y0 - 32), &colors[team], text);
+	}
+}
+#endif
 
 void hud_render_nav_points(
 	short local_player_index)

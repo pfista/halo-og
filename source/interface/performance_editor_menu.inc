@@ -3,12 +3,12 @@
 #define PB_EDIT_PATH PB_EDIT_PREFIX "playlist_edit\\gametype_edit_screen"
 #define PB_EDIT_RUNTIME "ui\\native_pb\\editor"
 enum { _pb_editor_initialize = 32000, _pb_editor_accept = 32001 };
-enum { _pb_editor_row_count = 10, _pb_editor_row_spacing = 25 };
+enum { _pb_editor_row_count = 11, _pb_editor_row_spacing = 23, _pb_editor_odds = 10 };
 static unsigned const pb_editor_option_flags[_pb_editor_row_count - 1] = {
     _performance_option_match_timer, _performance_option_spawn_markers,
     _performance_option_timer_audio, _performance_option_silent_movement,
     _performance_option_silent_weapon_ready, _performance_option_input_delay,
-    _performance_option_hardcore, _performance_option_hardcore_camo, _performance_option_turn_with_aim};
+    _performance_option_hardcore, _performance_option_hardcore_camo, _performance_option_turn_with_aim, PERFORMANCE_SPAWN_FLAGS};
 static struct
 {
     struct ui_widget_definition root, list, entry, screen, heading, menu, help;
@@ -17,9 +17,9 @@ static struct
     struct ui_widget_child_reference menu_children[_pb_editor_row_count], row_children[_pb_editor_row_count][2], preview_children[2];
     struct ui_widget_event_handler_reference entry_events[2], menu_events[3];
     struct ui_widget_game_data_input_reference list_input, menu_input;
-    struct string_list strings[10];
-    struct string_list_entry string_entries[10][24];
-    wchar_t string_text[10][24][256];
+    struct string_list strings[11];
+    struct string_list_entry string_entries[11][28];
+    wchar_t string_text[11][28][256];
     long root_tag, list_tag, menu_tag, spinner_tag[_pb_editor_row_count];
     short last_preset;
     unsigned last_flags;
@@ -71,13 +71,14 @@ static long pb_editor_register(char const *name, struct ui_widget_definition *de
 static boolean pb_editor_build(void)
 {
     static char const *const labels[] = {"PERFORMANCE", "PRESET:", "MATCH TIMER:", "SPAWN MARKERS:", "TIMER SOUNDS:",
-        "MOVEMENT SOUNDS:", "WEAPON SOUNDS:", "INPUT DELAY:", "PRECISION SPREAD:", "CAMO:", "PLAYER TURNING:", "PERFORMANCE"};
+        "MOVEMENT SOUNDS:", "WEAPON SOUNDS:", "INPUT DELAY:", "PRECISION SPREAD:", "CAMO:", "PLAYER TURNING:", "SPAWN ODDS:", "PERFORMANCE"};
     static char const *const presets[] = {"DEFAULT", "PRACTICE", "PRO", "CUSTOM"};
     static char const *const toggles[] = {"OFF", "ON"};
     static char const *const sounds[] = {"NORMAL", "JUST ME", "SILENT"};
     static char const *const delays[] = {"OFF", "33MS"};
     static char const *const camo[] = {"NORMAL", "STRONGER"};
     static char const *const turning[] = {"STOCK", "FOLLOW AIM"};
+    static char const *const odds[] = {"OFF", "ALLIES", "ENEMIES", "BOTH"};
     static char const *const help[] = {
         "The familiar battlefield. Practice aids off.\r\nMatch rules stay as selected below.",
         "Learn the ground before you hold it.\r\nTimer, announcements and spawn markers on.",
@@ -102,11 +103,15 @@ static boolean pb_editor_build(void)
         "The familiar blue shimmer.\r\nOriginal active camouflage tint.",
         "Now you see me...\r\nRemove the blue tint; reveal timing stays the same.",
         "Use original Xbox body turning during\r\ngrenade throws and jumps.",
-        "Turn your body toward your aim while\r\nthrowing a grenade or in the air."};
-    static char const *const row_names[] = {"ui\\native_pb\\preset_row", "ui\\native_pb\\timer_row", "ui\\native_pb\\markers_row", "ui\\native_pb\\audio_row", "ui\\native_pb\\movement_row", "ui\\native_pb\\weapon_row", "ui\\native_pb\\delay_row", "ui\\native_pb\\hardcore_row", "ui\\native_pb\\camo_row", "ui\\native_pb\\turning_row"};
-    static char const *const label_names[] = {"ui\\native_pb\\preset_label", "ui\\native_pb\\timer_label", "ui\\native_pb\\markers_label", "ui\\native_pb\\audio_label", "ui\\native_pb\\movement_label", "ui\\native_pb\\weapon_label", "ui\\native_pb\\delay_label", "ui\\native_pb\\hardcore_label", "ui\\native_pb\\camo_label", "ui\\native_pb\\turning_label"};
-    static char const *const spinner_names[] = {"ui\\native_pb\\preset_spinner", "ui\\native_pb\\timer_spinner", "ui\\native_pb\\markers_spinner", "ui\\native_pb\\audio_spinner", "ui\\native_pb\\movement_spinner", "ui\\native_pb\\weapon_spinner", "ui\\native_pb\\delay_spinner", "ui\\native_pb\\hardcore_spinner", "ui\\native_pb\\camo_spinner", "ui\\native_pb\\turning_spinner"};
-    long labels_tag, presets_tag, toggles_tag, sounds_tag, delays_tag, camo_tag, turning_tag, help_tag, i, tag;
+        "Turn your body toward your aim while\r\nthrowing a grenade or in the air.",
+        "Hide spawn predictions.\r\nFor solo or 2v2 Team Slayer practice.",
+        "See likely teammate spawns through walls.\r\nSolo or 2v2 Team Slayer.",
+        "See likely enemy spawns through walls.\r\n2v2 Team Slayer only.",
+        "See both teams' odds in 2v2 Team Slayer.\r\nSolo practice shows your teammate."};
+    static char const *const row_names[] = {"ui\\native_pb\\preset_row", "ui\\native_pb\\timer_row", "ui\\native_pb\\markers_row", "ui\\native_pb\\audio_row", "ui\\native_pb\\movement_row", "ui\\native_pb\\weapon_row", "ui\\native_pb\\delay_row", "ui\\native_pb\\hardcore_row", "ui\\native_pb\\camo_row", "ui\\native_pb\\turning_row", "ui\\native_pb\\odds_row"};
+    static char const *const label_names[] = {"ui\\native_pb\\preset_label", "ui\\native_pb\\timer_label", "ui\\native_pb\\markers_label", "ui\\native_pb\\audio_label", "ui\\native_pb\\movement_label", "ui\\native_pb\\weapon_label", "ui\\native_pb\\delay_label", "ui\\native_pb\\hardcore_label", "ui\\native_pb\\camo_label", "ui\\native_pb\\turning_label", "ui\\native_pb\\odds_label"};
+    static char const *const spinner_names[] = {"ui\\native_pb\\preset_spinner", "ui\\native_pb\\timer_spinner", "ui\\native_pb\\markers_spinner", "ui\\native_pb\\audio_spinner", "ui\\native_pb\\movement_spinner", "ui\\native_pb\\weapon_spinner", "ui\\native_pb\\delay_spinner", "ui\\native_pb\\hardcore_spinner", "ui\\native_pb\\camo_spinner", "ui\\native_pb\\turning_spinner", "ui\\native_pb\\odds_spinner"};
+    long labels_tag, presets_tag, toggles_tag, sounds_tag, delays_tag, camo_tag, turning_tag, odds_tag, help_tag, i, tag;
     struct ui_widget_definition *preview_text;
     struct string_list *original_strings;
     pb_editor.ready = FALSE;
@@ -141,7 +146,8 @@ static boolean pb_editor_build(void)
     delays_tag = pb_editor_strings(7, "ui\\native_pb\\delay_values", delays, NUMBEROF(delays));
     camo_tag = pb_editor_strings(8, "ui\\native_pb\\camo_values", camo, NUMBEROF(camo));
     turning_tag = pb_editor_strings(9, "ui\\native_pb\\turning_values", turning, NUMBEROF(turning));
-    if (turning_tag == NONE || labels_tag == NONE || presets_tag == NONE || toggles_tag == NONE || sounds_tag == NONE || delays_tag == NONE || camo_tag == NONE || help_tag == NONE) return FALSE;
+    odds_tag = pb_editor_strings(10, "ui\\native_pb\\odds_values", odds, NUMBEROF(odds));
+    if (odds_tag == NONE || turning_tag == NONE || labels_tag == NONE || presets_tag == NONE || toggles_tag == NONE || sounds_tag == NONE || delays_tag == NONE || camo_tag == NONE || help_tag == NONE) return FALSE;
     /* Performance options reuse the Indicators preview image. */
     {
         static char const *const caption[] = {"Performance options like\r\ntimers, spawn markers,\r\nand more.\r\n\r\nThis gametype:"};
@@ -194,7 +200,7 @@ static boolean pb_editor_build(void)
         if (tag == NONE) return FALSE;
         pb_editor.row_children[i][0].widget_tag = pb_editor_reference(UI_WIDGET_DEFINITION_TAG, tag);
         pb_editor.spinner[i].text_label_string_list = pb_editor_reference(UNICODE_STRING_LIST_TAG,
-            i == 0 ? presets_tag : i < 4 || i == 7 ? toggles_tag : i < 6 ? sounds_tag : i == 6 ? delays_tag : i == 8 ? camo_tag : turning_tag);
+            i == _pb_editor_odds ? odds_tag : i == 0 ? presets_tag : i < 4 || i == 7 ? toggles_tag : i < 6 ? sounds_tag : i == 6 ? delays_tag : i == 8 ? camo_tag : turning_tag);
         pb_editor.spinner[i].bounds.x1 = 142;
         pb_editor.spinner[i].list_footer_bounds.x0 = 142;
         pb_editor.spinner[i].list_footer_bounds.x1 = 148;
@@ -284,6 +290,7 @@ static short pb_editor_option_selection(unsigned flags, short row)
     if (row == 5)
         return performance_variant_sound_mode(flags, _performance_option_silent_weapon_ready,
             _performance_option_self_weapon_ready);
+    if (row == _pb_editor_odds) return (flags & PERFORMANCE_SPAWN_FLAGS) / _performance_option_ally_spawns;
     return (flags & pb_editor_option_flags[row - 1]) != 0;
 }
 
@@ -295,6 +302,7 @@ static unsigned pb_editor_option_selection_flags(short row, short selection)
     if (row == 5)
         return performance_variant_sound_flags(selection, _performance_option_silent_weapon_ready,
             _performance_option_self_weapon_ready);
+    if (row == _pb_editor_odds) return selection * _performance_option_ally_spawns;
     return selection ? pb_editor_option_flags[row - 1] : 0;
 }
 

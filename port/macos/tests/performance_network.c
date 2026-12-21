@@ -55,8 +55,8 @@ int main(void)
 
     assert(network_performance_runtime_supported_flags(0,0)==27);
     assert(network_performance_runtime_supported_flags(0,1)==31);
-    assert(network_performance_runtime_supported_flags(1,0)==65531);
-    assert(network_performance_runtime_supported_flags(1,1)==65535);
+    assert(network_performance_runtime_supported_flags(1,0)==262139);
+    assert(network_performance_runtime_supported_flags(1,1)==262143);
     assert(network_performance_capability_for_peer(1023,0,0,0,0,0,0,0,0)==63);
     assert(network_performance_capability_for_peer(1023,1,0,0,0,0,0,0,0)==127);
     assert(network_performance_capability_for_peer(1023,1,1,0,0,0,0,0,0)==255);
@@ -87,7 +87,7 @@ int main(void)
     for (flags=4096; flags<=NETWORK_PERFORMANCE_SUPPORTED_FLAGS; flags++) {
         if (flags & ~NETWORK_PERFORMANCE_SUPPORTED_FLAGS) continue;
         assert(network_performance_host_settings_flags(flags,4095)==0);
-        assert(network_performance_host_settings_flags(flags,16383)==((flags & 16384) ? 0 : flags));
+        assert(network_performance_host_settings_flags(flags,16383)==((flags & (16384 | NETWORK_PERFORMANCE_SPAWN_FLAGS)) ? 0 : flags));
     }
 
     /* Stock v10 retains admission in either direction with every option off;
@@ -148,7 +148,7 @@ int main(void)
      * subset before current capabilities. The earlier v1 decoder has the
      * same packet format but rejects any payload flag outside mask 3. */
     {
-        const unsigned capabilities[] = {3, 7, 31, 63, 127, 255, 511, 1023, 2047, 4095, 16383, 32767, NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES};
+        const unsigned capabilities[] = {3, 7, 31, 63, 127, 255, 511, 1023, 2047, 4095, 16383, 32767, 65535, NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES};
         unsigned prior_host_support = 0, audio_host_support = 0, sound_host_support = 0;
         unsigned delay_host_support = 0, hardcore_host_support = 0, fiesta_host_support = 0, camo_host_support = 0, expanded_host_support = 0, global_host_support = 0, wait_host_support = 0, self_audio_host_support = 0, current_host_support = 0;
         for (index = 0; index < sizeof(capabilities) / sizeof(capabilities[0]); ++index) {
@@ -171,7 +171,7 @@ int main(void)
             sound_host_support == 31 && delay_host_support == 63 &&
             hardcore_host_support == 127 && fiesta_host_support == 255 &&
             camo_host_support == 511 && expanded_host_support == 1023 && global_host_support == 2047 &&
-            wait_host_support == 4095 && self_audio_host_support == 16383 && current_host_support == 65535);
+            wait_host_support == 4095 && self_audio_host_support == 16383 && current_host_support == 262143);
     }
 
     for (kind = NETWORK_PERFORMANCE_CAPABILITY; kind <= NETWORK_PERFORMANCE_SETTINGS; ++kind) {
@@ -230,8 +230,11 @@ int main(void)
                 assert(!legacy_decode(message,255,&decoded));
             } else if (flags <= 32767) {
                 assert(message[12] == 7 && message[15] >= 64 && message[15] <= 127);
-            } else {
+            } else if (flags <= 65535) {
                 assert(kind == NETWORK_PERFORMANCE_CAPABILITY && message[12] == 8 && message[15] >= 128);
+            } else {
+                assert(message[12] == 9 && message[4] == flags >> 16);
+                assert(!network_performance_can_join(flags,65535));
             }
             /* Capability never grants host-setting authority, or vice versa. */
             assert(!network_performance_decode(message, sizeof(message), 3 - kind, &decoded));
@@ -242,7 +245,7 @@ int main(void)
             /* Every fixed header, magic/version, kind and reserved byte is
              * checked; damaged packets leave the caller's flags unchanged. */
             for (index = 0; index < sizeof(message); ++index) {
-                if (index == 13) continue;
+                if (index == 13 || (index == 15 && message[12] == 9 && kind == NETWORK_PERFORMANCE_CAPABILITY)) continue;
                 memcpy(damaged, message, sizeof(message));
                 damaged[index] ^= 0x80;
                 decoded = 99;

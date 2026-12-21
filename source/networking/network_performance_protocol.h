@@ -7,6 +7,8 @@
 #define NETWORK_PERFORMANCE_MESSAGE_SIZE 16
 #define NETWORK_PERFORMANCE_VERSION 7
 #define NETWORK_STATIC_DAMAGE_VERSION 8
+#define NETWORK_PERFORMANCE_SPAWN_VERSION 9
+#define NETWORK_PERFORMANCE_SPAWN_FLAGS 196608u
 #define NETWORK_STATIC_DAMAGE_CAPABILITY 32768u
 #define NETWORK_PERFORMANCE_SELF_AUDIO_VERSION 6
 #define NETWORK_PERFORMANCE_DOWNLOAD_WAIT_VERSION 5
@@ -16,14 +18,14 @@
 #define NETWORK_PERFORMANCE_LEGACY_VERSION 1
 #define NETWORK_PERFORMANCE_CAPABILITY 1
 #define NETWORK_PERFORMANCE_SETTINGS 2
-#define NETWORK_PERFORMANCE_SUPPORTED_FLAGS (12799u | NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG)
+#define NETWORK_PERFORMANCE_SUPPORTED_FLAGS (NETWORK_PERFORMANCE_SPAWN_FLAGS | 12799u | NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG)
 #define NETWORK_PERFORMANCE_EXPANDED_WEAPONS_CAPABILITY 512
 #define NETWORK_PERFORMANCE_GLOBAL_ARSENAL_CAPABILITY 1024
 #define NETWORK_PERFORMANCE_DOWNLOAD_WAIT_CAPABILITY 2048
 #define NETWORK_PERFORMANCE_SELF_MOVEMENT_FLAG 4096
 #define NETWORK_PERFORMANCE_SELF_WEAPON_READY_FLAG 8192
 #define NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS 12288
-#define NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES 65535u
+#define NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES (65535u | NETWORK_PERFORMANCE_SPAWN_FLAGS)
 #define NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG 16384
 #define NETWORK_PERFORMANCE_SILENT_MOVEMENT_FLAG 8
 #define NETWORK_PERFORMANCE_SILENT_WEAPON_READY_FLAG 16
@@ -51,7 +53,7 @@ static inline unsigned network_performance_runtime_supported_flags(
     if (queue_supported) flags |= NETWORK_PERFORMANCE_MATCH_RULE_FLAGS |
         NETWORK_PERFORMANCE_EXPANDED_WEAPONS_CAPABILITY | NETWORK_PERFORMANCE_GLOBAL_ARSENAL_CAPABILITY |
         NETWORK_PERFORMANCE_DOWNLOAD_WAIT_CAPABILITY | NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS;
-    if (!queue_supported) flags &= ~NETWORK_STATIC_DAMAGE_CAPABILITY;
+    if (!queue_supported) flags &= ~(NETWORK_STATIC_DAMAGE_CAPABILITY | NETWORK_PERFORMANCE_SPAWN_FLAGS);
     if (timer_audio_available) flags |= NETWORK_PERFORMANCE_TIMER_AUDIO_FLAG;
     return flags;
 }
@@ -79,7 +81,7 @@ static inline unsigned network_performance_host_settings_flags(
     /* Older hosts retain unknown saved bytes but run the entire extension Off.
      * Require their acknowledgement before applying any new match rule or
      * actor-only audio. The audio controls remain editable during a match. */
-    return (flags & (NETWORK_PERFORMANCE_MATCH_RULE_FLAGS | NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS) &
+    return (flags & (NETWORK_PERFORMANCE_MATCH_RULE_FLAGS | NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS | NETWORK_PERFORMANCE_SPAWN_FLAGS) &
         ~host_supported) ? 0 : flags;
 }
 
@@ -126,7 +128,9 @@ static inline void network_performance_encode(unsigned char *message,
     message[3] = 1;
     message[8] = 'H'; message[9] = 'P'; message[10] = 'F'; message[11] = 'O';
     /* Use the earliest generation able to represent the flags. */
-    message[12] = flags & NETWORK_STATIC_DAMAGE_CAPABILITY ? NETWORK_STATIC_DAMAGE_VERSION :
+    message[4] = (unsigned char)(flags >> 16);
+    message[12] = flags & NETWORK_PERFORMANCE_SPAWN_FLAGS ? NETWORK_PERFORMANCE_SPAWN_VERSION :
+        flags & NETWORK_STATIC_DAMAGE_CAPABILITY ? NETWORK_STATIC_DAMAGE_VERSION :
         flags >= NETWORK_PERFORMANCE_TURN_WITH_AIM_FLAG ? NETWORK_PERFORMANCE_VERSION :
         flags > 4095 ? NETWORK_PERFORMANCE_SELF_AUDIO_VERSION :
         (flags > 2047 ? NETWORK_PERFORMANCE_DOWNLOAD_WAIT_VERSION :
@@ -148,7 +152,9 @@ static inline int network_performance_decode(unsigned char const *message,
         message[2] != NETWORK_PERFORMANCE_MESSAGE_TYPE || message[3] != 1 ||
         message[8] != 'H' || message[9] != 'P' || message[10] != 'F' || message[11] != 'O' ||
         message[14] != kind ||
-        !((message[12] == NETWORK_PERFORMANCE_LEGACY_VERSION && message[15] == 0) ||
+        ((message[12] == NETWORK_PERFORMANCE_SPAWN_VERSION) != (message[4] != 0)) ||
+        !((message[12] == NETWORK_PERFORMANCE_SPAWN_VERSION && message[4] <= 3) ||
+          (message[12] == NETWORK_PERFORMANCE_LEGACY_VERSION && message[15] == 0) ||
           (message[12] == NETWORK_PERFORMANCE_CAMO_VERSION && message[15] == 1) ||
           (message[12] == NETWORK_PERFORMANCE_EXPANDED_WEAPONS_VERSION &&
            kind == NETWORK_PERFORMANCE_CAPABILITY &&
@@ -164,9 +170,9 @@ static inline int network_performance_decode(unsigned char const *message,
           (message[12] == NETWORK_STATIC_DAMAGE_VERSION &&
            kind == NETWORK_PERFORMANCE_CAPABILITY && message[15] >= 128)))
         return 0;
-    for (index = 4; index < 8; ++index)
+    for (index = 5; index < 8; ++index)
         if (message[index] != 0) return 0;
-    decoded = message[13] | ((unsigned)message[15] << 8);
+    decoded = message[13] | ((unsigned)message[15] << 8) | ((unsigned)message[4] << 16);
     if (decoded & ~(kind == NETWORK_PERFORMANCE_CAPABILITY ?
         NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES : NETWORK_PERFORMANCE_SUPPORTED_FLAGS)) return 0;
     if (kind == NETWORK_PERFORMANCE_SETTINGS &&

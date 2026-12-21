@@ -144,6 +144,7 @@ struct game_options;
 #include "game/cheats.h"
 #include "game/game_allegiance.h"
 #include "game/game_engine.h"
+#include "game/spawn_predictions.h"
 #include "game/player_queues_new.h"
 #include "game/player_rumble.h"
 #include "game/players.h"
@@ -357,6 +358,9 @@ void game_tick(
 	recorded_animations_update();
 	objects_update();
 	players_update_after_game();
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	spawn_predictions_update(performance_options_get_flags());
+#endif
 	hud_update();
 	player_effect_update();
 
@@ -855,6 +859,7 @@ void game_dispose_from_old_map(
 	void)
 {
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	spawn_predictions_clear();
 	performance_options_dispose_from_old_map();
 #endif
 	rasterizer_dispose_from_old_map();

@@ -839,7 +839,7 @@ player is asked for as it joins) */
 static unsigned long network_game_server_client_machine_join_times[MAXIMUM_NETWORK_MACHINE_COUNT];
 
 /* A capability is attached to a connection slot, never a player or address. */
-static word network_game_server_performance_capabilities[MAXIMUM_NETWORK_MACHINE_COUNT];
+static unsigned network_game_server_performance_capabilities[MAXIMUM_NETWORK_MACHINE_COUNT];
 void platform_show_message(char const *title, char const *message);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 static struct native_map_cache_selection network_game_server_cache_selection;
@@ -925,7 +925,7 @@ void network_game_server_performance_capability(
 {
 	if (machine && VALID_INDEX(machine->machine_index, MAXIMUM_NETWORK_MACHINE_COUNT))
 		network_game_server_performance_capabilities[machine->machine_index] =
-			(word)(flags & NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES);
+			flags & NETWORK_PERFORMANCE_SUPPORTED_CAPABILITIES;
 }
 
 boolean network_game_server_static_damage_supported(long machine_index)
@@ -988,7 +988,7 @@ static boolean network_game_server_performance_peers_support(
 	long index;
 
 #ifndef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	if (flags & (PERFORMANCE_MATCH_RULE_FLAGS | NETWORK_PERFORMANCE_EXPANDED_WEAPONS_CAPABILITY |
+	if (flags & (PERFORMANCE_SPAWN_FLAGS | PERFORMANCE_MATCH_RULE_FLAGS | NETWORK_PERFORMANCE_EXPANDED_WEAPONS_CAPABILITY |
 		NETWORK_PERFORMANCE_GLOBAL_ARSENAL_CAPABILITY | NETWORK_PERFORMANCE_SELF_AUDIO_FLAGS))
 	{
 		platform_show_message("Halo: match rules unavailable",
@@ -1015,6 +1015,12 @@ static boolean network_game_server_performance_peers_support(
 			!network_game_server_client_machine_is_local(server, machine) &&
 			!network_game_server_performance_supported(machine, flags))
 		{
+			if (!network_game_server_performance_supported(machine, flags & PERFORMANCE_SPAWN_FLAGS))
+			{
+				platform_show_message("Halo: Spawn Odds unavailable",
+					"Everyone needs a build with Spawn Odds. Turn it off or update the other machines.");
+				return FALSE;
+			}
 			if ((flags & _performance_option_turn_with_aim) &&
 				!network_game_server_performance_supported(machine, _performance_option_turn_with_aim))
 			{

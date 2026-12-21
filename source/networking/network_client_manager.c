@@ -3219,6 +3219,11 @@ static boolean network_game_client_idle_joining(
 					supported & 32767);
 				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))
 					return FALSE;
+				/* Preserve the last generation understood by static-damage hosts. */
+				network_performance_encode((byte *)capability, NETWORK_PERFORMANCE_CAPABILITY,
+					supported & 65535);
+				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))
+					return FALSE;
 				network_performance_encode((byte *)capability, NETWORK_PERFORMANCE_CAPABILITY,
 					supported);
 				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))

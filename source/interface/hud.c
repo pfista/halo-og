@@ -84,6 +84,7 @@ symbols in this file:
 #include "game/game_engine.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
+#include "game/spawn_predictions.h"
 #endif
 #include "game/game_globals.h"
 #include "game/players.h"
@@ -1160,6 +1161,10 @@ void hud_draw_screen(
 				hud_play_unit_sounds(player, hud_scripted_globals->show_hud);
 				hud_render_unit_interface(player);
 				hud_render_nav_points(render.local_player_index);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				if (!cinematic_in_progress() && !game_engine_showing_postgame())
+					hud_render_spawn_predictions(render.local_player_index);
+#endif
 				hud_render_damage_indicators(render.local_player_index);
 			}
 			else

@@ -150,7 +150,8 @@ raw lowercase forms; `(pb ...)` is not supported.
 | `pb` or `pb help` | Status and usage |
 | `pb status` | Status only |
 | `pb timer on` / `off` / `toggle` | Show or hide elapsed match timer |
-| `pb markers on` / `off` / `toggle` | Show or hide supported map item spawn markers |
+| `pb markers on` / `off` / `toggle` | Show or hide player spawn markers |
+| `pb odds off` / `allies` / `enemies` / `both` | Show team-colored respawn odds in solo or 2v2 Team Slayer practice |
 | `pb audio on` / `off` / `toggle` | Enable or disable timer audio |
 | `pb movement normal` / `self` / `silent` / `toggle` | Normal, Just Me, or suppressed movement sounds; toggle cycles through those modes |
 | `pb weapons normal` / `self` / `silent` / `toggle` | Normal, Just Me, or suppressed weapon-ready sounds; toggle cycles through those modes |
@@ -182,8 +183,11 @@ you want enabled; omitted bits are cleared:
 | 256 | Stronger Camo |
 | 4096 | Just Me movement sounds |
 | 8192 | Just Me weapon-ready sounds |
+| 16384 | Follow Aim |
+| 65536 | Allied spawn odds |
+| 131072 | Enemy spawn odds |
 
-The allowed bitmask is **12799**. Choose one sound mode per role: combining
+The allowed bitmask is **225791**. Choose one sound mode per role: combining
 Silent movement (8) with Just Me movement (4096), or Silent weapon-ready sounds
 (16) with Just Me weapon-ready sounds (8192), is rejected. Bits absent from the
 table are also rejected.

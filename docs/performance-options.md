@@ -244,6 +244,35 @@ the same event policy; absent recordings remain absent. Offline event-policy
 tests cover all three modes, ownership propagation and listener filtering.
 Interactive gameplay and listening validation remain pending.
 
+## Spawn Odds
+
+Host Team Slayer alone or with two players on each team. Choose **Performance
+Options → Spawn Odds** in Pause, then **Apply**, or save the choice in the
+game type's Performance menu. Off is the default. Selecting any preset resets
+it to Off. Team Slayer Pro remains locked.
+
+- **Allies** shows where your teammate would spawn now. Solo practice assumes
+  a teammate is waiting to respawn. **Nearby** totals the chance of a start
+  within 60 feet of you, including starts outside the top three.
+- **Enemies** shows the opposing team's next spawn in 2v2. With both opponents
+  alive, each is equally likely to be the hypothetical casualty. Once either
+  dies, only the surviving players influence the forecast.
+- **Both** shows each side in its team color. The forecasts each assume that
+  side spawns next. A first respawn changes the second player's odds.
+
+Move around to see the effect. At 10 feet a start gets the strongest
+teammate bonus. Standing directly on it blocks it. Enemies within 20 feet
+block a start and the penalty fades out by 50 feet. Height counts even
+through floors. A vehicle on a start can rule it out.
+
+Each living player's HUD shows up to three likely starts per side, with
+rounded percentages. Overlapping labels and ties extending beyond the third
+place are suppressed. A uniform spread can leave no favored arrow. The
+calculation uses each machine's latest positions, so latency and movement
+can change the outcome. It never rolls the game's random seed. Since even
+ally odds can reveal an enemy blocking a spawn through a wall, use this
+host-controlled aid for practice. Static Spawn Markers are independent.
+
 ## Spawn markers and supported maps
 
 The original scenery-marker audits and runtime checks cover these converted
@@ -305,9 +334,9 @@ existing game types need no conversion. Earlier builds reject version 2
 as all options off; host capability confirmation prevents newer clients
 from applying an unsupported saved camo rule.
 
-Version 3 stores Just Me sounds and Follow Aim. In `pad4`, bit `4` implies camo flag
+Version 3 stores Just Me sounds, Follow Aim and Spawn Odds. In `pad4`, bit `4` implies camo flag
 `256`, bit `8` implies Just Me movement flag `4096`, and bit `16` implies Just Me
-weapon flag `8192`. Bit `32` encodes Follow Aim (flag `16384`). The low two bits are `3`. The low sound flags retain their
+weapon flag `8192`. Bit `32` encodes Follow Aim (flag `16384`). Bits `64` and `128` encode allied and enemy spawn odds. The low two bits are `3`. The low sound flags retain their
 Silent meaning. Selecting both Silent and Just Me for the same category is
 invalid. Existing version-1/2 saves keep their exact bytes and choices. Earlier
 builds reject version 3 as all options off, so Just Me requires acknowledged
@@ -325,7 +354,9 @@ join request: the original timer/marker mask, the timer-audio generation, the
 sound-rule generation (mask 31), input-delay generation (mask 63), then the
 precision generation (mask 127), Fiesta generation (mask 255), and camo
 generation (mask 511), followed by expanded weapons, arsenal, download wait,
-the Just Me sound generation (mask 16383), and Follow Aim (mask 32767). Earlier hosts retain the newest subset they
+the Just Me sound generation (mask 16383), Follow Aim (mask 32767), static damage (65535) and Spawn Odds (262143).
+The version 9 control uses byte 4 for the two high bits, keeping the 16-byte
+frame size. Enabled odds require support from every peer. Earlier hosts retain the newest subset they
 understand. An unextended v11 host ignores those unknown data messages.
 The updated host keeps capabilities per connection slot and clears them when
 the slot is removed or reused.
@@ -379,6 +410,7 @@ Spread, Fiesta, Camo and Player Turning rules. Select the complete Pro rules bef
 Those accept `on`, `off` or `toggle`. Use `pb movement self` or
 `pb weapons normal` for sound rules; these accept `normal`, `self` (Just Me),
 `silent` or `toggle`. Sound toggles cycle Normal, Just Me, Silent.
+Use `pb odds off`, `allies`, `enemies` or `both` for spawn predictions.
 Tab completion is available. Host authority
 and peer capability checks are identical to the pause menu. These are session
 changes; save a game type in Edit Gametypes for future matches.
@@ -386,8 +418,8 @@ changes; save a game type in Edit Gametypes for future matches.
 The diagnostic `performance_options [flags]` is available, with flags timer `1`,
 markers `2`, audio `4`, silent movement `8`, silent weapons `16` and input delay
 `32`, precision spread `64`, Fiesta `128`, stronger camo `256`, Just Me movement
-`4096`, Just Me weapons `8192`, and Follow Aim `16384`. Unknown or conflicting sound-mode bits are
-refused; the complete valid-bit mask is `29183`.
+`4096`, Just Me weapons `8192`, Follow Aim `16384`, allied odds `65536` and enemy odds `131072`. Unknown or conflicting sound-mode bits are
+refused; the complete valid-bit mask is `225791`.
 A request to change a match rule during play is refused. Status also
 reports per-map sound provenance, muted dispatch counts, timer cue preferences
 and successful cue dispatch counts; these are diagnostic
