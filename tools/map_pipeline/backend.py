@@ -66,6 +66,21 @@ class ApprovedInvader(legacy.Invader):
         self.stage = "toolchain"
         self.commands: list[dict] = []
 
+    def read_fields(self, tags, tag, fields):
+        """Read scalar fields in order without spawning one edit process per value."""
+        result = {}
+        # Bound command length on Windows. A blank first or last result is
+        # stripped by run(), so fall back instead of shifting the other fields.
+        for start in range(0, len(fields), 96):
+            group = fields[start:start + 96]
+            args = [arg for field in group for arg in ("-G", field)]
+            lines = self.run("edit", "-t", tags, *args, tag).splitlines()
+            if len(lines) == len(group):
+                result.update((field, line.strip()) for field, line in zip(group, lines))
+            else:
+                result.update((field, self.get(tags, tag, field)) for field in group)
+        return result
+
     def run(self, tool, *args):
         if legacy.digest(self.tool_paths[tool]) != self.provenance[tool]:
             raise ConversionError("toolchain_invalid", "toolchain",

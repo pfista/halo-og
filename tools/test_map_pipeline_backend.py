@@ -839,6 +839,18 @@ class ApprovedToolTests(unittest.TestCase):
         tool.stage = "compile"
         return tool
 
+    def test_scalar_reads_preserve_order_and_do_not_shift_empty_results(self):
+        tool = self.tool()
+        result = subprocess.CompletedProcess([], 0, "8\n3\n", "")
+        with patch.object(backend.subprocess, "run", return_value=result) as run:
+            values = tool.read_fields(self.root, "fixture.scenario", ["z", "a"])
+        self.assertEqual(values, {"z": "8", "a": "3"})
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][-5:], ["-G", "z", "-G", "a", "fixture.scenario"])
+        outputs = [subprocess.CompletedProcess([], 0, text, "") for text in ("\n3\n", "\n", "3\n")]
+        with patch.object(backend.subprocess, "run", side_effect=outputs):
+            self.assertEqual(tool.read_fields(self.root, "fixture.scenario", ["z", "a"]), {"z": "", "a": "3"})
+
     def test_exe_names_are_verified_and_used(self):
         tool = self.tool(suffix=".exe")
         result = subprocess.CompletedProcess(["invader-build.exe"], 0, "compiled", "")

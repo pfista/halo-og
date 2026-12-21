@@ -79,16 +79,22 @@ def _numbers(value):
 
 
 def _verify_fields(tool, root, name, rules, key):
-    for rule in rules:
-        expected = rule[key]
-        leaf = rule["field"].rsplit(".", 1)[-1]
+    def path(field):
+        leaf = field.rsplit(".", 1)[-1]
         if leaf in {"flags", "scaling_flags"} or leaf.endswith("_scaling_flags"):
-            # Invader edit exposes named bits, rather than a bitfield integer.
-            # The source-bound helper independently compares every other bit.
-            actual = _numbers(tool.get(root, name, rule["field"] + ".use_high_res_scale"))
+            return field + ".use_high_res_scale"
+        return field
+
+    fields = [path(rule["field"]) for rule in rules]
+    values = (tool.read_fields(root, name, fields) if hasattr(tool, "read_fields") else
+              {field: tool.get(root, name, field) for field in fields})
+    for field, rule in zip(fields, rules):
+        expected = rule[key]
+        if field != rule["field"]:
+            # Invader exposes the named high-resolution bit. The source-bound
+            # helper independently checks that the rest stay unchanged.
             expected = [int(expected[0]) >> 2 & 1]
-        else:
-            actual = _numbers(tool.get(root, name, rule["field"]))
+        actual = _numbers(values[field])
         if len(actual) != len(expected) or any(not math.isfinite(a) or not math.isclose(a, b, rel_tol=1e-5, abs_tol=1e-5)
                                               for a, b in zip(actual, expected)):
             raise ValueError("HUD field differs from its audited " + key + " value: " + name + " " + rule["field"])

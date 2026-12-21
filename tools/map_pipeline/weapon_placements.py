@@ -86,6 +86,12 @@ def _count(tool, root, name, field, maximum=4096):
     return count
 
 
+def _fields(tool, root, name, paths):
+    if hasattr(tool, "read_fields"):
+        return tool.read_fields(root, name, paths)
+    return {path: tool.get(root, name, path) for path in paths}
+
+
 def _placements(tool, roots, scenario):
     root, _ = _winner(roots, scenario)
     records, collections = [], {}
@@ -94,31 +100,37 @@ def _placements(tool, roots, scenario):
             return
         collection_root, _ = _winner(roots, ref)
         entries = []
-        for permutation in range(_count(tool, collection_root, ref, "permutations", 32)):
-            weight_text = tool.get(collection_root, ref, f"permutations[{permutation}].weight")
+        count = _count(tool, collection_root, ref, "permutations", 32)
+        values = _fields(tool, collection_root, ref, ["default_spawn_time"] +
+                         [f"permutations[{i}].{key}" for i in range(count) for key in ("weight", "item")])
+        for permutation in range(count):
+            weight_text = values[f"permutations[{permutation}].weight"]
             try:
                 weight = float(weight_text)
             except (ValueError, TypeError):
                 weight = float("nan")
             if not math.isfinite(weight) or not 0 <= weight <= 32768:
                 _fail("Item permutation weight is invalid", tag=ref, field=f"permutations[{permutation}].weight", value=weight_text)
-            item = tool.get(collection_root, ref, f"permutations[{permutation}].item").replace("\\", "/").strip()
+            item = values[f"permutations[{permutation}].item"].replace("\\", "/").strip()
             item = None if item in {"", ".weapon", ".equipment", ".garbage", ".item"} else _name(item)
             if int(weight) > 0 and not item:
                 _fail("An active item permutation has no item reference", tag=ref, field=f"permutations[{permutation}].item")
             if item:
                 _winner(roots, item)
             entries.append({"index": permutation, "item": item, "weight": weight})
-        collections[ref] = {"default_spawn_time": tool.get(collection_root, ref, "default_spawn_time"), "permutations": entries}
+        collections[ref] = {"default_spawn_time": values["default_spawn_time"], "permutations": entries}
 
     for kind, fields_to_read, collection_fields in (
             ("netgame_equipment", NET_FIELDS, ("item_collection",)),
             ("starting_equipment", START_FIELDS, tuple(f"item_collection_{slot}" for slot in range(1, 7)))):
-        for index in range(_count(tool, root, scenario, kind)):
+        count = _count(tool, root, scenario, kind)
+        values = _fields(tool, root, scenario, [f"{kind}[{i}].{field}" for i in range(count)
+                                               for field in (*fields_to_read, *collection_fields)])
+        for index in range(count):
             prefix = f"{kind}[{index}]"
-            fields = {field: tool.get(root, scenario, f"{prefix}.{field}") for field in fields_to_read}
+            fields = {field: values[f"{prefix}.{field}"] for field in fields_to_read}
             for field in collection_fields:
-                ref = tool.get(root, scenario, f"{prefix}.{field}").replace("\\", "/").strip()
+                ref = values[f"{prefix}.{field}"].replace("\\", "/").strip()
                 ref = None if ref in {"", ".item_collection"} else _name(ref)
                 if ref and not ref.endswith(".item_collection"):
                     _fail("Authored equipment has a non-collection reference", tag=scenario, field=f"{prefix}.{field}")
