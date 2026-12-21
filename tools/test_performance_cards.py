@@ -99,7 +99,8 @@ static void check_cards(void) {
         assert(equal(labels[2].parameters.text_box.text,descriptions[index]));
         ustrncpy(expected,descriptions[index],256);
         if(flags) {
-            const wchar_t *status=flags==PERFORMANCE_PRO_FLAGS ? L"\r\nPerformance: Pro" : flags&256 ? L"\r\nCamo: Stronger" : flags&128 ? (flags&64 ? L"\r\nFiesta / Precision: On":L"\r\nStarting Equipment: Fiesta") : flags&64 ? L"\r\nPrecision Spread: On":L"\r\nPerformance options active";
+            /* Follow Aim is independent of Pro. Spawn Odds selects Custom. */
+            const wchar_t *status=(flags & ~_performance_option_turn_with_aim)==PERFORMANCE_PRO_FLAGS ? L"\r\nPerformance: Pro" : flags&256 ? L"\r\nCamo: Stronger" : flags&128 ? (flags&64 ? L"\r\nFiesta / Precision: On":L"\r\nStarting Equipment: Fiesta") : flags&64 ? L"\r\nPrecision Spread: On":L"\r\nPerformance options active";
             if((flags&128) && !(flags&256) && weapon_set==GAME_WEAPON_SET_ALL)
                 status=flags&64 ? L"\r\nPfiesta/Precision: On":L"\r\nEquipment: Pfiesta";
             ustrncpy(expected+ustrlen(expected),status,ustrlen(status)+1);

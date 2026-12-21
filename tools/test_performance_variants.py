@@ -173,7 +173,7 @@ static void format_and_default(void) {
         _performance_option_timer_audio == 4 && _performance_option_silent_movement == 8 &&
         _performance_option_silent_weapon_ready == 16 && _performance_option_input_delay == 32 && _performance_option_hardcore == 64 && _performance_option_fiesta == 128 && _performance_option_hardcore_camo == 256 &&
         _performance_option_turn_with_aim == 16384 && PERFORMANCE_MATCH_RULE_FLAGS == (480 | 16384) &&
-        PERFORMANCE_PRACTICE_FLAGS == 7 && PERFORMANCE_OPTIONS_MASK == (12799 | 16384) &&
+        PERFORMANCE_PRACTICE_FLAGS == 7 && PERFORMANCE_OPTIONS_MASK == (12799 | 16384 | 196608) &&
         _performance_option_self_movement == 4096 && _performance_option_self_weapon_ready == 8192 &&
         PERFORMANCE_INPUT_DELAY_MILLISECONDS == 33);
     assert(performance_variant_get_flags(NULL) == 0);
@@ -381,7 +381,14 @@ static void self_sound_modes(void) {
             assert(variant.human_readable_game_description[0] == 'S');
         }
     }
-    const unsigned malformed[] = {4096u|8u,8192u|16u,512u,1024u,2048u,32768u};
+    for (unsigned mode = 1; mode <= 3; mode++) {
+        unsigned flags = (mode << 16) | 7 | 16384 | 4096;
+        performance_variant_set_flags(&variant, flags);
+        assert(performance_variant_get_flags(&variant) == flags);
+        assert(variant.universal_variant.pad4 == ((mode << 6) | 43));
+        assert(performance_variant_preset(flags) == 3);
+    }
+    const unsigned malformed[] = {262144u,4096u|8u,8192u|16u,512u,1024u,2048u,32768u};
     for (unsigned i = 0; i < NUMBEROF(malformed); i++) {
         assert(!performance_variant_flags_valid(malformed[i]));
         performance_variant_set_flags(&variant, malformed[i]);

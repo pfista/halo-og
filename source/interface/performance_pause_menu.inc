@@ -16,11 +16,11 @@ enum
 	_pp_entry_1p, _pp_entry_2p, _pp_entry_4p,
 	_pp_settings_1p, _pp_settings_2p, _pp_settings_4p,
 	_pp_options_1p, _pp_options_2p, _pp_options_4p,
-	_pp_column, _pp_preset, _pp_timer, _pp_markers, _pp_audio, _pp_movement, _pp_weapon,
+	_pp_column, _pp_preset, _pp_timer, _pp_markers, _pp_audio, _pp_movement, _pp_weapon, _pp_odds,
 	_pp_apply, _pp_title, _pp_footer,
 	/* The same controls in split screen's smaller rows. Help has no room there. */
 	_pp_split_column, _pp_split_preset, _pp_split_timer, _pp_split_markers, _pp_split_audio,
-	_pp_split_movement, _pp_split_weapon, _pp_split_apply, _pp_split_title,
+	_pp_split_movement, _pp_split_weapon, _pp_split_odds, _pp_split_apply, _pp_split_title,
 	_pp_widget_count
 };
 enum { PERFORMANCE_PAUSE_SPLIT = _pp_split_column - _pp_column, PERFORMANCE_PAUSE_ROWS = _pp_apply - _pp_preset + 1 };
@@ -41,11 +41,11 @@ static char const *const performance_pause_names[_pp_widget_count] =
 	"ui\\performance\\pause_options_1p", "ui\\performance\\pause_options_2p", "ui\\performance\\pause_options_4p",
 	"ui\\performance\\pause_column", "ui\\performance\\pause_preset",
 	"ui\\performance\\pause_timer", "ui\\performance\\pause_markers", "ui\\performance\\pause_audio",
-	"ui\\performance\\pause_movement", "ui\\performance\\pause_weapon",
+	"ui\\performance\\pause_movement", "ui\\performance\\pause_weapon", "ui\\performance\\pause_odds",
 	"ui\\performance\\pause_apply", "ui\\performance\\pause_title", "ui\\performance\\pause_footer",
 	"ui\\performance\\split_column", "ui\\performance\\split_preset",
 	"ui\\performance\\split_timer", "ui\\performance\\split_markers", "ui\\performance\\split_audio",
-	"ui\\performance\\split_movement", "ui\\performance\\split_weapon",
+	"ui\\performance\\split_movement", "ui\\performance\\split_weapon", "ui\\performance\\split_odds",
 	"ui\\performance\\split_apply", "ui\\performance\\split_title",
 };
 
@@ -75,22 +75,25 @@ static wchar_t performance_pause_text[][64] =
 	L"A voice in your helmet.\r\nLocal volume and cues: Audio.",
 	L"Pro rules are set before play.\r\nHere, change timer and sounds.",
 	L"Team Slayer Pro is locked.\r\nUse another game type to edit.",
+	L"Spawn Odds\t< Off >", L"Spawn Odds\t< Allies >",
+	L"Spawn Odds\t< Enemies >", L"Spawn Odds\t< Both >",
+	L"Solo or 2v2 Team Slayer.\r\nSee likely spawns through walls.",
 };
 enum
 {
 	_pp_help_movement = 23, _pp_help_weapon = 26, _pp_help_markers = 29,
-	_pp_help_audio, _pp_help_preset, _pp_help_locked,
+	_pp_help_audio, _pp_help_preset, _pp_help_locked, _pp_odds_start, _pp_help_odds = _pp_odds_start + 4,
 };
 static struct string_list_entry performance_pause_strings[NUMBEROF(performance_pause_text)];
-static struct string_list performance_pause_string_lists[7];
-static char const *const performance_pause_string_names[7] =
+static struct string_list performance_pause_string_lists[8];
+static char const *const performance_pause_string_names[8] =
 {
 	"ui\\performance\\pause_labels", "ui\\performance\\pause_presets",
 	"ui\\performance\\pause_timer_values", "ui\\performance\\pause_marker_values",
 	"ui\\performance\\pause_audio_values",
-	"ui\\performance\\pause_movement_values", "ui\\performance\\pause_weapon_values",
+	"ui\\performance\\pause_movement_values", "ui\\performance\\pause_weapon_values", "ui\\performance\\pause_odds_values",
 };
-static long performance_pause_string_tags[7];
+static long performance_pause_string_tags[8];
 static struct ui_widget_definition performance_pause_definitions[_pp_widget_count];
 static long performance_pause_tags[_pp_widget_count];
 static struct ui_widget_child_reference performance_pause_children[3][3];
@@ -163,8 +166,8 @@ static void performance_pause_clear_definition(struct ui_widget_definition *defi
 static boolean performance_pause_build(void)
 {
 	long legend_tag, index, layout, split;
-	static short const string_starts[7] = {0, 5, 9, 11, 14, 17, 20};
-	static short const string_counts[7] = {NUMBEROF(performance_pause_text), 4, 2, 2, 2, 3, 3};
+	static short const string_starts[8] = {0, 5, 9, 11, 14, 17, 20, _pp_odds_start};
+	static short const string_counts[8] = {NUMBEROF(performance_pause_text), 4, 2, 2, 2, 3, 3, 4};
 
 	/* Runtime registrations are invalidated at every scenario unload. A tag
 	 * name lookup avoids dereferencing stale map definitions after a reload. */
@@ -185,7 +188,7 @@ static boolean performance_pause_build(void)
 		performance_pause_strings[index].string.size =
 			(ustrlen(performance_pause_text[index]) + 1) * sizeof(wchar_t);
 	}
-	for (index = 0; index < 7; index++)
+	for (index = 0; index < (long)NUMBEROF(string_starts); index++)
 	{
 		performance_pause_block(&performance_pause_string_lists[index].strings,
 			string_counts[index], &performance_pause_strings[string_starts[index]]);
@@ -330,7 +333,7 @@ static boolean performance_pause_build(void)
 			performance_pause_child(&performance_pause_column_children[split][index - _pp_preset],
 				performance_pause_tags[index + controls], 0,
 				native_pause_row_y(style_index, (short)(index - _pp_preset), PERFORMANCE_PAUSE_ROWS, TRUE));
-			if (index <= _pp_weapon)
+			if (index < _pp_apply)
 			{
 				definition->type = _ui_widget_type_spinner_list;
 				native_pause_setting_definition(definition, style_index);
@@ -385,7 +388,7 @@ static boolean performance_pause_is_spinner(struct widget_instance *widget)
 {
 	short index;
 	if (!performance_pause_ready || !widget || widget->definition_tag_index == NONE) return FALSE;
-	for (index = _pp_preset; index <= _pp_weapon; index++)
+	for (index = _pp_preset; index < _pp_apply; index++)
 		if (widget->definition_tag_index == performance_pause_tags[index] ||
 			widget->definition_tag_index == performance_pause_tags[index + PERFORMANCE_PAUSE_SPLIT]) return TRUE;
 	return FALSE;
@@ -426,7 +429,7 @@ static struct performance_pause_draft *performance_pause_draft_for(struct widget
 static void performance_pause_update(struct widget_instance *widget)
 {
 	struct performance_pause_draft *draft = performance_pause_draft_for(widget);
-	struct widget_instance *preset, *timer, *markers, *audio, *movement, *weapon, *apply, *footer, *focus;
+	struct widget_instance *preset, *timer, *markers, *audio, *movement, *weapon, *odds, *apply, *footer, *focus;
 	boolean locked = playlist_profile_variant_is_locked(game_engine_get_variant());
 	boolean editable = global_network_game_server_get() != NULL && !locked;
 	unsigned flags;
@@ -439,9 +442,10 @@ static void performance_pause_update(struct widget_instance *widget)
 	audio = performance_pause_control(widget, _pp_audio);
 	movement = performance_pause_control(widget, _pp_movement);
 	weapon = performance_pause_control(widget, _pp_weapon);
+	odds = performance_pause_control(widget, _pp_odds);
 	apply = performance_pause_control(widget, _pp_apply);
 	footer = performance_pause_control(widget, _pp_footer);
-	if (!preset || !timer || !markers || !audio || !movement || !weapon || !apply)
+	if (!preset || !timer || !markers || !audio || !movement || !odds || !weapon || !apply)
 		return;
 	if (!editable)
 	{
@@ -468,6 +472,7 @@ static void performance_pause_update(struct widget_instance *widget)
 	{
 		/* Pregame match rules have no pause controls and cannot be changed here. */
 		flags = (draft->flags & PERFORMANCE_MATCH_RULE_FLAGS) |
+			(odds->parameters.list.selected_index * _performance_option_ally_spawns) |
 			(timer->parameters.list.selected_index ? _performance_option_match_timer : 0) |
 			(markers->parameters.list.selected_index ? _performance_option_spawn_markers : 0) |
 			(audio->parameters.list.selected_index ? _performance_option_timer_audio : 0) |
@@ -483,19 +488,21 @@ static void performance_pause_update(struct widget_instance *widget)
 	}
 	preset->parameters.list.selected_index = draft->preset;
 	timer->parameters.list.selected_index = (draft->flags & _performance_option_match_timer) != 0;
+	odds->parameters.list.selected_index = (draft->flags & PERFORMANCE_SPAWN_FLAGS) / _performance_option_ally_spawns;
 	markers->parameters.list.selected_index = (draft->flags & _performance_option_spawn_markers) != 0;
 	audio->parameters.list.selected_index = (draft->flags & _performance_option_timer_audio) != 0;
 	movement->parameters.list.selected_index = performance_variant_sound_mode(draft->flags,
 		_performance_option_silent_movement, _performance_option_self_movement);
 	weapon->parameters.list.selected_index = performance_variant_sound_mode(draft->flags,
 		_performance_option_silent_weapon_ready, _performance_option_self_weapon_ready);
-	preset->disabled = timer->disabled = markers->disabled = audio->disabled = movement->disabled = weapon->disabled = !editable;
+	preset->disabled = timer->disabled = markers->disabled = audio->disabled = movement->disabled = weapon->disabled = odds->disabled = !editable;
 	apply->parameters.text_box.string_list_index = editable ? 1 : 2;
 	if (footer) footer->parameters.text_box.string_list_index = locked ? _pp_help_locked : editable ? 3 : 4;
 	if (footer && editable)
 		for (focus = widget; focus; focus = focus->focused_child)
 		{
 			if (focus == preset) footer->parameters.text_box.string_list_index = _pp_help_preset;
+			if (focus == odds) footer->parameters.text_box.string_list_index = _pp_help_odds;
 			if (focus == markers) footer->parameters.text_box.string_list_index = _pp_help_markers;
 			if (focus == audio) footer->parameters.text_box.string_list_index = _pp_help_audio;
 			if (focus == movement) footer->parameters.text_box.string_list_index =
@@ -518,7 +525,8 @@ static boolean performance_pause_event(struct widget_instance *widget, short fun
 		struct widget_instance *audio = performance_pause_control(widget, _pp_audio);
 		struct widget_instance *movement = performance_pause_control(widget, _pp_movement);
 		struct widget_instance *weapon = performance_pause_control(widget, _pp_weapon);
-		if (!preset || !timer || !markers || !audio || !movement || !weapon)
+		struct widget_instance *odds = performance_pause_control(widget, _pp_odds);
+		if (!preset || !timer || !markers || !audio || !movement || !odds || !weapon)
 		{
 			draft->root = NULL;
 			return FALSE;
@@ -530,6 +538,7 @@ static boolean performance_pause_event(struct widget_instance *widget, short fun
 		 * default zero selection as an edit of the host's current settings. */
 		preset->parameters.list.selected_index = draft->preset;
 		timer->parameters.list.selected_index = (draft->flags & _performance_option_match_timer) != 0;
+		odds->parameters.list.selected_index = (draft->flags & PERFORMANCE_SPAWN_FLAGS) / _performance_option_ally_spawns;
 		markers->parameters.list.selected_index = (draft->flags & _performance_option_spawn_markers) != 0;
 		audio->parameters.list.selected_index = (draft->flags & _performance_option_timer_audio) != 0;
 		movement->parameters.list.selected_index = performance_variant_sound_mode(draft->flags,

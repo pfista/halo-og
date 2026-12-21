@@ -571,6 +571,7 @@ symbols in this file:
 #include "physics/collision_features.h"
 #include "player_rumble.h"
 #include "players.h"
+#include "spawn_ratings.h"
 #include "players_runtime.h"
 #include "rasterizer/rasterizer.h"
 #include "rasterizer/rasterizer_console_vars.h"
@@ -2572,7 +2573,6 @@ static boolean goal_matches_player(
 }
 
 static boolean nearby_vehicle(
-	long player_index,
 	struct player_starting_location const *starting_location)
 {
 	struct location location;
@@ -2580,7 +2580,6 @@ static boolean nearby_vehicle(
 	short object_count;
 	short object_index;
 
-	player_get(player_index);
 	scenario_location_from_point(&location, &starting_location->position);
 	object_count = objects_in_sphere(
 		0,
@@ -2622,6 +2621,10 @@ static boolean nearby_vehicle(
 	return FALSE;
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "spawn_predictions.inc"
+#endif
+
 static real game_engine_get_friendly_bonus(
 	long player_index,
 	real_point3d const *position)
@@ -2643,21 +2646,13 @@ static real game_engine_get_friendly_bonus(
 
 			object_get_origin(other_player->unit_index, &origin);
 			distance = distance3d(&origin, position);
-			if (distance >= 1.0f && distance <= 6.0f)
-			{
-				rating += (real)pow(
-					(double)(1.0f - (distance - 1.0f) * 0.2f),
-					(double)0.6f);
-			}
+			rating = spawn_add_friendly(rating, distance);
 		}
 
 		other_player = (struct player_datum *)data_iterator_next(&iterator);
 	}
 
-	if (rating > 3.0f)
-		rating = 3.0f;
-
-	return rating * 3.0f + 1.0f;
+	return spawn_friendly_multiplier(rating);
 }
 
 static real default_starting_location_rate_function(
@@ -6404,23 +6399,8 @@ real game_engine_get_distance_rating_for_spawn(
 			object_get_origin(other_player->unit_index, &origin);
 			distance = distance3d(&origin, position);
 
-			if (!has_teams ||
-				other_player->team_index!=player->team_index ||
-				!(distance>0.25f))
-			{
-				if (distance<0.25f)
-					rating = 0.0f;
-				else if (distance<1.0f)
-					rating *= 0.1f;
-
-				if (other_player->team_index!=player->team_index)
-				{
-					if (distance<2.0f)
-						rating = 0.0f;
-					else if (!(distance>5.0f))
-						rating = (distance-2.0f)*rating*0.33333334f;
-				}
-			}
+			rating = spawn_distance_rating(rating, distance, has_teams,
+				other_player->team_index != player->team_index);
 		}
 
 		other_player = (struct player_datum *)data_iterator_next(&iterator);
@@ -6437,7 +6417,7 @@ real game_engine_get_starting_location_rating(
 	if (!match_game_type(game_engine_get_type(), 4, starting_location->game_types))
 		return 0.0f;
 
-	if (nearby_vehicle(player_index, starting_location))
+	if (nearby_vehicle(starting_location))
 		return 0.0f;
 
 	return default_starting_location_rate_function(player_index, starting_location);

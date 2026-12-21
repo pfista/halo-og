@@ -195,8 +195,8 @@ static void shapes_and_preservation(void) {
     assert(ui_widget_definition_get(pb_editor.list_children[5].widget_tag.index)==&pb_editor.entry);
     assert(!wcscmp(string_at(&pb_editor.entry,0),L"PERFORMANCE"));
     assert(!memcmp(&pb_editor.entry.text_font,&stock.defs[ENTRY_TAG].text_font,sizeof(struct tag_reference)));
-    assert(unicode_string_list_definition_get(pb_editor.heading.text_label_string_list.index)->strings.count==12);
-    assert(pb_editor.heading.string_list_index==11);
+    assert(unicode_string_list_definition_get(pb_editor.heading.text_label_string_list.index)->strings.count==13);
+    assert(pb_editor.heading.string_list_index==12);
     assert(!wcscmp(string_at(&pb_editor.heading,pb_editor.heading.string_list_index),L"PERFORMANCE"));
     assert(pb_editor.entry.bounds.y0==243 && pb_editor.entry.bounds.y1==275);
     assert(pb_editor.list_children[6].widget_tag.index==stock_id(SAVE_TAG) && pb_editor.list_children[6].vertical_offset==53);
@@ -207,14 +207,14 @@ static void shapes_and_preservation(void) {
     }
     assert(pb_editor.menu_events[0].event_type==24 && pb_editor.menu_events[0].function==_pb_editor_initialize);
     for(unsigned i=1;i<3;i++) assert(pb_editor.menu_events[i].event_type==(i==1 ? 0:12) && pb_editor.menu_events[i].flags==0x280 && pb_editor.menu_events[i].function==_pb_editor_accept);
-    assert(pb_editor.menu.child_widgets.count==10);
+    assert(pb_editor.menu.child_widgets.count==11);
     assert(!performance_editor_is_spinner(NULL));
-    for(unsigned i=0;i<10;i++) {
+    for(unsigned i=0;i<11;i++) {
         struct widget_instance spinner={0}; spinner.definition_tag_index=pb_editor.spinner_tag[i];
         assert(performance_editor_is_spinner(&spinner));
         spinner.definition_tag_index=pb_editor.menu_children[i].widget_tag.index;
         assert(!performance_editor_is_spinner(&spinner));
-        assert(pb_editor.menu_children[i].vertical_offset==(short)(66+25*i) && pb_editor.menu_children[i].horizontal_offset==54);
+        assert(pb_editor.menu_children[i].vertical_offset==(short)(66+23*i) && pb_editor.menu_children[i].horizontal_offset==54);
         assert(pb_editor.row[i].child_widgets.count==2 && pb_editor.spinner[i].type==2 && pb_editor.spinner[i].list_flags==2);
         assert(pb_editor.label[i].text_font.index==stock.defs[LABEL_TAG].text_font.index);
         assert(!memcmp(&pb_editor.label[i].text_color,&stock.defs[LABEL_TAG].text_color,sizeof(real_argb_color)));
@@ -255,7 +255,8 @@ static void selection_and_staging(void) {
         assert(pb_editor_spinner(menu,6)->parameters.list.selected_index==!!(flags&32));
         assert(pb_editor_spinner(menu,7)->parameters.list.selected_index==!!(flags&64));
         assert(pb_editor_spinner(menu,8)->parameters.list.selected_index==!!(flags&256));
-        assert(pb_editor_spinner(menu,9)->parameters.list.selected_index==!!(flags&_performance_option_turn_with_aim)); dispose(menu);
+        assert(pb_editor_spinner(menu,9)->parameters.list.selected_index==!!(flags&_performance_option_turn_with_aim));
+        assert(pb_editor_spinner(menu,10)->parameters.list.selected_index==(short)(flags>>16)); dispose(menu);
     }
     struct widget_instance *menu=instantiate(pb_editor.menu_tag,NULL); edited.flags=0;
     assert(performance_editor_event(menu,_pb_editor_initialize));
@@ -337,7 +338,7 @@ static void preview_and_help(void) {
     struct widget_instance *menu=instantiate(pb_editor.menu_tag,NULL); assert(performance_editor_event(menu,_pb_editor_initialize));
     entry=menu->child;
     short offset=0;
-    for(short row=0;row<10;row++,entry=entry->next) {
+    for(short row=0;row<11;row++,entry=entry->next) {
         menu->focused_child=entry;
         struct widget_instance *spinner=pb_editor_spinner(menu,row);
         for(short selected=0;selected<(short)spinner->parameters.list.number_of_items;selected++) {
@@ -346,8 +347,8 @@ static void preview_and_help(void) {
         }
         offset+=spinner->parameters.list.number_of_items;
     }
-    assert(offset==24 && help_calls==24);
-    menu->focused_child=NULL; performance_editor_input(menu,32001); assert(help_calls==24);
+    assert(offset==28 && help_calls==28);
+    menu->focused_child=NULL; performance_editor_input(menu,32001); assert(help_calls==28);
     dispose(menu);
 }
 static void turning_option_and_presets(void) {
@@ -541,13 +542,14 @@ class NativePerformanceEditorTests(unittest.TestCase):
     def test_shipped_font_widths(self):
         """Check the regular-size editor label and Camo values/help against cache fonts."""
         from tools.verify_performance_sound_samples import Cache
-        paths = [ROOT / f"assets/maps/{name}.map" for name in ("ui", "bloodgulch")]
+        from tools.primary_checkout import PRIMARY
+        paths = [root / f"assets/maps/{name}.map" for root in {ROOT, PRIMARY} for name in ("ui", "bloodgulch")]
         paths = [path for path in paths if path.exists()]
         if not paths:
             self.skipTest("owned Xbox cache assets required for font metrics")
         source = (ROOT / "source/interface/performance_editor_menu.inc").read_text()
         arrays = {}
-        for name in ("labels", "help", "camo", "sounds", "turning"):
+        for name in ("labels", "help", "camo", "sounds", "turning", "odds"):
             array = source.split(f"static char const *const {name}[] = {{", 1)[1].split("};", 1)[0]
             arrays[name] = [ast.literal_eval(value) for value in re.findall(r'"(?:\\.|[^"\\])*"', array)]
         for path in paths:
@@ -558,7 +560,8 @@ class NativePerformanceEditorTests(unittest.TestCase):
                 (r"ui\large_ui", arrays["sounds"], 140),
                 (r"ui\large_ui", arrays["camo"], 140),
                 (r"ui\large_ui", arrays["turning"], 140),
-                (r"ui\large_ui", [arrays["labels"][-2]], 287),
+                (r"ui\large_ui", arrays["labels"][-3:-1], 287),
+                (r"ui\large_ui", arrays["odds"], 140),
             ):
                 font = cache.by_path[font_path]
                 count, address, _ = cache.unpack("<3I", font["address"] + 0x7C)

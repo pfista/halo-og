@@ -192,7 +192,12 @@ int main(void) {
     change("pb timer off",2);
     change("pb stock",0);
     char *matches[16],token[128]; boolean native_only;
-    assert(complete("pb ",matches,&native_only,token)==11 && native_only);
+    assert(complete("pb ",matches,&native_only,token)==12 && native_only);
+    assert(complete("pb odds ",matches,&native_only,token)==4);
+    flags=2; peer_support=262143;
+    inspect("pb odds"); inspect("pb odds wrong");
+    change("pb odds both",196610); change("pb odds enemies",131074);
+    change("pb odds allies",65538); change("pb odds off",2);
     assert(complete("pb mar",matches,&native_only,token)==1 && !strcmp(matches[0],"markers"));
     assert(!strcmp(token,"mar"));
     assert(complete("pb markers ",matches,&native_only,token)==3 && native_only);

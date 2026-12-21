@@ -208,7 +208,7 @@ int main(void) {
  setup(); struct ui_widget_definition before[6]; memcpy(before,originals,sizeof(before));
  assert(performance_pause_remap_tag(5)==5 && performance_pause_remap_tag(NONE)==NONE);
  /* Seven string lists, the widgets and one frame for each of four page sizes. */
- assert(performance_pause_remap_tag(1)!=1 && registry_count==7+_pp_widget_count+4);
+ assert(performance_pause_remap_tag(1)!=1 && registry_count==8+_pp_widget_count+4);
  assert(!memcmp(before,originals,sizeof(before)));
  for(int i=0;i<3;i++) {
    struct ui_widget_definition *pause=&performance_pause_definitions[_pp_pause_1p+i];
@@ -237,17 +237,17 @@ int main(void) {
    const struct native_pause_style *style=&native_pause_styles[i ? _native_pause_split_options : _native_pause_wide];
    assert(children[1].widget_tag.index==performance_pause_tags[_pp_column+split]);
    assert(children[2].widget_tag.index==performance_pause_tags[_pp_title+split]);
-   assert(column->child_widgets.count==7 && column->child_widgets.address==performance_pause_column_children[i!=0]);
+   assert(column->child_widgets.count==8 && column->child_widgets.address==performance_pause_column_children[i!=0]);
    check_page(options,children,column,i ? 7:9,i ? 250:284,i ? 21:27);
    struct ui_widget_child_reference *rows=column->child_widgets.address;
-   for(int row=0;row<7;row++) {
+   for(int row=0;row<8;row++) {
      assert(rows[row].widget_tag.index==performance_pause_tags[_pp_preset+split+row]);
-     assert(rows[row].vertical_offset==row*style->row_height+(row==6 ? style->action_gap:0));
+     assert(rows[row].vertical_offset==row*style->row_height+(row==7 ? style->action_gap:0));
      /* A setting's name starts at the left inset and its value ends at the
       * right one; APPLY is centred. */
-     assert(ui_widget_definition_get(rows[row].widget_tag.index)->horizontal_offset==(row<6 ? style->text_inset:style->text_trail));
+     assert(ui_widget_definition_get(rows[row].widget_tag.index)->horizontal_offset==(row<7 ? style->text_inset:style->text_trail));
      struct widget_instance candidate={.definition_tag_index=rows[row].widget_tag.index};
-     assert(performance_pause_is_spinner(&candidate)==(row<6));
+     assert(performance_pause_is_spinner(&candidate)==(row<7));
    }
    /* The title is the page's own font in white, with the same space above
     * it and below it on every page. */
@@ -275,7 +275,7 @@ int main(void) {
  }
  /* One player's panel: 284-pixel rows at the original 27-pixel pitch. */
  assert(performance_pause_children[0][1].horizontal_offset==178 && performance_pause_children[0][0].horizontal_offset==166);
- assert(performance_pause_list_children[0][3].vertical_offset==81 && performance_pause_column_children[0][6].vertical_offset==175);
+ assert(performance_pause_list_children[0][3].vertical_offset==81 && performance_pause_column_children[0][7].vertical_offset==202);
  assert(!performance_pause_is_spinner(NULL));
  for(int text=3;text<=4;text++) {
    boolean line_break=FALSE;
@@ -284,7 +284,7 @@ int main(void) {
  assert(!line_break);
  }
  /* Every value of a setting is "name<tab>< value >", with the same spaces around every arrow. */
- for(int list=1;list<7;list++) {
+ for(int list=1;list<8;list++) {
    struct string_list *values=tag_get(UNICODE_STRING_LIST_TAG,performance_pause_string_tags[list]);
    const wchar_t *first=((struct string_list_entry *)values->strings.address)[0].string.address;
    size_t name=0; while(first[name] && first[name]!=L'\t') name++;
@@ -305,6 +305,7 @@ int main(void) {
    host_flags=flags;
    struct widget_instance *w=open_options(flags%3,flags%MAXIMUM_NUMBER_OF_LOCAL_PLAYERS);
    assert(performance_pause_drafts[flags%MAXIMUM_NUMBER_OF_LOCAL_PLAYERS].flags==flags);
+   assert(control(w,_pp_odds)->parameters.list.selected_index==(short)(flags>>16));
    assert(control(w,_pp_preset)->parameters.list.selected_index==performance_variant_preset(flags));
    assert(control(w,_pp_movement)->parameters.list.selected_index==performance_variant_sound_mode(flags,8,4096));
    assert(control(w,_pp_weapon)->parameters.list.selected_index==performance_variant_sound_mode(flags,16,8192));
@@ -452,7 +453,7 @@ int main(void) {
    assert(performance_pause_event(control(root,_pp_apply),_performance_pause_apply) && host_flags==(128|extras));
    free_widget(root);
  }
- registry_count=0; generation++; assert(performance_pause_remap_tag(1)!=old && registry_count==7+_pp_widget_count+4);
+ registry_count=0; generation++; assert(performance_pause_remap_tag(1)!=old && registry_count==8+_pp_widget_count+4);
  assert(!performance_pause_drafts[0].root && !performance_pause_drafts[1].root);
  return 0;
 }
@@ -481,7 +482,7 @@ class PerformancePauseMenuTest(unittest.TestCase):
         self.assertFalse(wide[0])
         self.assertTrue(split[0])
         settings = [index for index, text in enumerate(texts) if "\t" in text]
-        self.assertEqual(len(settings), 16)
+        self.assertEqual(len(settings), 20)
         checks = [(r"ui\large_ui", settings, wide[1] - 2 * wide[2] + wide[3]),
                   (r"ui\small_ui", settings, split[1] - 2 * split[2] + split[3]),
                   (r"ui\large_ui", [0, 1, 2, 13, 16], wide[1] - wide[3]), (r"ui\small_ui", [1, 2, 13], split[1] - split[3]),

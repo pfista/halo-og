@@ -15,6 +15,7 @@ static boolean performance_console_word(char const **text, char *word, unsigned 
 
 static void performance_console_status(void)
 {
+	static char const *const odds_modes[] = {"OFF", "ALLIES", "ENEMIES", "BOTH"};
 	static char const *const sound_modes[] = {"NORMAL", "JUST ME", "SILENT"};
 	unsigned long flags = performance_options_get_flags();
 	struct performance_sound_statistics sound_statistics;
@@ -27,6 +28,7 @@ static void performance_console_status(void)
 		(flags & _performance_option_match_timer) ? "ON" : "OFF",
 		(flags & _performance_option_spawn_markers) ? "ON" : "OFF",
 		(flags & _performance_option_timer_audio) ? "ON" : "OFF");
+	console_printf(FALSE, "PB: spawn odds %s", odds_modes[(flags & PERFORMANCE_SPAWN_FLAGS) / _performance_option_ally_spawns]);
 	console_printf(FALSE, "PB: movement sounds %s | weapon sounds %s",
 		sound_modes[performance_variant_sound_mode(flags,
 			_performance_option_silent_movement, _performance_option_self_movement)],
@@ -58,6 +60,7 @@ static void performance_console_help(void)
 {
 	console_printf(FALSE, "PB controls: pb default | pb practice | pb pro | pb status");
 	console_printf(FALSE, "pb timer|markers|audio on|off|toggle");
+	console_printf(FALSE, "pb odds off|allies|enemies|both (solo or 2v2 Team Slayer)");
 	console_printf(FALSE, "pb movement|weapons normal|self|silent|toggle (self = Just Me)");
 	console_printf(FALSE, "Host changes apply to this session; guests can view settings.");
 	console_printf(FALSE, "Presets here change aids only; select Pro match rules before play.");
@@ -96,6 +99,19 @@ boolean console_process_native_command(char const *command)
 			if (flags > PERFORMANCE_OPTIONS_MASK) goto usage;
 		}
 		if (!performance_variant_flags_valid((unsigned)flags)) goto usage;
+	}
+	else if (!strcmp(option, "odds"))
+	{
+		if (!*value)
+		{
+			performance_console_status();
+			return TRUE;
+		}
+		flags &= ~PERFORMANCE_SPAWN_FLAGS;
+		if (!strcmp(value, "allies")) flags |= _performance_option_ally_spawns;
+		else if (!strcmp(value, "enemies")) flags |= _performance_option_enemy_spawns;
+		else if (!strcmp(value, "both")) flags |= PERFORMANCE_SPAWN_FLAGS;
+		else if (strcmp(value, "off")) goto usage;
 	}
 	else if (!strcmp(option, "default") || !strcmp(option, "stock") ||
 		!strcmp(option, "practice") || !strcmp(option, "pro"))
@@ -158,7 +174,7 @@ boolean console_process_native_command(char const *command)
 	return TRUE;
 usage:
 	if (numeric)
-		console_printf(FALSE, "usage: performance_options [flags, mask=%d] (timer=1, markers=2, audio=4, silent movement=8, silent weapons=16, input delay=32, precision spread=64, Fiesta=128, stronger camo=256, self movement=4096, self weapons=8192, Follow Aim=16384; choose one sound mode per role)", PERFORMANCE_OPTIONS_MASK);
+		console_printf(FALSE, "usage: performance_options [flags, mask=%d] (timer=1, markers=2, audio=4, silent movement=8, silent weapons=16, input delay=32, precision spread=64, Fiesta=128, stronger camo=256, self movement=4096, self weapons=8192, Follow Aim=16384, ally odds=65536, enemy odds=131072; choose one sound mode per role)", PERFORMANCE_OPTIONS_MASK);
 	else performance_console_help();
 	return TRUE;
 }
@@ -169,8 +185,9 @@ static short performance_console_complete(char *input, char **token, char **matc
 	boolean *native_only)
 {
 	static char *commands[] = {"pb", "performance_options"};
-	static char *options[] = {"default", "practice", "pro", "stock", "status", "help", "timer", "markers", "audio", "movement", "weapons"};
+	static char *options[] = {"default", "practice", "pro", "stock", "status", "help", "timer", "markers", "audio", "movement", "weapons", "odds"};
 	static char *values[] = {"on", "off", "toggle"};
+	static char *odds_values[] = {"off", "allies", "enemies", "both"};
 	static char *sound_values[] = {"normal", "self", "silent", "toggle"};
 	static char *numbers[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
 		"10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23",
@@ -198,14 +215,15 @@ static short performance_console_complete(char *input, char **token, char **matc
 		while (*end && *end != ' ' && *end != '\t') end++;
 		if (*end)
 		{
+			boolean odds_option = end - start == 4 && !strncmp(start, "odds", 4);
 			boolean sound_option = (end - start == 8 && !strncmp(start, "movement", 8)) ||
 				(end - start == 7 && !strncmp(start, "weapons", 7));
 			if (numeric || !((end - start == 5 && (!strncmp(start, "timer", 5) || !strncmp(start, "audio", 5))) ||
-				(end - start == 7 && !strncmp(start, "markers", 7)) || sound_option)) return 0;
+				(end - start == 7 && !strncmp(start, "markers", 7)) || sound_option || odds_option)) return 0;
 			start = end;
 			while (*start == ' ' || *start == '\t') start++;
-			choices = sound_option ? sound_values : values;
-			choice_count = sound_option ? NUMBEROF(sound_values) : NUMBEROF(values);
+			choices = odds_option ? odds_values : sound_option ? sound_values : values;
+			choice_count = odds_option ? NUMBEROF(odds_values) : sound_option ? NUMBEROF(sound_values) : NUMBEROF(values);
 		}
 	}
 	*token = start;
