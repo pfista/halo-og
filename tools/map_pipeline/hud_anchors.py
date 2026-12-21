@@ -46,11 +46,17 @@ def _winner(roots, name):
     _fail("Weapon HUD parent dependency is missing", tag=name)
 
 
-def _count(tool, root, name, field):
-    count = tool.count(root, name, field)
-    if type(count) is not int or not 0 <= count <= MAX_ARRAY:
-        _fail("Weapon HUD array count exceeds structural bounds", tag=name, field=field, value=count)
-    return count
+def _elements(tool, root, name):
+    arrays = ARRAYS + NON_DRAW_ARRAYS
+    counts = (tool.count_fields(root, name, arrays) if hasattr(tool, "count_fields") else
+              {field: tool.count(root, name, field) for field in arrays})
+    for field, count in counts.items():
+        if type(count) is not int or not 0 <= count <= MAX_ARRAY:
+            _fail("Weapon HUD array count exceeds structural bounds", tag=name, field=field, value=count)
+    fields = [f"{array}[{i}].anchor" for array in ARRAYS for i in range(counts[array])]
+    anchors = (tool.read_fields(root, name, fields) if hasattr(tool, "read_fields") else
+               {field: tool.get(root, name, field) for field in fields})
+    return counts, anchors
 
 
 def _depths(parents):
@@ -123,20 +129,18 @@ def normalize_weapon_hud_anchors(tool, roots, required, workspace, steps, repair
         anchor = tool.get(root, name, "anchor").strip()
         if anchor not in ANCHORS:
             _fail("Weapon HUD root anchor is unsupported by the native renderer", tag=name, field="anchor", value=anchor)
-        counts, elements, explicit = {}, [], False
+        counts, anchors = _elements(tool, root, name)
+        elements, explicit = [], False
         for array in ARRAYS:
-            counts[array] = _count(tool, root, name, array)
             for index in range(counts[array]):
                 field = f"{array}[{index}].anchor"
-                value = tool.get(root, name, field).strip()
+                value = anchors[field].strip()
                 if value != "from_parent" and value not in ANCHORS:
                     _fail("MCC child anchor requires an unsupported native reference corner", tag=name,
                           field=field, value=value, supported=["from_parent", *sorted(ANCHORS)])
                 explicit |= value != "from_parent"
                 elements.append({"array": array, "source_index": index, "source_anchor": value,
                                  "effective_anchor": anchor if value == "from_parent" else value})
-        for array in NON_DRAW_ARRAYS:
-            counts[array] = _count(tool, root, name, array)
         definitions[name] = {"anchor": anchor, "parent": parent, "counts": counts, "elements": elements}
         if explicit:
             groups = _groups(elements)
@@ -209,21 +213,19 @@ def normalize_weapon_hud_anchors(tool, roots, required, workspace, steps, repair
             if (tool.get(overlay, output_name, "anchor").strip() != group["anchor"]
                     or _reference(tool.get(overlay, output_name, "child_hud")) != previous):
                 _fail("Native HUD anchor output changed its planned root or parent", tag=output_name)
-            output_counts = {}
+            output_counts, output_anchors = _elements(tool, overlay, output_name)
             for array in ARRAYS:
-                count = _count(tool, overlay, output_name, array)
+                count = output_counts[array]
                 if count != len(kept[array]):
                     _fail("Native HUD anchor output changed its element count", tag=output_name, field=array)
-                output_counts[array] = count
                 for index in range(count):
-                    if tool.get(overlay, output_name, f"{array}[{index}].anchor").strip() != "from_parent":
+                    if output_anchors[f"{array}[{index}].anchor"].strip() != "from_parent":
                         _fail("Native HUD child anchor was not lowered to parent placement", tag=output_name, field=array)
             for array in NON_DRAW_ARRAYS:
-                count = _count(tool, overlay, output_name, array)
+                count = output_counts[array]
                 expected_count = definitions[name]["counts"][array] if output_name == name else 0
                 if count != expected_count:
                     _fail("Native HUD anchor output changed preserved crosshair/screen-effect ownership", tag=output_name, field=array)
-                output_counts[array] = count
             nodes.append({"tag": output_name, "parent": previous, "anchor": group["anchor"], "counts": output_counts,
                           "elements": [{**element, "target_index": index} for array in ARRAYS
                                        for index, element in enumerate(kept[array])],

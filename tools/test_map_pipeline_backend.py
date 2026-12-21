@@ -851,6 +851,16 @@ class ApprovedToolTests(unittest.TestCase):
         with patch.object(backend.subprocess, "run", side_effect=outputs):
             self.assertEqual(tool.read_fields(self.root, "fixture.scenario", ["z", "a"]), {"z": "", "a": "3"})
 
+    def test_array_counts_must_return_one_number_per_field(self):
+        tool = self.tool()
+        fields = ["meters", "numbers"]
+        with patch.object(tool, "run", return_value="3\n0") as run:
+            self.assertEqual(tool.count_fields(self.root, "hud", fields), {"meters": 3, "numbers": 0})
+            run.assert_called_once_with("edit", "-t", self.root, "-C", "meters", "-C", "numbers", "hud")
+        with patch.object(tool, "run", return_value="3"):
+            with self.assertRaises(backend.ConversionError):
+                tool.count_fields(self.root, "hud", fields)
+
     def test_exe_names_are_verified_and_used(self):
         tool = self.tool(suffix=".exe")
         result = subprocess.CompletedProcess(["invader-build.exe"], 0, "compiled", "")

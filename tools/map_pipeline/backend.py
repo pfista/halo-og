@@ -81,6 +81,14 @@ class ApprovedInvader(legacy.Invader):
                 result.update((field, self.get(tags, tag, field)) for field in group)
         return result
 
+    def count_fields(self, tags, tag, fields):
+        """Read the fixed array counts for one HUD definition together."""
+        args = [arg for field in fields for arg in ("-C", field)]
+        lines = self.run("edit", "-t", tags, *args, tag).splitlines()
+        if len(lines) != len(fields):
+            raise ConversionError("tool_failed", self.stage, "Incomplete array counts for " + tag)
+        return dict(zip(fields, map(int, lines)))
+
     def run(self, tool, *args):
         if legacy.digest(self.tool_paths[tool]) != self.provenance[tool]:
             raise ConversionError("toolchain_invalid", "toolchain",
