@@ -478,6 +478,7 @@ symbols in this file:
 #include "halo_expanded_cache.h"
 #include "networking/network_expanded_cache_protocol.h"
 #endif
+#include "network_coop.h"
 #include "networking/network_server_manager.h"
 #include "networking/network_server_manager_internal.h"
 #include "networking/network_server_message_handler.h"
@@ -531,6 +532,7 @@ enum
 	_network_client_machine_precached_bit,
 	/* started in the game in progress (network_game_server_start_late_joiner) */
 	_network_client_machine_started_late_bit,
+	_network_client_machine_coop_bit,
 	NUMBER_OF_NETWORK_CLIENT_MACHINE_FLAGS,
 	/* the protocol's largest message (a client's hits come near it) */
 	MAXIMUM_NETWORK_MESSAGE_SIZE = HALO_PORT_MAXIMUM_NETWORK_MESSAGE_SIZE,
@@ -906,6 +908,16 @@ boolean network_game_server_client_machine_cache_pending(struct network_game_ser
 #endif
 
 void platform_show_message(char const *title, char const *message);
+
+void network_game_server_coop_hello(struct network_game_server_client_machine *machine)
+{
+	SET_FLAG(machine->flags, _network_client_machine_coop_bit, TRUE);
+}
+
+boolean network_game_server_supports_coop(struct network_game_server_client_machine *machine)
+{
+	return TEST_FLAG(machine->flags, _network_client_machine_coop_bit);
+}
 
 void network_game_server_performance_capability(
 	struct network_game_server_client_machine *machine,
@@ -1685,6 +1697,7 @@ boolean network_game_server_idle(
 		char name[33];
 		long index;
 		short state = network_game_server_get_state(server, NULL);
+		boolean coop = network_coop_session(&server->game);
 		boolean open = state == _network_game_server_state_ingame
 			? network_game_server_accepts_late_joins(server)
 			: state == _network_game_server_state_pregame && !network_game_server_game_is_loading(server) &&
@@ -1693,14 +1706,15 @@ boolean network_game_server_idle(
 			name[index] = server->game.name[index] >= 32 && server->game.name[index] <= 126
 				? (char)server->game.name[index] : '?';
 		name[index] = 0;
-		game_directory_publish(name, server->game.map.name, server->game.variant.game_engine_index,
+		game_directory_publish(name, server->game.map.name, coop ? HALO_DIRECTORY_COOP : server->game.variant.game_engine_index,
 			server->game.player_count, server->game.maximum_players,
-			network_performance_advertised_version(network_game_variant_required_capabilities(&server->game.variant), HALO_PORT_NETWORK_VERSION),
+			coop ? HALO_COOP_ADVERTISED_VERSION : network_performance_advertised_version(network_game_variant_required_capabilities(&server->game.variant), HALO_PORT_NETWORK_VERSION),
 			open, state != _network_game_server_state_pregame, server->game.variant.universal_variant.teams,
-			(short)server->game.variant.universal_variant.score_to_win,
+			coop ? server->game.difficulty : (short)server->game.variant.universal_variant.score_to_win,
 			server->game.variant.game_engine_index == game_engine_oddball &&
 				server->game.variant.game_engine_variant.oddball.oddball_ball_type == 2,
-			network_game_should_accept_remote_connections() && !network_game_is_splitscreen_local());
+			network_game_should_accept_remote_connections() && !network_game_is_splitscreen_local() &&
+				(!coop || (open && server->game.machine_count == 1 && server->game.player_count == 1)));
 	}
 #endif
 
@@ -1962,6 +1976,8 @@ boolean network_game_server_start_network_game(
 	boolean success = TRUE;
 
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x2DE, server);
+	if (network_coop_session(&server->game) && !network_coop_roster_valid(&server->game, TRUE))
+		return FALSE;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	{
 		struct native_map_cache_selection selection;
@@ -2602,6 +2618,17 @@ boolean network_game_server_add_player_to_game(
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x46C, server);
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x46D, machine);
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x46E, player);
+	if (network_coop_session(&server->game))
+	{
+		short i;
+		if (server->state != _network_game_server_state_pregame || server->sent_start_game_message ||
+			server->game.player_count >= HALO_COOP_PLAYERS ||
+			(!network_game_server_client_machine_is_local(server, machine) && !network_game_server_supports_coop(machine)))
+			return FALSE;
+		for (i = 0; i < MAXIMUM_NETWORK_PLAYER_COUNT; i++)
+			if (server->game.players[i].machine_index == machine->machine_index)
+				return FALSE;
+	}
 	if (!network_game_server_original_grenade_peers_support(server, &server->game.variant,
 		server->game.player_count + 1))
 		return FALSE;
@@ -2624,7 +2651,8 @@ boolean network_game_server_add_player_to_game(
 					player_count_by_team[other_player->team_index]++;
 				}
 			}
-			player->team_index = player_count_by_team[1] < player_count_by_team[0] ? 1 : 0;
+			player->team_index = network_coop_session(&server->game) ? 0 :
+				(player_count_by_team[1] < player_count_by_team[0] ? 1 : 0);
 		}
 
 		/* (the name comes from the wire) */
@@ -2839,7 +2867,7 @@ boolean network_game_server_accepts_late_joins(
 	/* (and a player can join it: a machine none of whose players can is
 	refused, network_game_server_refuse_late_joiner) */
 	return server->state == _network_game_server_state_ingame &&
-		network_game_server_game_is_open(server) &&
+		!network_coop_session(&server->game) && network_game_server_game_is_open(server) &&
 		network_game_has_free_player_slot(&server->game);
 }
 
@@ -3516,6 +3544,34 @@ void network_game_server_pause_countdown(
 	return;
 }
 
+/* No intermediate Slayer lobby on a campaign map. Commit the mission,
+   difficulty, roster limits and stock rules in one settings update. */
+boolean network_game_server_set_coop(struct network_game_server *server, short level, short difficulty)
+{
+	char const *path = main_get_solo_level_name(level);
+	struct game_variant variant = { 0 };
+	struct native_map_cache_selection selection;
+	char build[0x20];
+	if (!server || !path || !VALID_INDEX(difficulty, NUMBER_OF_GAME_DIFFICULTY_LEVELS) ||
+		!network_game_server_lobby_is_open(server) ||
+		(!network_coop_session(&server->game) && (server->game.machine_count > 1 || server->game.player_count > 1)) ||
+		!cache_files_map_plays_multiplayer(path, build) || !build[0] ||
+		!network_game_server_prepare_cache(server, path, &variant, &selection))
+		return FALSE;
+	ustrncpy(variant.human_readable_game_description, L"Co-op", NUMBEROF(variant.human_readable_game_description) - 1);
+	server->game.variant = variant;
+	game_variant_options_default(&variant, &server->game.variant_options);
+	server->game.minimum_players = server->game.maximum_players = HALO_COOP_PLAYERS;
+	server->game.maximum_teams = 1;
+	server->game.difficulty = difficulty;
+	csstrncpy(server->game.map.name, path, sizeof(server->game.map.name) - 1);
+	performance_options_apply_host_flags(0);
+	network_game_server_select_cache(server, &selection, TRUE);
+	main_set_multiplayer_map_name(path);
+	network_event("two-player campaign: %s, difficulty %d", path, difficulty);
+	return network_game_server_send_game_data_pregame(server);
+}
+
 void network_game_server_change_map_name(
 	struct network_game_server *server,
 	char const *map_name)
@@ -3529,6 +3585,7 @@ void network_game_server_change_map_name(
 		NETWORK_SERVER_MANAGER_FILE,
 		0x79B,
 		server && map_name && map_name[0]);
+	if (network_coop_session(&server->game)) return;
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x79C,
 		server->state == _network_game_server_state_pregame);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
@@ -3576,6 +3633,7 @@ void network_game_server_change_game_variant(
 	struct native_map_cache_selection selection;
 #endif
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x7BE, server && variant);
+	if (network_coop_session(&server->game)) return;
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x7BF,
 		server->state == _network_game_server_state_pregame);
 	if ((server->game.variant.universal_variant.weapon_set != variant->universal_variant.weapon_set ||
@@ -3958,6 +4016,10 @@ void network_game_server_update_countdown(
 	match_assert(NETWORK_SERVER_MANAGER_FILE, 0x66E,
 		server && server->state == _network_game_server_state_pregame);
 
+	/* A campaign partner joining makes the lobby ready. The host presses Start. */
+	if (countdown_event == _network_game_server_countdown_event_player_joined &&
+		network_coop_session(&server->game))
+		return;
 	if (server->countdown_state.paused == FALSE)
 	{
 		boolean ok_to_countdown = server_ok_to_countdown(server);
@@ -4898,6 +4960,36 @@ static boolean network_game_server_idle_pregame_tasks(
 	return success;
 }
 
+/* Leave both machines in the same pregame, including on a restart before
+   the first checkpoint. No competitive playlist or single-player saves. */
+void network_game_server_end_coop(struct network_game_server *server, boolean won)
+{
+	if (!server || server->state != _network_game_server_state_ingame || !network_coop_session(&server->game))
+		return;
+	if (won)
+	{
+		short level = network_coop_level(server->game.map.name);
+		char const *next = main_get_solo_level_name(level + 1);
+		if (next)
+			csstrncpy(server->game.map.name, next, sizeof(server->game.map.name) - 1);
+	}
+	network_game_server_switch_to_postgame(server);
+	if (!network_game_server_reset_to_pregame(server))
+		network_event("could not return both campaign players to the lobby");
+}
+
+static boolean network_game_server_prepare_next_game(struct network_game_server *server)
+{
+	struct native_map_cache_selection selection;
+	if (!network_coop_session(&server->game))
+		return network_game_server_setup_game_from_playlist(server);
+	if (!network_game_server_prepare_cache(server, server->game.map.name, &server->game.variant, &selection))
+		return FALSE;
+	network_game_server_select_cache(server, &selection, TRUE);
+	main_set_multiplayer_map_name(server->game.map.name);
+	return TRUE;
+}
+
 boolean network_game_server_reset_to_pregame(
 	struct network_game_server *server)
 {
@@ -4990,7 +5082,7 @@ boolean network_game_server_reset_to_pregame(
 			}
 
 			network_game_reset_for_next_round(&server->game, FALSE);
-			if (network_game_server_setup_game_from_playlist(server))
+			if (network_game_server_prepare_next_game(server))
 			{
 				/* the settings record goes out in pieces */
 				/* (the pregame whatever a machine missed: the machines are in it,

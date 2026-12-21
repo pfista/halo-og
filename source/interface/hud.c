@@ -108,6 +108,7 @@ symbols in this file:
 #include "scenario/scenario.h"
 #include "sound/game_sound.h"
 #include "tag_files/tag_files.h"
+#include "network_coop.h"
 #include "text/draw_string.h"
 #include "text/text_group.h"
 #include "units/unit_definitions.h"
@@ -871,6 +872,7 @@ void hud_autosave(
 		: hud_globals->checkpoint_end_index;
 	short local_player_index;
 
+	network_coop_note_hud(_coop_hud_checkpoint, active);
 	scripted_hud_messages_clear();
 	if (active && hud_globals->checkpoint_sound.index != NONE)
 	{

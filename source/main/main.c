@@ -377,6 +377,9 @@ symbols in this file:
 #include "bink/bink_playback.h"
 #include "main/d3d_intimacy.h"
 #include "networking/network_game_globals.h"
+#include "networking/network_game_manager.h"
+#include "networking/network_server_manager.h" /* port: a co-op game's level won */
+#include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "camera/director.h"
 #include "camera/observer.h"
 #include "cutscene/cinematics.h"
@@ -1973,10 +1976,28 @@ void main_pregame_render(
 	return;
 }
 
+static void main_restore_campaign_checkpoint(void)
+{
+	if (!network_coop_active())
+		game_state_revert();
+	else if (global_network_game_server_get())
+	{
+		long now = game_time_get();
+		if (!game_state_port_saved_game_valid() || !network_coop_roster_valid(network_game_get_game(), TRUE))
+		{
+			network_game_server_end_coop(global_network_game_server_get(), FALSE);
+			return;
+		}
+		game_state_revert();
+		network_coop_reverted(now);
+		error(_error_silent, "co-op: resumed campaign checkpoint at %ld", now);
+	}
+}
+
 static void main_revert_map_private(
 	void)
 {
-	game_state_revert();
+	main_restore_campaign_checkpoint();
 	ui_widgets_disable_pause_game(30);
 	main_globals.revert_map = FALSE;
 	return;
@@ -1985,11 +2006,22 @@ static void main_revert_map_private(
 static void main_skip_cinematic_private(
 	void)
 {
-	if (cinematic_can_be_skipped())
+	/* port: a network host never reverts without a saved state, which
+	would reset the map on the host alone */
+	if (cinematic_can_be_skipped() &&
+		(game_connection() != _game_connection_network_server || game_state_port_saved_game_valid()))
 	{
+		long now = game_time_get();
+
 		game_state_revert();
+		network_coop_reverted(now);
 		ui_widgets_disable_pause_game(30);
 		main_globals.revert_map = FALSE;
+	}
+	else if (game_connection() == _game_connection_network_server)
+	{
+		error(_error_silent, "co-op: cutscene not skipped (skippable %d, saved state %d)",
+			cinematic_can_be_skipped(), game_state_port_saved_game_valid());
 	}
 	main_globals.skip_cinematic = FALSE;
 	return;
@@ -2153,7 +2185,7 @@ static void main_lost_map_private(
 	{
 		main_globals.lost_map = FALSE;
 		main_globals.loss_timer = 0;
-		game_state_revert();
+		main_restore_campaign_checkpoint();
 	}
 	return;
 }
@@ -2311,8 +2343,13 @@ static void main_won_map_private(
 {
 	short level;
 	short local_player_index;
-	main_globals.want_to_be_at_main_menu = TRUE;
 	main_globals.won_map = FALSE;
+	if (network_coop_active())
+	{
+		network_game_server_end_coop(global_network_game_server_get(), TRUE);
+		return;
+	}
+	main_globals.want_to_be_at_main_menu = TRUE;
 	level = main_get_solo_level_from_name(main_globals.soloplayer_map_name) + 1;
 	if (level >= 10)
 		level = NONE;

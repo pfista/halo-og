@@ -236,6 +236,7 @@ symbols in this file:
 #include "camera/observer.h"
 #include "data.h"
 #include "devices/devices.h"
+#include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "editor/editor_stubs.h"
 #include "effects/effects.h"
 #include "effects/player_effects.h"
@@ -1789,14 +1790,17 @@ static boolean player_handle_action(
 	switch (player->action_result)
 	{
 	case _player_action_result_touch_device:
-		device_touched(player->action_object_index, player->unit_index);
+		/* port: on a co-op client the host decides device use; the action is
+		relayed to it (network_coop.c) */
+		if (!network_coop_is_client())
+			device_touched(player->action_object_index, player->unit_index);
 		result = TRUE;
 		break;
 
 	case _player_action_result_swap_for_powerup:
-		/* port: a distributed client's inventories are the host's (the
-		powerup is swapped where the host decides pickups, and the relayed
-		action of a remote player reaches here too): it swaps nothing */
+		/* port: a distributed client swaps nothing: the host owns inventories
+		and decides pickups, and a remote player's relayed action also reaches
+		here */
 		if (!players_decide_pickups())
 		{
 			result = TRUE;
@@ -1898,7 +1902,7 @@ static boolean player_teleport_internal(
 	match_assert(
 		"c:\\halo\\SOURCE\\game\\players.c",
 		0x4FB,
-		source_unit_index==NONE || local_player_count()>1);
+		source_unit_index==NONE || local_player_count()>1 || game_connection()!=_game_connection_local);
 	if (source_unit_index != NONE &&
 		object_get_ultimate_parent(source_unit_index) != source_unit_index)
 	{
@@ -2094,11 +2098,12 @@ static boolean player_teleport_internal(
 	else
 	{
 		error(2, "couldn't teleport player into a valid location");
-		match_assert(
-			"c:\\halo\\SOURCE\\game\\players.c",
-			0x5AB,
-			player->local_player_index!=NONE);
-		player_pseudo_kill(player_index, source_unit_index);
+		/* port: only split screen pseudo-kills, because its respawn hands the
+		unit back to the local player, which a network game can't do. In a
+		network game the player stays put; the Xbox halted for another
+		machine's player. */
+		if (player->local_player_index != NONE && game_connection() == _game_connection_local)
+			player_pseudo_kill(player_index, source_unit_index);
 	}
 
 	return result;
@@ -2392,6 +2397,27 @@ result_complete:
 	return result;
 }
 
+static boolean players_coop_in_bsp_switch_trigger(
+	long unit_index)
+{
+	struct scenario *scenario = global_scenario_get();
+	short index;
+
+	for (index = 0; index < scenario->bsp_switch_trigger_volumes.count; index++)
+	{
+		struct scenario_bsp_switch_trigger_volume *volume = TAG_BLOCK_GET_ELEMENT(
+			&scenario->bsp_switch_trigger_volumes, index, struct scenario_bsp_switch_trigger_volume);
+
+		if (volume->source_structure_bsp_index == global_structure_bsp_index &&
+			scenario_trigger_volume_test_object(volume->trigger_volume_index, unit_index))
+		{
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
 static void player_teleport_on_bsp_switch(
 	long player_index,
 	long source_unit_index,
@@ -2472,13 +2498,13 @@ void players_reconnect_to_structure_bsp(
 	long source_unit_index;
 	boolean teleport_position_valid;
 	boolean found_player;
-	short local_player_index;
 	short cutscene_flag_index;
-	long player_index;
 	long player_unit_index;
 
+	/* port: also on a network co-op host, whose other players are remote */
 	if (players_globals->pending_teleport_starting_location_index != NONE &&
-		players_globals->local_player_count > 1)
+		(players_globals->local_player_count > 1 ||
+			(network_coop_active() && game_connection() == _game_connection_network_server)))
 	{
 		scenario = global_scenario_get();
 		bsp_switch = TAG_BLOCK_GET_ELEMENT(
@@ -2558,28 +2584,46 @@ void players_reconnect_to_structure_bsp(
 			}
 		}
 
+		/* port: in network co-op, if whoever crossed isn't in the new BSP yet,
+		the others gather to a player who is and stands on no switch trigger,
+		so nobody is left to switch it straight back */
+		if (!found_player && network_coop_active())
+		{
+			data_iterator_new(&iterator, player_data);
+			while ((player = data_iterator_next(&iterator)) != NULL && !found_player)
+			{
+				struct object_datum *unit = object_try_and_get(player->unit_index);
+
+				if (unit && scenario_leaf_index_from_point(&unit->object.bounding_sphere_center) != NONE &&
+					!players_coop_in_bsp_switch_trigger(player->unit_index))
+				{
+					source_unit_index = player->unit_index;
+					teleport_position = unit->object.position;
+					found_player = TRUE;
+				}
+			}
+		}
+
 		match_vassert(
 			"c:\\halo\\SOURCE\\game\\players.c",
 			0x63E,
 			found_player,
 			"no players in the bsp");
+		/* port: all players, not just local ones (the same set in split screen) */
 		if (found_player)
 		{
-			local_player_index = local_player_get_next(NONE);
-			while (local_player_index != NONE)
+			data_iterator_new(&iterator, player_data);
+			while ((player = data_iterator_next(&iterator)) != NULL)
 			{
-				player_index = local_player_get_player_index(local_player_index);
-				player = player_get(player_index);
 				if (player->unit_index != NONE &&
 					player->unit_index != source_unit_index)
 				{
 					player_teleport_on_bsp_switch(
-						player_index,
+						iterator.datum_index,
 						source_unit_index,
 						&teleport_position);
-					player_get(player_index)->cluster_index = NONE;
+					player->cluster_index = NONE;
 				}
-				local_player_index = local_player_get_next(local_player_index);
 			}
 		}
 		players_globals->pending_teleport_starting_location_index = NONE;
@@ -3691,8 +3735,9 @@ void players_update_before_game(
 					else if (network_game_distributed_client())
 						game_engine_client_respawn_countdown(iterator.datum_index);
 				}
-				else if (!main_menu_is_active())
+				else if (!main_menu_is_active() && !network_game_distributed_client() && !player->quit_out_of_game)
 				{
+					/* Both original campaign starts are used. Only the host spawns them. */
 					if (player->statistics.deaths == 0)
 						player_spawn(iterator.datum_index);
 					else if (!players_globals->all_dead)
@@ -3911,7 +3956,9 @@ void players_update_after_game(
 		{
 			root_object_index = object_get_ultimate_parent(player->unit_index);
 			root_object = object_get(root_object_index);
-			if (!TEST_FLAG(root_object->object.flags, _object_outside_of_map_bit))
+			if (!TEST_FLAG(root_object->object.flags, _object_outside_of_map_bit) &&
+				(!network_coop_active() || (!network_game_distributed_client() &&
+					network_coop_player_has_structure_bsp(iterator.datum_index))))
 			{
 				scenario = global_scenario_get();
 				for (bsp_switch_trigger_volume_index = 0;
@@ -3968,7 +4015,7 @@ void players_update_after_game(
 
 	if (players_globals->all_dead)
 	{
-		if (!game_engine_running() && !players_lost_map_started)
+		if (!game_engine_running() && !players_lost_map_started && !network_game_distributed_client())
 		{
 			main_lost_map();
 			players_lost_map_started = TRUE;

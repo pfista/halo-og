@@ -184,9 +184,12 @@ struct game_options;
 #include "structures/structures.h"
 #include "units/units.h"
 #include "units/vehicles.h"
+#include "network_coop.h" /* port: port/linux/game/network_coop.c */
 
 /* network_game_globals.c's */
 boolean network_game_distributed_client(void);
+/* port: a client drives the host's actors' units as the host sent them (port/linux/game/network_actors.c) */
+void network_actors_drive(void);
 
 /* ---------- constants */
 
@@ -328,6 +331,8 @@ void game_tick(
 	positions, and could place objects of their own) */
 	if (!network_game_distributed_client())
 		ai_update();
+	else if (network_coop_active())
+		network_actors_drive();
 	players_update_before_game();
 
 	seconds_per_tick = game_globals->players_are_double_speed
@@ -344,7 +349,9 @@ void game_tick(
 	unlock_global_random_seed();
 	game_engine_update();
 	editor_update();
-	hs_update();
+	/* Scripts, AI and campaign triggers run once, on the host. */
+	if (!network_game_distributed_client() || !network_coop_active())
+		hs_update();
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	performance_options_update();
 #endif
@@ -545,7 +552,7 @@ boolean game_safe_to_speak(
 boolean game_is_cooperative(
 	void)
 {
-	return player_spawn_count > 1;
+	return player_spawn_count > 1 || network_coop_active();
 }
 
 boolean game_load(
@@ -931,7 +938,9 @@ void remove_quitting_players_from_game(
 	struct player_datum *player;
 	long current_time;
 
-	if (!game_engine_running())
+	/* port: also in network co-op, which has no game engine. Without this a
+	player who left kept their unit, and it respawned. */
+	if (!game_engine_running() && !network_coop_active())
 		return;
 
 	current_time = game_time_get();

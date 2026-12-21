@@ -360,6 +360,8 @@ symbols in this file:
 #include "text/text_group.h"
 #include "text/unicode.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "network_coop.h"
+#include "online_coop_menu.h"
 #include "halo_custom_maps.h"
 #include "game/performance_variant.h"
 #include "game/weapon_sets.h"
@@ -697,6 +699,84 @@ static byte const local_player_controller_bitmap_frames[2][MAXIMUM_LOCAL_PLAYERS
 /* ---------- public code */
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+static void campaign_text(struct widget_instance *widget, wchar_t const *text)
+{
+	long size = (ustrlen(text) + 1) * sizeof(wchar_t);
+	if (!widget || (widget->parameters.text_box.text &&
+		widget->parameters.text_box.string_list_index == HALO_CUSTOM_MAP_TEXT &&
+		!ustrcmp(widget->parameters.text_box.text, text)))
+		return;
+	widget->parameters.text_box.text = ui_widget_realloc(widget->parameters.text_box.text, size, __FILE__, __LINE__);
+	if (widget->parameters.text_box.text)
+	{
+		csmemcpy(widget->parameters.text_box.text, text, size);
+		widget->parameters.text_box.string_list_index = HALO_CUSTOM_MAP_TEXT;
+	}
+}
+
+static void campaign_details(struct widget_instance *panel, short level, short difficulty, short players)
+{
+	/* The retail text box does not wrap. Keep each title in its own column. */
+	static wchar_t const *const mission_names[] = {
+		L"The Pillar\r\nof Autumn", L"Halo", L"The Truth and\r\nReconciliation", L"The Silent\r\nCartographer",
+		L"Assault on the\r\nControl Room", L"343\r\nGuilty Spark", L"The Library", L"Two Betrayals", L"Keyes", L"The Maw"
+	};
+	static wchar_t const *const difficulty_names[] = {L"Easy", L"Normal", L"Heroic", L"Legendary"};
+	struct widget_instance *picture, *emblem;
+	boolean selected = VALID_INDEX(level, NUMBEROF(mission_names)) && VALID_INDEX(difficulty, NUMBEROF(difficulty_names));
+	if (!panel || !panel->child || !panel->child->next) return;
+	picture = panel->child;
+	emblem = picture->next;
+	picture->visible = emblem->visible = selected;
+	if (selected)
+	{
+		picture->animation.current_frame_index = level;
+		emblem->animation.current_frame_index = difficulty;
+	}
+	campaign_text(widget_instance_get_nth_child(panel, 2), selected ? mission_names[level] : L"");
+	campaign_text(widget_instance_get_nth_child(panel, 3), selected ? difficulty_names[difficulty] : L"");
+	campaign_text(widget_instance_get_nth_child(panel, 4), !selected ? L"" : players == HALO_COOP_PLAYERS ?
+		L"2 of 2 players" : L"1 of 2 players");
+	campaign_text(widget_instance_get_nth_child(panel, 5), !selected ? L"" :
+		network_coop_partner_view ? L"Partner View: On" : L"Partner View: Off");
+	campaign_text(widget_instance_get_nth_child(panel, 6), selected ? L"" : L"Looking for games...");
+}
+
+void ui_online_coop_lobby_update(struct widget_instance *widget)
+{
+	struct network_game *game = network_game_get_game();
+	struct widget_instance *console = widget->child;
+	struct network_player *players[HALO_COOP_PLAYERS] = {NULL};
+	short i;
+	if (!network_coop_session(game) || !console || !console->child) return;
+	for (i = 0; i < NUMBEROF(game->players); i++)
+	{
+		struct network_player *player = &game->players[i];
+		if (network_player_is_valid(player))
+			players[player->machine_index == 0 ? 0 : 1] = player;
+	}
+	campaign_text(console->child, game->name[0] ? game->name : L"Online Co-op");
+	console->child->next->animation.current_frame_index = 1;
+	for (i = 0; i < HALO_COOP_PLAYERS; i++)
+	{
+		struct widget_instance *row = widget_instance_get_nth_child(console, i + 2);
+		struct widget_instance *icon = row->child;
+		wchar_t name[12] = {0};
+		if (players[i]) ustrncpy(name, players[i]->name, NUMBEROF(name) - 1);
+		icon->animation.current_frame_index = players[i] != NULL;
+		campaign_text(icon->next, players[i] ? name : L"");
+		widget_instance_set_visibility_recursive(icon->next->next, FALSE);
+	}
+	campaign_details(console->next, network_coop_level(game->map.name), game->difficulty, game->player_count);
+}
+
+static boolean campaign_server_visible(struct network_advertised_game const *game)
+{
+	boolean campaign = !game->engine_type && network_coop_level(game->map_name) != NONE;
+	return ui_online_coop_browsing() ? campaign && game->open && game->player_count == 1 :
+		!campaign;
+}
+
 static void custom_map_text(struct widget_instance *widget, char const *caption)
 {
 	unsigned int i;
@@ -918,6 +998,17 @@ static void multiplayer_type_menu_update_extended_description(
 
 	if (index != NONE)
 	{
+		if (ui_widget_definition_get(list_widget->definition_tag_index)->child_count == 5)
+		{
+			if (index == 1)
+			{
+				struct widget_instance *preview = list_widget->parameters.list.extended_description->child;
+				preview->animation.current_frame_index = 2;
+				campaign_text(preview->next, L"Play the campaign with\r\none partner over System Link.");
+				return;
+			}
+			if (index > 1) index--;
+		}
 		list_widget->parameters.list.extended_description->child->
 			animation.current_frame_index = index;
 		list_widget->parameters.list.extended_description->child->next->
@@ -1050,7 +1141,7 @@ static void server_list_menu_update(
 		{
 			if (network_game_client_advertised_game_is_valid(&available_games[game_index]) &&
 				available_games[game_index].platform == _network_game_platform_xbox &&
-				available_games[game_index].open)
+				available_games[game_index].open && campaign_server_visible(&available_games[game_index]))
 			{
 				displayed_servers[displayed_server_count] = &available_games[game_index];
 				displayed_server_count++;
@@ -1063,7 +1154,7 @@ static void server_list_menu_update(
 		{
 			if (network_game_client_advertised_game_is_valid(&available_games[game_index]) &&
 				available_games[game_index].platform == _network_game_platform_xbox &&
-				!available_games[game_index].open)
+				!available_games[game_index].open && campaign_server_visible(&available_games[game_index]))
 			{
 				displayed_servers[displayed_server_count] = &available_games[game_index];
 				displayed_server_count++;
@@ -1073,9 +1164,9 @@ static void server_list_menu_update(
 		widget->parameters.list.list_items = displayed_servers;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		for (game_index = 0; game_index < directory_count && displayed_server_count < (long)NUMBEROF(displayed_servers); game_index++)
-			if (directory_servers[game_index].open) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
+			if (directory_servers[game_index].open && campaign_server_visible(&directory_servers[game_index])) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
 		for (game_index = 0; game_index < directory_count && displayed_server_count < (long)NUMBEROF(displayed_servers); game_index++)
-			if (!directory_servers[game_index].open) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
+			if (!directory_servers[game_index].open && campaign_server_visible(&directory_servers[game_index])) displayed_servers[displayed_server_count++] = &directory_servers[game_index];
 		/* The distinct event changes screens during event processing, never
 		   while traversing the render tree. It is inert after cancelling. */
 		if (network_game_client_directory_should_post_join(client))
@@ -1171,6 +1262,18 @@ static void server_list_menu_update(
 		}
 #endif
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (ui_online_coop_browsing() && widget->parameters.list.extended_description)
+		{
+			short selected = widget->parameters.list.selected_list_item_index;
+			struct network_advertised_game *server = VALID_INDEX(selected, displayed_server_count) ?
+				displayed_servers[selected] : NULL;
+			campaign_details(widget->parameters.list.extended_description,
+				server ? network_coop_level(server->map_name) : NONE, server ? server->score_limit : NONE,
+				server ? server->player_count : 0);
+			return;
+		}
+#endif
 		milliseconds_since_creation = system_milliseconds() - widget->creation_time;
 		match_vassert(
 			"c:\\halo\\SOURCE\\interface\\ui_widget_game_data_input_functions.c",
@@ -2140,6 +2243,7 @@ static void netgame_prejoin_players(
 		for (state_or_index.index = 0; (short)state_or_index.index < 4; state_or_index.index++)
 		{
 			local_player_wants_to_join[(short)state_or_index.index] =
+				(!ui_online_coop_browsing() || state_or_index.index == 0) &&
 				player_ui_local_player_wants_to_play_multiplayer((short)state_or_index.index);
 		}
 
@@ -3064,6 +3168,23 @@ static void multiplayer_game_directions(
 		"expected text box widget for team game directions");
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (network_coop_session(game))
+	{
+		short seconds = network_game_client_get_seconds_to_game_start(global_network_game_client_get());
+		if (seconds < 0)
+		{
+			campaign_text(widget, game->player_count < HALO_COOP_PLAYERS ? L"Waiting for partner" :
+				server ? L"Press START to play" : L"Waiting for host");
+		}
+		else
+		{
+			wchar_t countdown[40];
+			usnprintf(countdown, NUMBEROF(countdown), L"Starting mission in %d", seconds);
+			campaign_text(widget, countdown);
+		}
+		widget->visible = TRUE;
+		return;
+	}
 	/* Native extension: the host may start alone using the existing A/START
 	 * action. Keep the stock directions widget and its original font/layout. */
 	if (server && game && game->player_count == 1 && game->machine_count == 1 &&
@@ -4442,7 +4563,7 @@ static void solo_level_select_list_update_displayed_items(
 			map_description->parameters.text_box.string_list_index =
 				(short)displayed_item_indices[item_index];
 
-			if (persistant_game_data_info.valid == TRUE &&
+			if (!ui_online_coop_browsing() && persistant_game_data_info.valid == TRUE &&
 				displayed_item_indices[item_index] ==
 					(char)persistant_game_data_info.map_index)
 			{

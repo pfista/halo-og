@@ -134,6 +134,10 @@ int device_settings_apply(unsigned long mask,const double values[NUMBER_OF_DEVIC
 #include "interface/native_multiplayer_pause.inc"
 #include "interface/performance_pause_menu.inc"
 #include "include/halo_og_version.h"
+static int online_campaign;
+static int network_coop_active(void) { return online_campaign; }
+enum { _coop_lobby_update = 32045 };
+static void ui_online_coop_lobby_update(struct widget_instance *w) { (void)w; assert(0); }
 #include "interface/game_settings_menu.inc"
 '''
 
@@ -1472,6 +1476,16 @@ static void settings_pause_and_campaign(void) {
         one=open_settings(_ds_solo+i,_ds_audio,i); dispose(one);
     }
     assert(register_calls<MAXIMUM_RUNTIME_UI_TAGS);
+    settings_setup(2);
+    online_campaign=1;
+    assert(game_settings_remap_tag(original_root_ids[0])!=original_root_ids[0]);
+    assert(device_settings_campaign.list[0].child_widgets.count==3);
+    assert(device_settings_campaign.list_children[0][0].widget_tag.index==original_lists[0][0].widget_tag.index);
+    assert(device_settings_campaign.list_children[0][1].widget_tag.index==original_lists[0][3].widget_tag.index);
+    assert(device_settings_campaign.list_children[0][2].vertical_offset==48);
+    assert(device_settings_campaign.list[1].child_widgets.count==5);
+    assert(!memcmp(originals,originals_before,sizeof(originals)));
+    online_campaign=0;
 }
 static void settings_registration_failure(void) {
     settings_setup(0); assert(device_settings_build()); unsigned count=register_calls;

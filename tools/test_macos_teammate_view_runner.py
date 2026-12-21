@@ -348,7 +348,7 @@ class InteractiveRunnerTests(unittest.TestCase):
         invite = "halo-og://join/" + "a1" * 32
         with patch.object(runner.subprocess, "Popen", side_effect=launch), \
                 patch.object(runner, "process_start_time", side_effect=lambda pid: "birth-" + str(pid)), \
-                patch.object(runner, "read_log", return_value=invite), \
+                patch.object(runner, "read_host_invite", return_value=invite), \
                 patch("sys.stdout", new_callable=io.StringIO):
             with self.assertRaisesRegex(OSError, "client startup failed"):
                 runner.run_session(plan)
@@ -398,8 +398,8 @@ class InteractiveRunnerTests(unittest.TestCase):
                                       "bloodgulch", data_root=self.assets)
         peers = [FakeProcess(100 + index) for index in range(4)]
         invite = "halo-og://join/" + "a1" * 32
-        logs = {role: tick(index) + (invite if index == 0 else "")
-                for index, (role, _) in enumerate(ROLES)}
+        logs = {role: tick(index) for index, (role, _) in enumerate(ROLES)}
+        (Path(plan["instances"][0]["folder"]) / "saves/test-host.invite").write_text(invite)
         with patch.object(runner.subprocess, "Popen", side_effect=peers) as launch, \
                 patch.object(runner, "process_start_time", side_effect=lambda pid: "birth-" + str(pid)), \
                 patch.object(runner, "read_log", side_effect=lambda folder: logs[folder.name]), \

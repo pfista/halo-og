@@ -66,6 +66,8 @@ char const *network_game_server_machine_hardware_id(
 void network_game_server_update_ticks(
 	struct network_game_server *server,
 	short tick_count);
+void network_game_server_end_coop(struct network_game_server *server, boolean won);
+boolean network_game_server_set_coop(struct network_game_server *server, short level, short difficulty);
 void network_game_server_change_map_name(
 	struct network_game_server *server,
 	char const *map_name);

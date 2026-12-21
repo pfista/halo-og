@@ -676,6 +676,28 @@ Not tested locally: live Windows, Linux, Android (including `XisoExtractor.java`
 and physical iPhone builds/runs, deployed Cloudflare Worker traffic, live
 multi-machine playtest, and retail Xbox comparisons.
 
+### Two-player online campaign prototype (December 21, 2026)
+
+The requested [Online Co-op](online-coop.md) prototype is an exception to the
+earlier decision to exclude online campaign play. It has a separate menu entry
+and admission check. Stock local Cooperative Play, competitive System Link and
+the 30 Hz simulation remain the baselines. The campaign uses the original pair
+of starts, with one player on each machine. No campaign map edits were taken.
+
+Review of OpenCE through `6761a8b30` for this feature only. The licence boundary
+is `4b09168e`. Halo OG is AGPL-3.0-or-later.
+
+| OpenCE commit | Era | Decision |
+| --- | --- | --- |
+| `8194c5a00` | CC0 | Partial. Adapt host script and AI ownership, distributed actor and object updates, campaign presentation, device events and engine hooks. Exclude the upstream menus, expanded party and vehicle rules, respawn changes for extra players and service or protocol rollout. |
+| `8610b2837` | CC0 | Take authoritative moving door and elevator positions. |
+| `087ca8a87` | CC0 | Take reliable structure BSP changes and readiness reporting so a guest loads the host’s section before receiving its world updates. |
+| `8dad0c759` | CC0 | Take the horizontal rider correction on moving lifts. The host controls vertical movement. |
+| `9d7436bd6` | AGPL-3.0-or-later | Defer gravity-lift logic for additional players. Verify the original pair on the lift. |
+| `cdce33647` | AGPL-3.0-or-later | Defer the Pillar of Autumn blast-door workaround until a two-player reproduction warrants a change. |
+| `d1fd2e25a` | AGPL-3.0-or-later | Exclude the configurable wipe policy. Use the local host checkpoint and refresh guest objects after the revert. |
+| `508d75c6f` | AGPL-3.0-or-later | Exclude the upstream lobby flow. Return both players to the existing Halo OG pregame with the next mission selected on a win. |
+
 ## Desktop OpenGL lens flare visibility
 
 Since `42256112`, Windows and Linux use the latest completed visibility test for each light and
@@ -863,8 +885,9 @@ Halo OG is its own multiplayer network: Halo OG builds play with Halo OG
 builds. Interoperability with OpenCE (formerly cybersecurity) clients and
 discovery services was a goal until November 19, 2026 and no longer is. By
 upstream `307a42ee` (November 16, 2026) OpenCE had moved from protocol 11 to 44,
-adding co-op, new modes, dedicated-server and admission changes that Halo OG
-does not adopt, and it now checks the version explicitly when a client joins.
+adding co-op, new modes, dedicated-server and admission changes. The later
+two-player campaign prototype uses an isolated discovery value and its own
+join handshake. It leaves competitive discovery and gameplay on 20007.
 Halo OG does not follow those versions. Its network version is its own:
 20000 plus the release line of the product version, currently **20007** for
 0.7. Versions 1 to 11 were shared with OpenCE, so Halo OG v0.5.2 and

@@ -18,6 +18,10 @@ FIXTURE = r'''
 #include "networking/network_performance_protocol.h"
 #include "performance_audio.h"
 #include "halo_expanded_cache.h"
+#include "halo_coop_protocol.h"
+#define network_coop_session(game) 0
+#define network_coop_roster_valid(game,complete) 0
+#define network_game_client_joining_coop 0
 typedef unsigned char boolean;
 typedef unsigned char byte;
 typedef unsigned short word;

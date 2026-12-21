@@ -114,6 +114,7 @@ struct dump_datum
 /* port/linux/game/network_objects.c's: a client of the distributed netcode
 makes the host's objects at the host's datum indices, and deletes them only
 on the host's word */
+#include "network_coop.h"
 long network_objects_new_object_index(void);
 boolean network_objects_creating_host_object(void);
 boolean network_objects_may_delete(long object_index);
@@ -2932,6 +2933,7 @@ void objects_scripting_detach(
 		child_object_index!=NONE &&
 		object_get(child_object_index)->object.parent_object_index == parent_object_index)
 	{
+		network_coop_note_detach(parent_object_index, child_object_index);
 		object_detach(child_object_index);
 	}
 
@@ -3872,6 +3874,7 @@ void objects_scripting_attach(
 		child_object_index !=NONE &&
 		object_get(child_object_index)->object.parent_object_index==NONE)
 	{
+		network_coop_note_attach(parent_object_index, parent_marker_name, child_object_index, child_marker_name);
 		object_attach_to_marker(parent_object_index, parent_marker_name, child_object_index, child_marker_name);
 	}
 

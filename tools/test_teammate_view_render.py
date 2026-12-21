@@ -33,6 +33,7 @@ typedef struct { real i,j,k,d; } real_plane3d;
 #define TRUE 1
 #define FALSE 0
 #define NONE (-1)
+static void object_functions_set_for_render(boolean active) { (void)active; }
 #define MIN(a,b) ((a)<(b)?(a):(b))
 #define RASTERIZER_TARGET_RENDER_PRIMARY_WIDTH 640
 #define RASTERIZER_TARGET_RENDER_PRIMARY_HEIGHT 480

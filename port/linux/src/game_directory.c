@@ -248,13 +248,13 @@ void game_directory_set_invite(const char *invite)
 void game_directory_publish(const char *name, const char *map, int engine, int players, int maximum,
     int version, int open, int in_progress, int teams, int score_limit, int oddball_variant, int enabled)
 {
-    static const char *const modes[] = { "", "CTF", "Slayer", "Oddball", "King", "Race" };
+    static const char *const modes[] = { "", "CTF", "Slayer", "Oddball", "King", "Race", HALO_DIRECTORY_COOP_NAME };
     struct halo_directory_game game = {0}; const char *base = map ? map : "";
     int i;
     for (i = 0; base[i]; i++) if (base[i] == '/' || base[i] == '\\') map = base + i + 1;
     snprintf(game.name, sizeof(game.name), "%s", name && *name ? name : "Halo OG");
     snprintf(game.map, sizeof(game.map), "%s", map ? map : "");
-    snprintf(game.gametype, sizeof(game.gametype), "%s", engine >= 1 && engine <= 5 ? modes[engine] : "");
+    snprintf(game.gametype, sizeof(game.gametype), "%s", engine >= 1 && engine <= HALO_DIRECTORY_COOP ? modes[engine] : "");
     game.player_count = players; game.max_players = maximum; game.network_version = version;
     game.open = open; game.in_progress = in_progress; game.has_teams = teams;
     game.score_limit = score_limit; game.oddball_variant = oddball_variant;

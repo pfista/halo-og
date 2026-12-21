@@ -6,18 +6,13 @@ static long teammate_view_player_index = NONE;
 
 static boolean teammate_view_available(void)
 {
+	if (game_in_progress() && network_coop_active())
+		return network_coop_partner_view && local_player_count() == 1 && !cinematic_in_progress();
 	return game_in_progress() && game_engine_running() && local_player_count() == 1 &&
 		(game_connection() == _game_connection_network_server ||
 		 game_connection() == _game_connection_network_client) &&
 		!game_engine_force_single_screen() && !cinematic_in_progress() &&
 		teammate_view_variant_enabled(game_engine_get_variant());
-}
-
-boolean teammate_view_split_screen_active(void)
-{
-	/* Keep the local viewport and HUD layout stable while the teammate dies,
-	 * respawns, changes teams or temporarily has no usable camera. */
-	return teammate_view_available();
 }
 
 static boolean teammate_view_valid_player(long player_index)
@@ -53,6 +48,15 @@ static long teammate_view_find_player(void)
 		if (teammate_view_valid_player(iterator.datum_index))
 			return iterator.datum_index;
 	return NONE;
+}
+
+boolean teammate_view_split_screen_active(void)
+{
+	/* Keep the local viewport and HUD layout stable while the teammate dies,
+	 * respawns, changes teams or temporarily has no usable camera. */
+	if (game_in_progress() && network_coop_active())
+		return teammate_view_find_player() != NONE;
+	return teammate_view_available();
 }
 
 long teammate_view_get_player_index(short window_index)

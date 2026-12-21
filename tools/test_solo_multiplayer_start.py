@@ -83,6 +83,10 @@ struct network_game_server {
 };
 struct network_message { short kind; };
 static struct network_game_server server;
+static boolean coop;
+#define network_game_server_get_game(s) (&(s)->game)
+#define network_coop_session(game) coop
+#define network_coop_roster_valid(game,complete) ((game)->player_count == 2)
 static struct network_connection connections[MAXIMUM_NETWORK_MACHINE_COUNT];
 static struct game_variant playlist_variant;
 static struct network_player network_game_server_start_players[MAXIMUM_NETWORK_PLAYER_COUNT];
@@ -303,6 +307,17 @@ static void incomplete_lobbies(void) {
     }
 }
 static void authorization(void) {
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+    reset(FALSE,FALSE); coop=TRUE;server.game.minimum_players=server.game.maximum_players=2;
+    player(0,0,0);request(0,_network_game_server_countdown_event_player_joined);
+    assert(!server.countdown_state.active);
+    machine(1,FALSE);player(1,1,0);
+    network_game_server_update_countdown(&server,_network_game_server_countdown_event_player_joined);
+    assert(!server.countdown_state.active);
+    request(1,_network_game_server_countdown_event_player_joined);assert(!server.countdown_state.active);
+    request(0,_network_game_server_countdown_event_player_joined);assert(server.countdown_state.active);
+    coop=FALSE;
+#endif
     reset(FALSE,FALSE); player(0,0,0);
     for(short requester=0;requester<2;requester++) {
         request(requester,4); assert(!server.countdown_state.active); /* Internal event is never accepted on the wire. */
