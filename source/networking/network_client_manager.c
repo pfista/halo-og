@@ -2546,7 +2546,7 @@ struct network_game_client *network_game_client_create(
 
 	network_game_client_dont_use_directly.connection = network_connection_new(
 		_network_connection_type_client,
-		NETWORK_GAME_CLIENT_PORT);
+		network_game_is_splitscreen_local() ? 0 : NETWORK_GAME_CLIENT_PORT);
 
 	if (network_game_client_dont_use_directly.connection)
 	{
@@ -3057,7 +3057,7 @@ static boolean network_game_client_idle_searching(
 			struct transport_address server_address;
 
 			server_address.address.long_words[0] = IPV4_LOOPBACK_ADDRESS;
-			server_address.port = NETWORK_GAME_SERVER_PORT;
+			server_address.port = network_game_server_bound_port(global_network_game_server_get());
 			server_address.address_length = IPV4_ADDRESS_LENGTH;
 			local_game.platform = network_game_get_local_platform();
 

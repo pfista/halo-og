@@ -209,6 +209,7 @@ symbols in this file:
 #include "cseries/errors.h"
 #include "bungie_net/common/message_header.h"
 #include "bungie_net/network/transport.h"
+#include "bungie_net/network/transport_address_constants.h"
 #include "bungie_net/network/transport_endpoint_winsock.h"
 #include "memory/circular_queue.h"
 #include "network_connection.h"
@@ -1100,10 +1101,19 @@ static boolean network_connection_idle_client_reliable_endpoint(
 	return success;
 }
 
+word network_connection_bound_port(struct network_connection const *connection)
+{
+	return connection->well_known_port;
+}
+
 struct network_connection *network_connection_new(
 	unsigned long flags,
 	word well_known_port)
 {
+	/* A zero port requests a private, loopback-only connection. The local
+	   client must follow the listener the OS gave this process, even when
+	   another copy of the game owns the System Link port. */
+	boolean local_only = well_known_port == 0;
 	struct network_connection *connection = NULL;
 	long reliable_queue_size;
 	long unreliable_queue_size;
@@ -1120,7 +1130,7 @@ struct network_connection *network_connection_new(
 		match_assert(
 			"c:\\halo\\SOURCE\\networking\\network_connection.c",
 			0xA3,
-			well_known_port > MAXIMUM_RESERVED_NETWORK_PORT);
+			local_only || well_known_port > MAXIMUM_RESERVED_NETWORK_PORT);
 		server = debug_malloc(
 			sizeof(struct network_server_connection),
 			TRUE,
@@ -1179,8 +1189,11 @@ struct network_connection *network_connection_new(
 			struct transport_address server_address = {0};
 
 			server_address.address_length = IPV4_ADDRESS_LENGTH;
+			if (local_only) server_address.address.long_words[0] = IPV4_LOOPBACK_ADDRESS;
 			server_address.port = well_known_port;
 			if (bind_endpoint(connection->reliable_endpoint, &server_address) ||
+				(local_only && (get_endpoint_address(connection->reliable_endpoint, &server_address) ||
+					server_address.port <= MAXIMUM_RESERVED_NETWORK_PORT)) ||
 				set_endpoint_blocking(connection->reliable_endpoint, FALSE) ||
 				listen_endpoint(connection->reliable_endpoint) ||
 				add_endpoint_to_set(
@@ -1189,6 +1202,7 @@ struct network_connection *network_connection_new(
 			{
 				success = FALSE;
 			}
+			well_known_port = server_address.port;
 		}
 
 		if (success)
@@ -1205,7 +1219,7 @@ struct network_connection *network_connection_new(
 			struct transport_address address;
 
 			address.address_length = IPV4_ADDRESS_LENGTH;
-			address.address.long_words[0] = 0;
+			address.address.long_words[0] = local_only ? IPV4_LOOPBACK_ADDRESS : 0;
 			address.port = network_connection_datagram_port(connection, well_known_port);
 			connection->well_known_port = well_known_port;
 			if (bind_endpoint(connection->unreliable_endpoint, &address) ||
@@ -1261,7 +1275,7 @@ static word network_connection_datagram_port(
 	struct network_connection *connection,
 	word well_known_port)
 {
-	if (TEST_FLAG(connection->flags, _connection_create_clientside_client_bit) &&
+	if (well_known_port && TEST_FLAG(connection->flags, _connection_create_clientside_client_bit) &&
 		transport_udp_port_taken(well_known_port))
 	{
 		network_event("the client port %d is another game's; listening on another", well_known_port);

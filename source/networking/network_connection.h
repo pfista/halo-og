@@ -51,6 +51,7 @@ boolean network_connection_connect(
 struct network_connection *network_connection_new(
 	unsigned long flags,
 	word well_known_port);
+word network_connection_bound_port(struct network_connection const *connection);
 boolean network_connection_read(
 	struct network_connection *connection,
 	void *buffer,

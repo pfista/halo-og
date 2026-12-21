@@ -1465,6 +1465,11 @@ static boolean network_game_server_machine_may_add_player_ingame(
 
 /* ---------- public code */
 
+word network_game_server_bound_port(struct network_game_server const *server)
+{
+	return network_connection_bound_port(server->connection);
+}
+
 struct network_game_server *network_game_server_create(
 	void)
 {
@@ -1483,7 +1488,7 @@ struct network_game_server *network_game_server_create(
 	{
 		server->connection = network_connection_new(
 			FLAG(_connection_create_server_bit),
-			NETWORK_GAME_SERVER_PORT);
+			network_game_should_accept_remote_connections() ? NETWORK_GAME_SERVER_PORT : 0);
 
 		if (server->connection != NULL)
 		{

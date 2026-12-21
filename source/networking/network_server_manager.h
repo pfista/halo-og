@@ -25,6 +25,7 @@ struct game_variant;
 
 struct network_game_server *network_game_server_create(
 	void);
+word network_game_server_bound_port(struct network_game_server const *server);
 void network_game_server_dispose(
 	struct network_game_server *server);
 boolean network_game_server_idle(

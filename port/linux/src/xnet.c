@@ -187,11 +187,15 @@ static void net_settings_read(void)
 	net_settings.read = 1;
 }
 
+/* Keep private Forge and split-screen connections on loopback even if a
+   LAN adapter has been selected for System Link. */
+extern unsigned char network_game_is_splitscreen_local(void);
+
 /* the address to use in place of INADDR_ANY, if network.address is set */
 static int local_address_setting(unsigned long *address)
 {
 	net_settings_read();
-	if (!net_settings.has_local_address)
+	if (!net_settings.has_local_address || network_game_is_splitscreen_local())
 		return 0;
 	*address = net_settings.local_address;
 	return 1;
