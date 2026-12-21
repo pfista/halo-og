@@ -67,10 +67,12 @@ async function setup(t, {inspectStorage = false} = {}) {
 test('public Forge downloads live only with the game and stay out of list responses', async (t) => {
   const {request, storage} = await setup(t, {inspectStorage: true});
   const payload = Buffer.alloc(40 + 20 * 128);
-  payload.write('HOGF');
+  payload.write('OGMP');
   payload[4] = 1;
   payload[6] = 128;
   payload.writeInt32LE(-2352, 40);
+  payload[54] = 5;
+  payload[55] = 180;
   const encode = () => Buffer.concat([payload, createHash('sha256').update(payload).digest()]);
   const data = encode();
   const body = {...listing, in_progress: true, forge_layout: data.toString('base64')};
@@ -83,12 +85,18 @@ test('public Forge downloads live only with the game and stay out of list respon
   assert.equal(game.forge_layout, undefined);
   const file = await request(game.forge_download);
   assert.equal(file.status, 200);
+  assert.match(file.headers.get('Content-Disposition'), /\.ogmap"/);
   assert.deepEqual(Buffer.from(await file.arrayBuffer()), data);
   assert.equal((await request(url, 'PUT', body, 'b'.repeat(64))).status, 403);
   assert.equal((await request(url, 'PUT', {...body, in_progress: false}, lease)).status, 400);
-  payload[56] = 24;
+  for (const [index, invalid] of [[54, 6], [55, 31], [55, 195], [56, 24], [59, 1]]) {
+    const saved = payload[index];
+    payload[index] = invalid;
+    assert.equal((await request(url, 'PUT', {...body, forge_layout: encode().toString('base64')}, lease)).status, 400);
+    payload[index] = saved;
+  }
   for (const bad of ['garbage', 'A'.repeat(3513), data.subarray(1).toString('base64'),
-    encode().toString('base64'), Buffer.alloc(92).toString('base64'), body.forge_layout.slice(0, -4) + 'AAAA']) {
+    Buffer.alloc(92).toString('base64'), body.forge_layout.slice(0, -4) + 'AAAA']) {
     assert.equal((await request(url, 'PUT', {...body, forge_layout: bad}, lease)).status, 400);
   }
   assert.equal((await request(url, 'PUT', listing, lease)).status, 200);

@@ -7,6 +7,10 @@ enum
 	FORGE_LIMIT = 128,
 	FORGE_UNITS = 256,
 	FORGE_TURN = 24,
+	FORGE_LAST_MODE = 5, /* CTF through Race. Zero applies to every game. */
+	FORGE_DEFAULT_SECONDS = 30,
+	FORGE_TIMER_STEP = 15,
+	FORGE_MAX_SECONDS = 180,
 	FORGE_HEADER = 72,
 	FORGE_RECORD = 20,
 	FORGE_BYTES = FORGE_HEADER + FORGE_LIMIT * FORGE_RECORD,
@@ -21,6 +25,7 @@ struct forge_piece
 	int x, y, z;
 	unsigned short asset;
 	unsigned char yaw, pitch, roll;
+	unsigned char mode, seconds; /* Zero seconds selects the default interval. */
 };
 
 struct forge_layout

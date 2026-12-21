@@ -56,7 +56,10 @@ def main():
             settings = [line for line in config.read_text().replace("[network]",
                         '[network]\npublic_games = false\ndirectory_url = ""').splitlines()
                         if not line.startswith(("test_input ", "network_test_shoot", "network_test_kill",
-                                                "network_test_start"))]
+                                                "network_test_start", "broadcast ="))]
+            # The join bot accepts the first advertised game. Keep ordinary
+            # discovery away from 127.0.0.1:5150 so it only sees our invite.
+            settings.insert(settings.index("[network]") + 1, 'broadcast = "127.0.0.2"')
             settings += ["network_test_start = 4.0", "ui_layout_check = true"]
             settings += ["telnet_console = true", f"telnet_console_port = {args.port + (folder == client)}"]
             if pictures:
@@ -103,16 +106,19 @@ def main():
         wait_for(server, host, r"Forge: Undone \(1 placements\)", 4)
         # Rise before placing a pickup so it is clear of the boulder.
         press("a a a")
-        press("x right a right rt x right a right right rt")
+        press("x right a right down right right down right a rt x right a right right rt")
         wait_for(server, host, r"Forge: placed Red Spawn \(3 placements\)", 4)
         shot("placed")
         press("down")
         shot("tools")
         press("up up up a a")
         wait_for(server, host, "Forge: Layout saved", 4)
-        files = list((host / "saves/u").glob("*.hogf"))
+        files = list((host / "saves/u").glob("*.ogmap"))
         if len(files) != 1 or files[0].stat().st_size != 132:
             raise RuntimeError("Expected three saved placement records")
+        data = files[0].read_bytes()
+        if data[:6] != b"OGMP\x01\x00" or data[74:76] != bytes([2, 45]):
+            raise RuntimeError("Expected an OG Map V1 Slayer pickup with a 45-second respawn")
         press("down up a a")
         wait_for(server, host, r"Forge: Layout cleared \(0 placements\)", 4)
         count = 3
@@ -153,7 +159,7 @@ def main():
             raise RuntimeError("Guest save action missing")
         guest_console.press("a")
         guest_console.press("a")
-        copies = list((client / "saves/u").glob("*.hogf"))
+        copies = list((client / "saves/u").glob("*.ogmap"))
         if len(copies) != 1 or copies[0].read_bytes() != files[0].read_bytes():
             raise RuntimeError("Guest did not save exactly one matching copy")
         print("Late join, two-way updates, host edit lock and byte-identical guest copy passed.")

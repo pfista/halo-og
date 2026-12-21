@@ -18,7 +18,7 @@
 
 void platform_log(char const *format, ...);
 
-enum { RED_START = 0xfffe, BLUE_START = 0xffff, MAX_ASSETS = 256, ALL_MODES = 12 };
+enum { MAX_ASSETS = 256, ALL_MODES = 12 };
 static struct forge_asset assets[MAX_ASSETS];
 static int asset_count;
 static struct forge_layout world;
@@ -29,6 +29,11 @@ static int preview_source = NONE;
 static struct tag_block original_starts;
 static struct player_starting_location starts[MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK];
 static int playing;
+
+int forge_is_pickup(struct forge_asset const *asset)
+{
+	return asset->category == FORGE_PICKUP || asset->category == FORGE_ROLE;
+}
 
 int forge_can_edit(void)
 {
@@ -75,12 +80,22 @@ static void catalog(void)
 		"needler", "plasma pistol", "plasma rifle"
 	};
 	static char const *const equipment[] = {"health pack", "active camouflage", "over shield"};
+	/* V1 role IDs are stable across maps. Resolve a role only from the
+	   approved definitions above. Never substitute a different power tier. */
+	static struct { unsigned short id; int first, second; char const *label; } const roles[] = {
+		{FORGE_POWER_BLAST, 4, NONE, "Power - Explosive"},
+		{FORGE_POWER_RANGE, 3, NONE, "Power - Precision"},
+		{FORGE_CLOSE, 2, NONE, "Specialist - Close"},
+		{FORGE_AUTO, 1, 7, "Standard - Automatic"}
+	};
+	long available[NUMBEROF(weapons)];
 	struct tag_iterator it;
 	long index;
 	int i;
 	asset_count = 0;
 	tag_iterator_new(&it, 'scen');
-	while (asset_count < MAX_ASSETS - 16 && (index = tag_iterator_next(&it)) != NONE)
+	while (asset_count < (int)(MAX_ASSETS - NUMBEROF(weapons) - NUMBEROF(equipment) - NUMBEROF(roles) - 2)
+		&& (index = tag_iterator_next(&it)) != NONE)
 	{
 		struct _object_definition const *d = &object_definition_get(index)->object;
 		char const *name = tag_get_name(index), *leaf = name;
@@ -96,8 +111,12 @@ static void catalog(void)
 		char path[96];
 		snprintf(path, sizeof(path), "weapons\\%s\\%s", weapons[i], weapons[i]);
 		index = tag_loaded('weap', path);
+		available[i] = NONE;
 		if (index != NONE && object_definition_get(index)->object.type == _object_type_weapon)
+		{
+			available[i] = index;
 			add_asset(FORGE_PICKUP, index, DATUM_INDEX_TO_ABSOLUTE_INDEX(index), weapons[i], 0.3f);
+		}
 	}
 	for (i = 0; i < (int)NUMBEROF(equipment); i++)
 	{
@@ -107,8 +126,14 @@ static void catalog(void)
 		if (index != NONE && object_definition_get(index)->object.type == _object_type_equipment)
 			add_asset(FORGE_PICKUP, index, DATUM_INDEX_TO_ABSOLUTE_INDEX(index), equipment[i], 0.3f);
 	}
-	add_asset(FORGE_SPAWN, NONE, RED_START, "Red Spawn", 0.25f);
-	add_asset(FORGE_SPAWN, NONE, BLUE_START, "Blue Spawn", 0.25f);
+	add_asset(FORGE_SPAWN, NONE, FORGE_RED_START, "Red Spawn", 0.25f);
+	add_asset(FORGE_SPAWN, NONE, FORGE_BLUE_START, "Blue Spawn", 0.25f);
+	for (i = 0; i < (int)NUMBEROF(roles); i++)
+	{
+		index = available[roles[i].first];
+		if (index == NONE && roles[i].second != NONE) index = available[roles[i].second];
+		if (index != NONE) add_asset(FORGE_ROLE, index, roles[i].id, roles[i].label, 0.3f);
+	}
 }
 
 int forge_asset_count(void) { return asset_count; }
@@ -121,6 +146,63 @@ struct forge_asset const *forge_lookup(unsigned id)
 }
 
 struct forge_layout const *forge_current(void) { return &world; }
+
+int forge_objective_type(int mode)
+{
+	switch (mode)
+	{
+	case game_engine_ctf: return _netgame_flag_ctf_flag;
+	case game_engine_oddball: return _netgame_flag_oddball_ball_spawn;
+	case game_engine_king: return _netgame_flag_hill;
+	case game_engine_race: return _netgame_flag_race_track;
+	default: return NONE;
+	}
+}
+
+/* Check the draft, including its extra starts, without replacing the live
+   scenario or promising that every variant will play well. */
+char const *forge_mode_check(int mode)
+{
+	struct tag_block const *flags = &global_scenario_get()->netgame_flags;
+	struct player_starting_location const *base = original_starts.address;
+	struct scenario_netgame_flag const *markers = flags->address;
+	int i, count = 0, red = 0, blue = 0, points = 0;
+	unsigned seen = 0;
+	int type = forge_objective_type(mode);
+	for (i = 0; i < original_starts.count; i++)
+		if (match_game_type(mode, 4, base[i].game_types))
+		{
+			red += base[i].team_index == 0;
+			blue += base[i].team_index == 1;
+			count++;
+		}
+	for (i = 0; i < world.count; i++)
+	{
+		struct forge_piece const *p = &world.pieces[i];
+		if (p->mode && p->mode != mode) continue;
+		if (p->asset == FORGE_RED_START) { red++; count++; }
+		if (p->asset == FORGE_BLUE_START) { blue++; count++; }
+	}
+	if (!count) return "No starts";
+	if (mode == game_engine_ctf && (!red || !blue)) return red ? "No blue starts" : "No red starts";
+	for (i = 0; type != NONE && i < flags->count; i++)
+	{
+		int id = markers[i].team_index;
+		if (markers[i].type != type) continue;
+		points++;
+		if (mode == game_engine_ctf || mode == game_engine_race)
+		{
+			if (!VALID_INDEX(id, (mode == game_engine_ctf ? 2 : 32))) return "Invalid goal ID";
+			if (seen & (1u << id)) return "Duplicate ID";
+			seen |= 1u << id;
+		}
+	}
+	if (mode == game_engine_ctf && seen != 3) return "Missing base";
+	if (mode == game_engine_race && (seen & 3) != 3) return "Missing gates";
+	if (mode == game_engine_oddball && !points) return "No ball starts";
+	if (mode == game_engine_king && points < 3) return "Check hill";
+	return count < 4 ? "Few starts" : NULL;
+}
 
 int forge_can_copy(void)
 {
@@ -222,7 +304,9 @@ static long spawn(struct forge_piece const *p)
 	data.position = forge_position(p);
 	data.forward = matrix.forward;
 	data.up = matrix.up;
-	SET_FLAG(data.flags, _new_object_skip_variant_remap_bit, TRUE);
+	/* A pinned pickup keeps its authored definition. Weapon roles follow
+	   the host's weapon set using the same remap as scenario equipment. */
+	SET_FLAG(data.flags, _new_object_skip_variant_remap_bit, asset->category != FORGE_ROLE);
 	/* Match static model permutations even when joining late. */
 	if (asset->category == FORGE_SCENERY) set_random_seed(1u + p->asset);
 	index = object_new(&data);
@@ -280,9 +364,10 @@ int forge_replace(struct forge_layout const *next)
 		struct forge_piece const *piece = &next->pieces[i];
 		struct forge_asset const *asset = forge_lookup(piece->asset);
 		real_point3d pos = forge_position(piece);
-		if (!asset || !forge_point_valid(&pos)) return FALSE;
+		if (!asset || !forge_point_valid(&pos) || (piece->seconds && !forge_is_pickup(asset)) ||
+			(piece->mode && asset->category == FORGE_SCENERY)) return FALSE;
 		if (asset->category == FORGE_SPAWN) extra++;
-		if (asset->category == FORGE_PICKUP) pickups++;
+		if (forge_is_pickup(asset)) pickups++;
 	}
 	if (pickups > 32 || original_starts.count + extra > MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK)
 		return FALSE;
@@ -326,7 +411,7 @@ void forge_begin_building(void)
 	playing = FALSE;
 	global_scenario_get()->players = original_starts;
 	for (i = 0; i < world.count; i++)
-		if (forge_lookup(world.pieces[i].asset)->category == FORGE_PICKUP)
+		if (forge_is_pickup(forge_lookup(world.pieces[i].asset)))
 		{
 			long index = forge_object(i);
 			if (index != NONE && object_get(index)->object.parent_object_index == NONE)
@@ -350,9 +435,9 @@ void forge_begin_play(void)
 			memset(start, 0, sizeof(*start));
 			start->position = forge_position(p);
 			start->facing = p->yaw * DEGREES_TO_RADIANS(360.f / FORGE_TURN);
-			start->team_index = p->asset == BLUE_START;
+			start->team_index = p->asset == FORGE_BLUE_START;
 			start->structure_bsp_reference_index = global_structure_bsp_index_get();
-			start->game_types[0] = ALL_MODES;
+			start->game_types[0] = p->mode ? p->mode : ALL_MODES;
 		}
 		pickup_due[i] = 0;
 	}
@@ -376,13 +461,15 @@ void forge_update(void)
 	for (i = 0; i < world.count; i++)
 	{
 		long index;
-		if (forge_lookup(world.pieces[i].asset)->category != FORGE_PICKUP) continue;
+		struct forge_piece const *p = &world.pieces[i];
+		if ((p->mode && p->mode != game_engine_get_variant()->game_engine_index) ||
+			!forge_is_pickup(forge_lookup(p->asset))) continue;
 		index = forge_object(i);
 		if (index != NONE && object_get(index)->object.parent_object_index == NONE) continue;
 		if (instances[i] != NONE)
 		{
 			instances[i] = NONE;
-			pickup_due[i] = now + 30 * TICKS_PER_SECOND;
+			pickup_due[i] = now + (p->seconds ? p->seconds : FORGE_DEFAULT_SECONDS) * TICKS_PER_SECOND;
 		}
 		if (now >= pickup_due[i])
 		{

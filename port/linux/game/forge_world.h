@@ -4,7 +4,9 @@
 #include "forge.h"
 #include "forge_layout.h"
 
-enum { FORGE_SCENERY, FORGE_PICKUP, FORGE_SPAWN, FORGE_CATEGORIES };
+enum { FORGE_SCENERY, FORGE_PICKUP, FORGE_SPAWN, FORGE_ROLE, FORGE_CATEGORIES };
+enum { FORGE_POWER_BLAST = 0xfff0, FORGE_POWER_RANGE, FORGE_CLOSE, FORGE_AUTO,
+	FORGE_RED_START = 0xfffe, FORGE_BLUE_START };
 struct forge_asset
 {
 	unsigned short id;
@@ -17,6 +19,9 @@ struct forge_asset
 struct forge_asset const *forge_asset_at(int index);
 struct forge_asset const *forge_lookup(unsigned id);
 int forge_asset_count(void);
+int forge_is_pickup(struct forge_asset const *asset);
+char const *forge_mode_check(int mode);
+int forge_objective_type(int mode);
 struct forge_layout const *forge_current(void);
 int forge_world_open(void);
 void forge_world_close(void);

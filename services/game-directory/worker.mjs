@@ -158,14 +158,14 @@ function validateListing(body) {
   };
 }
 
-// HOGF v1 is a bounded list of placements from an installed map. The game
+// OG Map V1 is a bounded list of placements from an installed map. The game
 // must still check the exact cache, catalog, collision space and object budget.
 async function validateForgeLayout(encoded) {
   const invalid = () => new ApiError(400, 'invalid_forge_layout');
   if (typeof encoded !== 'string' || encoded.length > 3512) throw invalid();
   let binary;
   try { binary = atob(encoded); } catch { throw invalid(); }
-  if (binary.length < 92 || binary.slice(0, 6) !== 'HOGF\x01\x00' || btoa(binary) !== encoded) throw invalid();
+  if (binary.length < 92 || binary.slice(0, 6) !== 'OGMP\x01\x00' || btoa(binary) !== encoded) throw invalid();
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
   if (bytes[6] > 128 || bytes[7] || bytes.length !== 72 + 20 * bytes[6]) throw invalid();
   const view = new DataView(bytes.buffer);
@@ -173,7 +173,8 @@ async function validateForgeLayout(encoded) {
     for (let axis = 0; axis < 12; axis += 4) {
       if (Math.abs(view.getInt32(pos + axis, true)) > 5000 * 256) throw invalid();
     }
-    if (view.getUint32(pos + 12, true) > 65535 || bytes[pos + 16] >= 24 ||
+    const mode = bytes[pos + 14], seconds = bytes[pos + 15];
+    if (mode > 5 || seconds > 180 || seconds % 15 || bytes[pos + 16] >= 24 ||
         bytes[pos + 17] >= 24 || bytes[pos + 18] >= 24 || bytes[pos + 19]) throw invalid();
   }
   const checksum = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(0, -32)));
@@ -327,7 +328,7 @@ export class GameDirectory {
         const encoded = row && JSON.parse(row.listing).forge_layout;
         if (!encoded) throw new ApiError(404, 'layout_unavailable');
         return new Response(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)), {
-          headers: {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="layout.hogf"',
+          headers: {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="layout.ogmap"',
             'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*'},
         });
       }

@@ -7,6 +7,63 @@ conversion targets Xbox NTSC v5 build `01.10.12.2276`. Follow the
 The current download path supplies complete playable `.map` files; the local
 package-reconstruction experiment has been set aside.
 
+## OG Map V1
+
+A `.ogmap` is a playable Forge layout for one exact, locally installed
+multiplayer cache. We continue to distribute tested Xbox v5 maps. Their
+geometry, collision, textures, sounds, scripts and original placements stay
+in the base. A layout carries only additions. The [in-game editor](playtesting.md#forge-prototype)
+uses the same file for private saves, live joins and optional public downloads.
+
+The map author chooses a location, team, game type and pickup interval.
+An exact pickup stays pinned. A weapon role resolves to a definition the
+base already contains, then goes through the host's native weapon-set rules.
+Power roles start at 120 seconds, other pickups at 30. The countdown starts
+when a pickup is taken or removed. Carrying an item never deletes it on respawn.
+These timers apply only to Forge additions. Fiesta starting loadouts and
+original item collections keep their own rules.
+
+The editor checks starts, flag homes, ball spawns, hill points and Race
+checkpoints separately. These checks help authors find missing markers.
+Only playtesting can establish fairness or scoring behavior. Objectives
+remain authored in the base. Added team starts use the engine's normal
+mode filtering. Changing the editor filter leaves match rules alone.
+
+### File format
+
+All integers are little-endian. The first 40 bytes contain ASCII `OGMP`,
+version 1 as a 16-bit integer, the 16-bit placement count (0–128) and
+the 32-byte SHA-256 of the installed cache. Each placement takes 20 bytes.
+
+| Offset | Contents |
+| --- | --- |
+| 0–11 | Signed 32-bit X, Y and Z in 1/256 world units, each within ±5,000 units |
+| 12–13 | Approved map tag index or one of the reserved IDs below |
+| 14 | 0 for all types, 1 CTF, 2 Slayer, 3 Oddball, 4 King, 5 Race |
+| 15 | Pickup respawn in seconds, 0 for 30 or 15–180 in increments of 15 |
+| 16–18 | Yaw, pitch and roll in 15° steps from 0 to 23 |
+| 19 | Zero |
+
+IDs `fff0`–`fff3` select explosive power, precision power, close-range
+specialist and standard automatic weapons. IDs `fffe` and `ffff` add red
+and blue starts. Scenery applies to every mode. Only pickups have timers.
+The last 32 bytes are the SHA-256 of the preceding bytes. The checksum
+detects damage. Each peer still verifies the base, catalog, bounds, valid
+placement space and budgets. Empty drafts save locally. Live transfers
+require at least one placement. The local prototype's `.hogf` slots remain
+readable, with all new writes in OG Map V1.
+
+### Import and distribution
+
+Keep raw Custom Edition and MCC caches as inputs to the
+[offline importer](map-conversion-pipeline.md). A converted map needs
+validation before distribution. Create a Forge layout against that tested
+base. A different conversion changes the base digest, even for the same
+map name. Revalidate placements and role resolutions against the new base
+before migrating a layout. V1 cannot supply a missing weapon or load a raw
+MCC map. Future shared asset packs need versioned dependencies and a
+resolved asset list agreed by every peer before joining.
+
 ## Runtime support for compatible v5 maps
 
 Place a compatible v5 multiplayer cache in the active data root's `maps/`

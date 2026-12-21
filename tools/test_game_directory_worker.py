@@ -138,7 +138,7 @@ int main(int count, char **arguments)
     static const struct event absent[] = {{0,"POST",201,0},{200,"DELETE",404,0},{200,"POST",201,0}};
     assert(count == 2); mode = arguments[1];
     if (!strcmp(mode, "forge")) {
-        unsigned char bytes[FORGE_BYTES] = {72,79,71,70,1};
+        unsigned char bytes[FORGE_BYTES] = {'O','G','M','P',1};
         char json[4097];
         assert(!game_directory_share_forge(bytes, sizeof(bytes)));
         running = 1;
@@ -149,9 +149,9 @@ int main(int count, char **arguments)
         assert(encode_listing(&hosted, json, sizeof(json), forge_body) && !strstr(json,"forge_layout"));
         hosted.in_progress = 1;
         assert(encode_listing(&hosted, json, sizeof(json), forge_body));
-        assert(strstr(json, "\"forge_layout\":\"SE9HRgEA") && strlen(json) < 4096);
+        assert(strstr(json, "\"forge_layout\":\"T0dNUAEA") && strlen(json) < 4096);
         assert(!game_directory_share_forge(bytes, sizeof(bytes)+1));
-        assert(game_directory_share_forge(bytes, 2) && !strcmp(forge_body, "SE8="));
+        assert(game_directory_share_forge(bytes, 2) && !strcmp(forge_body, "T0c="));
         game_directory_set_invite(NULL);
         assert(encode_listing(&hosted, json, sizeof(json), forge_body) && !strstr(json, "forge_layout"));
         return 0;

@@ -138,8 +138,11 @@ Restart Halo OG after its first installation; Mac shows progress in
 
 ### Forge prototype
 
-Host **System Link** alone, choose **Blood Gulch** and **Slayer**, start the
-match, then open **Pause → Forge**. Keep **Join In Progress** on. The editor
+Choose **Forge** on the home screen, then choose an installed multiplayer map.
+This opens a private Slayer session on a loopback port. Use **B** to go back
+from map selection. For a shared session, host **System Link** alone, select the
+base map and game type, start the match, then open **Pause → Forge**.
+Keep **Join In Progress** on if friends will join. The editor
 needs one local player, an unlocked game type, a verified multiplayer map
 with one structure BSP, and no connected guests. The match clock keeps running.
 
@@ -152,9 +155,17 @@ with one structure BSP, and no connected guests. The match clock keeps running.
 | Open palette, grab or place | X, right trigger | E, left click |
 | Duplicate or stamp another | Y | Tab |
 | Cancel or delete a held piece | B or X | Backspace or E |
-| Change reach, ground, change grid | Left/right, hold up, down | Left/right, hold up, down |
+| Change reach, ground, grid for scenery | Left/right, hold up, down | Left/right, hold up, down |
+| Edit a held pickup or spawn | Down, left/right to adjust, A to apply | Down, left/right to adjust, Enter to apply |
 | Turn, tilt, roll | Hold left trigger and use left/right, up/down, bumpers | Hold right mouse and use arrows, then X and L on Mac or X and Q on Windows/Linux for roll |
 | Undo, redo, tools, play while empty-handed | Left, right, down, up | Arrow keys |
+
+Choose **Pickups** for a fixed item or **Weapon roles** for a slot affected by
+the host's weapon set. Hold an item and press **Down** to set a game type
+and pickup respawn interval. **B** cancels the changes. **Tools → Game types**
+checks player starts and objectives. Select a type to inspect its markers
+and filter placements. New pickups and starts inherit this filter. Choose
+**All types** to clear it. The view leaves the running game type unchanged.
 
 Back out of the palette to fly. With empty hands, press **Down → Save layout**
 and choose one of six slots for this map. **Up** returns to play. To reopen the
@@ -165,7 +176,7 @@ The palette depends on the map. Build with up to 128 placements, including
 up to 32 weapon and powerup pickups. Team starts supplement existing starts
 within the scenario limit. Static level geometry and existing objects stay
 in place. The layout contains only placement data, so everyone needs the
-same base map and a Forge-capable build.
+same base map and a build that supports [OG Map V1](community-maps.md#og-map-v1).
 
 Once the host returns to play, join normally through System Link or an invite.
 The host sends the layout automatically and editing stays locked until every

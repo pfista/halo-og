@@ -2,7 +2,7 @@
 #include "halo_sha256.h"
 #include <stdio.h>
 
-/* HOGF v1. Fixed point, little endian, no runtime pointers or asset bytes.
+/* OG Map V1. Fixed point, little endian, no runtime pointers or asset bytes.
    An asset is looked up in the same verified map's restricted palette on
    both peers. The trailer digest covers all the preceding bytes. */
 static void put32(unsigned char *p, unsigned n)
@@ -31,14 +31,15 @@ static int valid_piece(struct forge_piece const *p)
 	int limit = 5000 * FORGE_UNITS;
 	return p->x >= -limit && p->x <= limit && p->y >= -limit && p->y <= limit &&
 		p->z >= -limit && p->z <= limit && p->yaw < FORGE_TURN &&
-		p->pitch < FORGE_TURN && p->roll < FORGE_TURN;
+		p->pitch < FORGE_TURN && p->roll < FORGE_TURN && p->mode <= FORGE_LAST_MODE &&
+		p->seconds <= FORGE_MAX_SECONDS && !(p->seconds % FORGE_TIMER_STEP);
 }
 
 int forge_encode(unsigned char *bytes, struct forge_layout const *layout)
 {
 	int i, size = FORGE_HEADER;
 	if (layout->count < 0 || layout->count > FORGE_LIMIT) return 0;
-	memcpy(bytes, "HOGF\1\0", 6);
+	memcpy(bytes, "OGMP\1\0", 6);
 	bytes[6] = (unsigned char)layout->count;
 	bytes[7] = 0;
 	memcpy(bytes + 8, layout->base, 32);
@@ -50,7 +51,10 @@ int forge_encode(unsigned char *bytes, struct forge_layout const *layout)
 		put32(record, p->x);
 		put32(record + 4, p->y);
 		put32(record + 8, p->z);
-		put32(record + 12, p->asset);
+		record[12] = (unsigned char)p->asset;
+		record[13] = (unsigned char)(p->asset >> 8);
+		record[14] = p->mode;
+		record[15] = p->seconds;
 		record[16] = p->yaw;
 		record[17] = p->pitch;
 		record[18] = p->roll;
@@ -60,12 +64,12 @@ int forge_encode(unsigned char *bytes, struct forge_layout const *layout)
 	return size;
 }
 
-int forge_decode(struct forge_layout *layout, unsigned char const *bytes, unsigned size)
+static int decode(struct forge_layout *layout, unsigned char const *bytes, unsigned size, int legacy)
 {
 	struct forge_layout candidate = {0};
 	unsigned char check[32];
 	int i;
-	if (size < FORGE_HEADER || size > FORGE_BYTES || memcmp(bytes, "HOGF\1\0", 6) ||
+	if (size < FORGE_HEADER || size > FORGE_BYTES || memcmp(bytes, legacy ? "HOGF\1\0" : "OGMP\1\0", 6) ||
 		bytes[6] > FORGE_LIMIT || bytes[7] || size != (unsigned)(FORGE_HEADER + bytes[6] * FORGE_RECORD))
 		return 0;
 	digest(bytes, (int)size - 32, check);
@@ -79,14 +83,21 @@ int forge_decode(struct forge_layout *layout, unsigned char const *bytes, unsign
 		p->x = get32(record);
 		p->y = get32(record + 4);
 		p->z = get32(record + 8);
-		p->asset = (unsigned short)get32(record + 12);
+		p->asset = (unsigned short)(record[12] | (record[13] << 8));
+		p->mode = record[14];
+		p->seconds = record[15];
 		p->yaw = record[16];
 		p->pitch = record[17];
 		p->roll = record[18];
-		if (record[14] || record[15] || record[19] || !valid_piece(p)) return 0;
+		if ((legacy && (p->mode || p->seconds)) || record[19] || !valid_piece(p)) return 0;
 	}
 	*layout = candidate;
 	return 1;
+}
+
+int forge_decode(struct forge_layout *layout, unsigned char const *bytes, unsigned size)
+{
+	return decode(layout, bytes, size, 0);
 }
 
 /* The Xbox U drive is each platform's private save directory. No filenames
@@ -96,10 +107,10 @@ static void path_for(char path[96], unsigned char const *base, int slot)
 	int i;
 	memcpy(path, "u:\\forge-", 9);
 	for (i = 0; i < 32; i++) snprintf(path + 9 + 2*i, 3, "%02x", (unsigned)base[i]);
-	snprintf(path + 73, 96 - 73, "-%d.hogf", slot + 1);
+	snprintf(path + 73, 96 - 73, "-%d.ogmap", slot + 1);
 }
 
-static int load_file(struct forge_layout *out, unsigned char const *base, char const *path)
+static int load_file(struct forge_layout *out, unsigned char const *base, char const *path, int legacy)
 {
 	unsigned char bytes[FORGE_BYTES + 1];
 	struct forge_layout candidate;
@@ -108,37 +119,42 @@ static int load_file(struct forge_layout *out, unsigned char const *base, char c
 	int ok;
 	if (!file) return 0;
 	size = (unsigned)fread(bytes, 1, sizeof(bytes), file);
-	ok = !ferror(file) && forge_decode(&candidate, bytes, size) && !memcmp(candidate.base, base, 32);
+	ok = !ferror(file) && decode(&candidate, bytes, size, legacy) && !memcmp(candidate.base, base, 32);
 	fclose(file);
 	if (ok) *out = candidate;
 	return ok;
 }
 
-int forge_slot_used(unsigned char const *base, int slot)
+static int read_slot(struct forge_layout *out, unsigned char const *base, int slot)
 {
-	char path[96];
-	FILE *file;
+	char path[96], previous[104];
+	int legacy;
 	if (slot < 0 || slot >= FORGE_SLOT_COUNT) return 0;
 	path_for(path, base, slot);
-	file = fopen(path, "rb");
-	if (!file)
+	/* Only look for the local prototype if the slot has never been saved
+	   as OG Map. A corrupt new file must not resurrect an older draft. */
+	for (legacy = 0; legacy <= 1; ++legacy)
 	{
-		strcat(path, ".prev");
+		FILE *file;
+		if (legacy) strcpy(strrchr(path, '.'), ".hogf");
+		snprintf(previous, sizeof(previous), "%s.prev", path);
 		file = fopen(path, "rb");
+		if (!file) file = fopen(previous, "rb");
+		if (!file) continue;
+		fclose(file);
+		return !out || load_file(out, base, path, legacy) || load_file(out, base, previous, legacy);
 	}
-	if (!file) return 0;
-	fclose(file);
-	return 1;
+	return 0;
+}
+
+int forge_slot_used(unsigned char const *base, int slot)
+{
+	return read_slot(NULL, base, slot);
 }
 
 int forge_load(struct forge_layout *layout, unsigned char const *base, int slot)
 {
-	char path[96];
-	if (slot < 0 || slot >= FORGE_SLOT_COUNT) return 0;
-	path_for(path, base, slot);
-	if (load_file(layout, base, path)) return 1;
-	strcat(path, ".prev");
-	return load_file(layout, base, path);
+	return read_slot(layout, base, slot);
 }
 
 int forge_save(struct forge_layout const *layout, int slot)
@@ -155,8 +171,8 @@ int forge_save(struct forge_layout const *layout, int slot)
 	file = fopen(temp, "wb");
 	if (!file) return 0;
 	ok = fwrite(bytes, 1, size, file) == (size_t)size;
-	if (fclose(file) || !ok || !load_file(&check, layout->base, temp)) goto fail;
-	backup = load_file(&check, layout->base, path);
+	if (fclose(file) || !ok || !load_file(&check, layout->base, temp, 0)) goto fail;
+	backup = load_file(&check, layout->base, path, 0);
 	if (backup)
 	{
 		remove(previous);
@@ -179,7 +195,7 @@ static void frame(unsigned char *bytes, int size)
 void forge_hello(unsigned char *bytes)
 {
 	frame(bytes, FORGE_HELLO_SIZE);
-	memcpy(bytes + 8, "HOGF\1HEL", 8);
+	memcpy(bytes + 8, "OGMP\1HEL", 8);
 }
 
 int forge_is_hello(unsigned char const *bytes, unsigned size)

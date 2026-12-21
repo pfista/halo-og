@@ -42,11 +42,13 @@ int main(void) {
     packet[8]++;
     assert(!forge_is_hello(packet, FORGE_HELLO_SIZE));
     source.count=FORGE_LIMIT;
-    source.pieces[0]=(struct forge_piece){-400,123,33,65535,23,1,2};
+    source.pieces[0]=(struct forge_piece){-400,123,33,65535,23,1,2,5,0};
+    source.pieces[1]=(struct forge_piece){10,14,19,0xfff0,11,0,0,2,90};
     int length=forge_offer(packet, &source);
     assert(length==FORGE_PACKET && length<4096);
     assert(forge_read_offer(&out, packet, length) && out.count==FORGE_LIMIT);
     assert(out.pieces[0].x==-400 && out.pieces[0].asset==65535 && out.pieces[0].yaw==23);
+    assert(out.pieces[0].mode==5 && out.pieces[1].seconds==90 && out.pieces[1].mode==2);
     out.count=17;
     for (int i=0; i<length; i++) {
         assert(!forge_read_offer(&out, packet, i));
@@ -78,6 +80,27 @@ int main(void) {
     strcat(path, ".prev");
     assert(remove(path)==0);
     assert(!forge_load(&out,source.base,0) && forge_slot_used(source.base,0));
+    /* Prototype saves migrate on next save, never over the wire. */
+    source.pieces[0].mode=0;
+    int size=forge_encode(packet,&source);
+    memcpy(packet,"HOGF",4);
+    digest(packet,size-32,packet+size-32);
+    assert(!forge_decode(&out,packet,size));
+    path_for(path,source.base,3);
+    strcpy(strrchr(path,'.'),".hogf");
+    f=fopen(path,"wb");
+    assert(f && fwrite(packet,1,size,f)==(size_t)size && fclose(f)==0);
+    assert(forge_slot_used(source.base,3) && forge_load(&out, source.base,3));
+    assert(!out.pieces[0].mode && !out.pieces[0].seconds);
+    source.pieces[0].mode=6;
+    assert(!forge_encode(packet,&source));
+    source.pieces[0].mode=2;
+    source.pieces[0].seconds=16;
+    assert(!forge_encode(packet,&source));
+    source.pieces[0].seconds=195;
+    assert(!forge_encode(packet,&source));
+    source.pieces[0].seconds=180;
+    assert(forge_save(&source,3) && forge_load(&out,source.base,3) && out.pieces[0].seconds==180);
     source.pieces[0].z=5000*FORGE_UNITS+1;
     assert(!forge_encode(packet,&source));
     source.pieces[0].z=0;
@@ -103,9 +126,9 @@ class ForgeLayoutTests(unittest.TestCase):
                             str(source), "-o", str(binary)], check=True)
             subprocess.run([str(binary)], cwd=root, check=True)
             base = bytes([123]) + bytes(31)
-            record = struct.pack("<iiiIBBBx", -400, 123, 33, 65535, 23, 1, 2)
-            payload = b"HOGF\x01\x00\x01\x00" + base + record
-            self.assertEqual((root / f"forge-{base.hex()}-6.hogf").read_bytes(),
+            record = struct.pack("<iiiHBBBBBx", -400, 123, 33, 65535, 5, 0, 23, 1, 2)
+            payload = b"OGMP\x01\x00\x01\x00" + base + record
+            self.assertEqual((root / f"forge-{base.hex()}-6.ogmap").read_bytes(),
                              payload + hashlib.sha256(payload).digest())
 
 

@@ -5,6 +5,7 @@
 #include "game/game_engine.h"
 #include "input/input.h"
 #include "interface/ui_widget.h"
+#include "networking/network_game_globals.h"
 #include "physics/collisions.h"
 #include "forge_editor.h"
 #include "../src/game_directory.h"
@@ -158,6 +159,7 @@ void forge_enter(void)
 	edit.confirm = NONE;
 	edit.wait_for_rise_release = TRUE;
 	edit.holding = FALSE;
+	edit.private_game = network_game_is_splitscreen_local();
 	edit.active = TRUE;
 	platform_log("Forge: editor opened with %d assets", forge_asset_count());
 }
@@ -190,6 +192,8 @@ static void hold(int target, int copy)
 		asset = forge_asset_at(edit.asset);
 		memset(&edit.piece, 0, sizeof(edit.piece));
 		edit.piece.asset = asset->id;
+		if (asset->category != FORGE_SCENERY) edit.piece.mode = edit.filter;
+		if (asset->id == FORGE_POWER_BLAST || asset->id == FORGE_POWER_RANGE) edit.piece.seconds = 120;
 		edit.reach = MAX(2.f, 2.3f * asset->radius);
 	}
 	else
@@ -225,6 +229,10 @@ static void perform(int action)
 	switch (action)
 	{
 	case PLAY: play(); break;
+	case GAME_TYPES:
+		edit.page = MODES;
+		edit.row = edit.filter;
+		break;
 	case SHARE:
 		if (!forge_current()->count) { notice("Place an object first"); break; }
 		edit.sharing = TRUE;
@@ -263,18 +271,68 @@ static void perform(int action)
 	edit.confirm = edit.page == CONFIRM ? action : NONE;
 }
 
+/* Private sessions never advertise a public download. Keep a single row
+   mapping for the renderer, keyboard and gamepad. */
+int forge_tool_action(int row)
+{
+	return edit.private_game && row >= SHARE ? row + 1 : row;
+}
+
+int forge_menu_rows(void)
+{
+	switch (edit.page)
+	{
+	case PALETTE: return forge_category_count(edit.category);
+	case TOOLS: return ACTION_COUNT - edit.private_game;
+	case CONFIRM: return 1;
+	case PROPERTIES: return forge_is_pickup(forge_lookup(edit.piece.asset)) ? 2 : 1;
+	case MODES: return FORGE_LAST_MODE + 1;
+	default: return FORGE_SLOT_COUNT;
+	}
+}
+
+static void properties(unsigned pressed)
+{
+	int direction = !!(pressed & RIGHT) - !!(pressed & LEFT);
+	if (pressed & (BACK | ACCEPT | PLACE))
+	{
+		if (pressed & BACK) edit.piece = edit.before_properties;
+		else if (edit.filter && edit.piece.mode && edit.filter != edit.piece.mode)
+			edit.filter = edit.piece.mode;
+		edit.page = FLY;
+		return;
+	}
+	if (!direction) return;
+	if (!edit.row)
+		edit.piece.mode = (edit.piece.mode + direction + FORGE_LAST_MODE + 1) % (FORGE_LAST_MODE + 1);
+	else
+	{
+		int seconds = edit.piece.seconds ? edit.piece.seconds : FORGE_DEFAULT_SECONDS;
+		seconds += direction * FORGE_TIMER_STEP;
+		if (seconds < FORGE_TIMER_STEP) seconds = FORGE_MAX_SECONDS;
+		if (seconds > FORGE_MAX_SECONDS) seconds = FORGE_TIMER_STEP;
+		edit.piece.seconds = seconds == FORGE_DEFAULT_SECONDS ? 0 : seconds;
+	}
+}
+
 static void menu(unsigned pressed)
 {
-	int rows = edit.page == PALETTE ? forge_category_count(edit.category) :
-		edit.page == TOOLS ? ACTION_COUNT : FORGE_SLOT_COUNT;
+	int rows = forge_menu_rows();
 	int delta = !!(pressed & DOWN) - !!(pressed & UP);
+	if (edit.page == PROPERTIES)
+	{
+		edit.row = (edit.row + delta + rows) % rows;
+		properties(pressed);
+		return;
+	}
 	if (edit.page == PALETTE && (pressed & (LEFT | RIGHT | UP | DOWN | LEFT_BUMPER | RIGHT_BUMPER |
 		ACCEPT | PLACE | BACK))) forge_clear_preview();
 	if (pressed & BACK)
 	{
-		if (edit.page == SAVE || edit.page == LOAD)
+		if (edit.page == SAVE || edit.page == LOAD || edit.page == MODES)
 		{
-			edit.row = edit.page == LOAD ? OPEN : edit.sharing ? SHARE : SAVE_AS;
+			edit.row = edit.page == MODES ? GAME_TYPES : edit.page == LOAD ? OPEN : edit.sharing ? SHARE : SAVE_AS;
+			if (edit.private_game && edit.row > SHARE) edit.row--;
 			edit.page = TOOLS;
 		}
 		else edit.page = FLY;
@@ -299,7 +357,8 @@ static void menu(unsigned pressed)
 	}
 	else if (pressed & (ACCEPT | PLACE))
 	{
-		if (edit.page == TOOLS) perform(edit.row);
+		if (edit.page == MODES) { edit.filter = edit.row; edit.page = FLY; edit.target = NONE; }
+		else if (edit.page == TOOLS) perform(forge_tool_action(edit.row));
 		else
 		{
 			int action = ACTION_COUNT + edit.page;
@@ -344,6 +403,7 @@ static int aim(void)
 		real_point3d pos = forge_position(p);
 		real_vector3d v;
 		real depth, tolerance;
+		if (edit.filter && p->mode && edit.filter != p->mode) continue;
 		if (object != NONE && object == forge_object(i))
 		{
 			if (target == NONE) target = i;
@@ -423,7 +483,18 @@ static void holding(unsigned pressed, unsigned held)
 		real distance = edit.reach + 0.5f * (!!(pressed & RIGHT) - !!(pressed & LEFT));
 		edit.reach = MAX(0.5f, MIN(32.f, distance));
 		rotate(&edit.piece.yaw, !!(pressed & LEFT_BUMPER) - !!(pressed & RIGHT_BUMPER));
-		if (pressed & DOWN) edit.grid = (edit.grid + 1) % 3;
+		if (pressed & DOWN)
+		{
+			if (forge_lookup(edit.piece.asset)->category == FORGE_SCENERY)
+				edit.grid = (edit.grid + 1) % 3;
+			else
+			{
+				edit.before_properties = edit.piece;
+				edit.page = PROPERTIES;
+				edit.row = 0;
+				return;
+			}
+		}
 	}
 	place(!edit.rotating && (held & UP));
 	if (!(pressed & (PLACE | COPY))) return;

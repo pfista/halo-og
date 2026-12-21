@@ -17,11 +17,11 @@ still pending.
 
 ## Forge downloads
 
-The prototype adds an optional `forge_layout` field to active public game
+Forge adds an optional `forge_layout` field to active public game
 registrations and renewals. **Save & share** opts in for the current match.
-The client sends a base64-encoded HOGF v1 file, at most 2,632 bytes before
+The client sends a base64-encoded OG Map V1 file, at most 2,632 bytes before
 encoding. The Worker checks its header, count, coordinate and angle ranges,
-reserved bytes and checksum. It stores the file with the existing lease.
+game types, timers, reserved bytes and checksum. It stores the file with the existing lease.
 
 Game lists expose only a relative `forge_download` path.
 `GET /v1/games/<id>/forge` returns the binary layout. Replacing the listing
