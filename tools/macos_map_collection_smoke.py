@@ -153,6 +153,15 @@ screenshot_directory = {json.dumps(str(screenshots) if args.screenshot_every els
     return environment
 
 
+def map_faults(folder, diagnostics):
+    faults = set(FAULT.findall(diagnostics))
+    if "YOU GOT STABBED" in diagnostics or (folder / "data/stabbed.txt").is_file():
+        faults.add("Texture cache exhausted")
+    if "Native unsupported NV2A program:" in diagnostics:
+        faults.add("Unsupported NV2A program")
+    return sorted(faults)
+
+
 def smoke(record, folder, stock, args):
     result = {"id": record["id"], "map_sha256": record["sha256"], "passed": False,
               "player_spawn_acknowledged": False, "seconds_requested": args.seconds,
@@ -218,7 +227,7 @@ def smoke(record, folder, stock, args):
         diagnostics = "\n".join(path.read_text(errors="replace") for path in
                                 (folder / "game.log", folder / "data/debug.txt", folder / "saves/halo.log")
                                 if path.exists())
-        result["runtime_faults"] = sorted(set(FAULT.findall(diagnostics)))
+        result["runtime_faults"] = map_faults(folder, diagnostics)
         if result["runtime_faults"]:
             result["passed"] = False
             result.setdefault("error", "Game reported a rendering/runtime fault")

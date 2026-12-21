@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.macos_map_collection_smoke import metal_frame_summary
+from tools.macos_map_collection_smoke import map_faults, metal_frame_summary
 
 
 def frame(number, draws=4, presented=1, initialized=1):
@@ -23,6 +23,14 @@ class MapSmokeTests(unittest.TestCase):
         self.before = "".join(frame(i) for i in range(1, 40))
         self.ready = len(self.before.encode())
         self.after = "".join(frame(i) for i in range(40, 69))
+
+    def test_failed_texture_allocations_are_faults_even_when_rendering_continues(self):
+        root = self.path.parent
+        self.assertEqual(map_faults(root, "Game exited (0)"), [])
+        self.assertEqual(map_faults(root, "YOU GOT STABBED!!!!"), ["Texture cache exhausted"])
+        (root / "data").mkdir()
+        (root / "data/stabbed.txt").touch()
+        self.assertEqual(map_faults(root, "Game exited (0)"), ["Texture cache exhausted"])
 
     def test_only_counts_completed_draws_after_player_creation(self):
         self.path.write_bytes((self.before + self.after + frame(69)).encode())
