@@ -187,7 +187,54 @@ def text_coverage(image: np.ndarray) -> np.ndarray:
     return np.clip(alpha / np.median(alpha[solid]), 0, 1)
 
 
-class Layout:
+class Lettering:
+    """Home menu glyphs and positions in eighths of an Xbox texel."""
+
+    def __init__(self, text: str, cap: int, baseline: int):
+        self.text, self.cap, self.baseline = text, cap, baseline
+        self.load()
+
+    def load(self):
+        probe = ImageFont.truetype(str(FONT), 1000)
+        _, top, _, bottom = probe.getbbox("H")
+        self.font = ImageFont.truetype(str(FONT), max(8, int(round(self.cap * 1000 / (bottom - top)))))
+        self.glyphs = [self.glyph(character) for character in self.text if character != " "]
+
+    def glyph(self, character):
+        """The glyph's ink, and its left and top from the pen on the baseline
+        (the font's box has its spacing too: the ink is cut from it)."""
+        left, top, right, bottom = self.font.getbbox(character, anchor="ls")
+        image = Image.new("L", (max(1, right - left), max(1, bottom - top)), 0)
+        ImageDraw.Draw(image).text((-left, -top), character, font=self.font, fill=255, anchor="ls")
+        ink = image.getbbox()
+        if ink:
+            image = image.crop(ink)
+            left, top = left + ink[0], top + ink[1]
+        return np.asarray(image, np.float32) / 255, left, top
+
+    def render(self, scale: int, size: tuple) -> np.ndarray:
+        """The text's coverage on a canvas of size, scale times the map's
+        texels, its glyphs drawn at that size where they were placed."""
+        factor = scale * 2
+        probe = ImageFont.truetype(str(FONT), 1000)
+        _, top, _, bottom = probe.getbbox("H")
+        font = ImageFont.truetype(str(FONT), max(8, int(round(self.cap / SUPER * factor * 1000 / (bottom - top)))))
+        canvas = np.zeros((size[0] * 2, size[1] * 2), np.float32)
+        baseline = round(self.baseline / SUPER * factor)
+        characters = [character for character in self.text if character != " "]
+        for character, pen in zip(characters, self.pens):
+            left, glyph_top, right, glyph_bottom = font.getbbox(character, anchor="ls")
+            image = Image.new("L", (max(1, right - left), max(1, glyph_bottom - glyph_top)), 0)
+            ImageDraw.Draw(image).text((-left, -glyph_top), character, font=font, fill=255, anchor="ls")
+            ink = np.asarray(image, np.float32) / 255
+            x0, y0 = round(pen / SUPER * factor) + left, baseline + glyph_top
+            x1, y1 = x0 + ink.shape[1], y0 + ink.shape[0]
+            cx0, cy0, cx1, cy1 = max(0, x0), max(0, y0), min(canvas.shape[1], x1), min(canvas.shape[0], y1)
+            np.maximum(canvas[cy0:cy1, cx0:cx1], ink[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0], out=canvas[cy0:cy1, cx0:cx1])
+        return canvas.reshape(size[0], 2, size[1], 2).mean(axis=(1, 3))
+
+
+class Layout(Lettering):
     """The text's letters placed where the old ones are. Each glyph is first
     put where the font's spacing (with kerning) puts it, the whole spread to
     the old text's width; then each is moved, in eighths of a texel, to where
@@ -196,17 +243,14 @@ class Layout:
     texels (SUPER)."""
 
     def __init__(self, text: str, coverage: np.ndarray, box: tuple):
-        self.text = text
         self.coverage = coverage
         left, top, right, bottom = box
         # the region compared: the old text's rows and columns, and a margin
         self.rows = (max(0, top - 3), min(coverage.shape[0], bottom + 4))
         self.columns = (max(0, left - 3), min(coverage.shape[1], right + 4))
-        self.cap = (bottom - top + 1) * SUPER
         # whether a space comes before each letter
         self.spaced = [index > 0 and text[index - 1] == " " for index, character in enumerate(text) if character != " "]
-        self.baseline = (bottom + 1) * SUPER
-        self.load()
+        super().__init__(text, (bottom - top + 1) * SUPER, (bottom + 1) * SUPER)
         # the font's spacing, spread to the old text's width
         pens, pen = [], 0.0
         for index, character in enumerate(text):
@@ -230,24 +274,6 @@ class Layout:
         (in eighths of a texel) further apart."""
         self.offset, self.track = offset, track
         self.pens = [round(pen + offset + index * track) for index, pen in enumerate(self.base)]
-
-    def load(self):
-        probe = ImageFont.truetype(str(FONT), 1000)
-        _, top, _, bottom = probe.getbbox("H")
-        self.font = ImageFont.truetype(str(FONT), max(8, int(round(self.cap * 1000 / (bottom - top)))))
-        self.glyphs = [self.glyph(character) for character in self.text if character != " "]
-
-    def glyph(self, character):
-        """The glyph's ink, and its left and top from the pen on the baseline
-        (the font's box has its spacing too: the ink is cut from it)."""
-        left, top, right, bottom = self.font.getbbox(character, anchor="ls")
-        image = Image.new("L", (max(1, right - left), max(1, bottom - top)), 0)
-        ImageDraw.Draw(image).text((-left, -top), character, font=self.font, fill=255, anchor="ls")
-        ink = image.getbbox()
-        if ink:
-            image = image.crop(ink)
-            left, top = left + ink[0], top + ink[1]
-        return np.asarray(image, np.float32) / 255, left, top
 
     def compose(self, first: int, last: int, skip: int = -1, moved: tuple = None, only=None) -> np.ndarray:
         """The text's coverage over the map's columns first to last (and the
@@ -429,27 +455,6 @@ class Layout:
             self.pens = [int(round(value)) for value in solution]
         return self
 
-    def render(self, scale: int, size: tuple) -> np.ndarray:
-        """The text's coverage on a canvas of size, scale times the map's
-        texels, its glyphs drawn at that size where they were placed."""
-        factor = scale * 2
-        probe = ImageFont.truetype(str(FONT), 1000)
-        _, top, _, bottom = probe.getbbox("H")
-        font = ImageFont.truetype(str(FONT), max(8, int(round(self.cap / SUPER * factor * 1000 / (bottom - top)))))
-        canvas = np.zeros((size[0] * 2, size[1] * 2), np.float32)
-        baseline = round(self.baseline / SUPER * factor)
-        characters = [character for character in self.text if character != " "]
-        for character, pen in zip(characters, self.pens):
-            left, glyph_top, right, glyph_bottom = font.getbbox(character, anchor="ls")
-            image = Image.new("L", (max(1, right - left), max(1, glyph_bottom - glyph_top)), 0)
-            ImageDraw.Draw(image).text((-left, -glyph_top), character, font=font, fill=255, anchor="ls")
-            ink = np.asarray(image, np.float32) / 255
-            x0, y0 = round(pen / SUPER * factor) + left, baseline + glyph_top
-            x1, y1 = x0 + ink.shape[1], y0 + ink.shape[0]
-            cx0, cy0, cx1, cy1 = max(0, x0), max(0, y0), min(canvas.shape[1], x1), min(canvas.shape[0], y1)
-            np.maximum(canvas[cy0:cy1, cx0:cx1], ink[cy0 - y0:cy1 - y0, cx0 - x0:cx1 - x0], out=canvas[cy0:cy1, cx0:cx1])
-        return canvas.reshape(size[0], 2, size[1], 2).mean(axis=(1, 3))
-
     def in_order(self, index: int, pen: int) -> bool:
         """Whether glyph index at pen keeps its ink's left after the middle of
         the glyph before it, and its middle before the next one's left."""
@@ -527,12 +532,44 @@ def build_title(bitmap: dict, text: str, scale: int, layout=None) -> tuple:
     return bleed(np.clip(np.round(result), 0, 255).astype(np.uint8)), layout
 
 
+def build_forge_title():
+    """Typeset the new fourth item with the other three home titles' metrics.
+
+    SETTINGS measures 19.5 px high on baseline 26 with 0.75 px tracking.
+    Its centre is two pixels to the right of the 256 px button's centre.
+    Use a 128 px strip for each state. The runtime has no source map bitmap
+    for this label, so bundle both resolutions, plain over selected.
+    """
+    from scipy import ndimage
+
+    layout = Lettering("FORGE", round(19.5 * SUPER), 26 * SUPER)
+    pens = [layout.font.getlength(layout.text[:i + 1]) - layout.font.getlength(c) + i * 0.75 * SUPER
+            for i, c in enumerate(layout.text)]
+    start = pens[0] + layout.glyphs[0][1]
+    end = pens[-1] + layout.glyphs[-1][1] + layout.glyphs[-1][0].shape[1]
+    layout.pens = [round(p + 66 * SUPER - (start + end) / 2) for p in pens]
+    for scale in (1, SCALE):
+        ink = layout.render(scale, (32 * scale, 128 * scale))
+        glow = np.minimum(1, 1.94 * ndimage.gaussian_filter(ink, 3.5 * scale)) * (1 - ink)
+        alpha = ink + glow
+        plain = np.empty((*ink.shape, 4))
+        plain[..., :3] = (255, 149, 35)
+        plain[..., 3] = ink * 119
+        focus = np.empty_like(plain)
+        focus[..., :3] = (ink[..., None] * 255 + glow[..., None] * (255, 149, 41)) / np.maximum(alpha[..., None], 1e-6)
+        focus[..., 3] = 255 * alpha
+        bgra = np.concatenate([plain, focus])
+        pixels = np.clip(np.round(bgra), 0, 255).astype(np.uint8)
+        (TITLES / f"forge-{scale}x.bgra.z").write_bytes(zlib.compress(pixels.tobytes(), 9))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--map", required=True)
     arguments = parser.parse_args()
     xbox_map = XboxMap(Path(arguments.map))
     TITLES.mkdir(parents=True, exist_ok=True)
+    build_forge_title()
     for stale in TITLES.glob("*.png"):
         stale.unlink()
     entries = []

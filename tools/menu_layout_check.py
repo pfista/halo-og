@@ -72,6 +72,14 @@ TOURS = {
         ("press", "a"), ("expect", "connected_pregame_screen"), ("wait", 2), ("shot", "lobby"),
         ("press", "x"), ("shot", "partner-view"),
     ],
+    # Check both entry buttons and backing out without starting a lobby.
+    "forge": [
+        ("expect", "main_menu"), ("focus", 2), ("shot", "settings"), ("focus", 3), ("shot", "forge"),
+        ("press", "a"), ("expect", r"forge\select_map"), ("shot", "choose"), ("press", "b"),
+        ("expect", "main_menu"), ("focus", 3), ("press", "start"), ("expect", r"forge\select_map"),
+        ("press", "a"), ("wait", 8), ("shot", "editor"), ("press", "b"), ("press", "up"),
+        ("wait", 1), ("shot", "play"),
+    ],
     # The game type list's legend and the locked game type's dialog.
     "gametypes": MULTIPLAYER + [
         ("focus", 4), ("press", "a"), ("expect", "gametype_select_screen"), ("shot", "edit-gametypes"),
@@ -302,8 +310,14 @@ def main():
                     game.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     game.kill()
-        lines = [line.split(LAYOUT_MARKER, 1)[1] for line in (folder / "game.log").read_text(errors="replace").splitlines()
-                 if LAYOUT_MARKER in line]
+        game_log = (folder / "game.log").read_text(errors="replace")
+        lines = [line.split(LAYOUT_MARKER, 1)[1] for line in game_log.splitlines() if LAYOUT_MARKER in line]
+        if tour == "forge":
+            for milestone in ("Forge: editor opened", "Forge: playing 0 placements"):
+                if milestone not in game_log:
+                    failures.append(f"forge: missing {milestone}")
+            if "EXCEPTION assert" in (folder / "data/debug.txt").read_text(errors="replace"):
+                failures.append("forge: game assertion during private launch")
         shutil.rmtree(folder / "frames", ignore_errors=True)
         print(f"{tour}: {len(list((folder / 'screens').iterdir()))} screens, {len(lines)} layout problems")
         for line in lines:

@@ -13,6 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class MenuAssetManifestTests(unittest.TestCase):
+    def test_forge_uses_home_title_metrics_in_both_display_modes(self):
+        for scale in (1, 4):
+            path = ROOT / f"port/assets/titles/forge-{scale}x.bgra.z"
+            pixels = zlib.decompress(path.read_bytes())
+            width, height = 128 * scale, 32 * scale
+            self.assertEqual(len(pixels), 2 * width * height * 4)
+            plain, focus = pixels[:len(pixels) // 2], pixels[len(pixels) // 2:]
+            self.assertEqual(max(plain[3::4]), 119)
+            self.assertEqual(max(focus[3::4]), 255)
+            # Baseline and capitals match Settings. White focus ink sits
+            # over the same glyphs, with extra coverage for the blue glow.
+            ink = [i for i, a in enumerate(plain[3::4]) if a >= 60]
+            self.assertAlmostEqual((ink[-1] // width + 1) / scale, 26, delta=0.5)
+            self.assertAlmostEqual((ink[-1] // width - ink[0] // width + 1) / scale, 19.5, delta=1)
+            self.assertTrue(all(focus[i * 4 + 3] >= 127 for i in ink))
+            self.assertGreater(sum(a > 0 for a in focus[3::4]), sum(a > 0 for a in plain[3::4]))
+
     def test_title_manifest_preserves_the_authored_english_words_and_original_bitmap_sizes(self):
         # Read only the literal title inventory: rebuilding pictures would need
         # an original UI map and optional Pillow/NumPy/SciPy dependencies.
@@ -54,7 +71,8 @@ class MenuAssetManifestTests(unittest.TestCase):
             self.assertTrue((ROOT / "port/assets/fonts" / font["file"]).is_file())
 
     def test_local_xbox_ui_map_matches_every_title_bitmap_crc_and_dimensions(self):
-        map_path = ROOT / "assets/maps/ui.map"
+        from tools.primary_checkout import PRIMARY
+        map_path = PRIMARY / "assets/maps/ui.map"
         if not map_path.is_file():
             self.skipTest("An original English Xbox UI map is needed for the source bitmap oracle")
         try:

@@ -1479,6 +1479,7 @@ static boolean ui_check_for_pause_game(
 #include "native_multiplayer_pause.inc"
 #include "../../port/linux/game/forge.h"
 #include "performance_pause_menu.inc"
+#include "forge_home_menu.inc"
 #include "game_settings_menu.inc"
 #include "online_coop_menu.h"
 #include "online_coop_menu.inc"
@@ -1942,19 +1943,16 @@ static void native_pause_box_render(struct bitmap_data *bitmap, rectangle2d cons
 		}
 }
 
-/* Reuse the resident one-player frame and selection in HUD menus that
-   keep the camera live. Pause has already resolved these map-local tags. */
+/* Home-screen Forge can be the first place that uses the pause artwork.
+   Resolve its map-local tags even if Pause has never been opened. */
 void ui_draw_pause_panel(rectangle2d const *bounds, rectangle2d const *selection)
 {
-	struct ui_widget_definition frame = {0};
 	struct ui_widget_definition const *style = native_multiplayer_pause_button_style(_native_pause_wide);
 	point2d origin = {bounds->x0, bounds->y0};
 	rectangle2d clip = *bounds;
-	if (!native_multiplayer_pause_ready || !style) return;
-	frame.flags = FLAG(_widget_native_pause_frame_bit);
-	frame.bounds.x1 = bounds->x1 - bounds->x0;
-	frame.bounds.y1 = bounds->y1 - bounds->y0;
-	native_pause_frame_render(&frame, &clip, origin, 1.f);
+	long frame = native_pause_frame_tag(bounds->x1 - bounds->x0, bounds->y1 - bounds->y0);
+	if (!style || frame == NONE) return;
+	native_pause_frame_render(ui_widget_definition_get(frame), &clip, origin, 1.f);
 	native_pause_box_render(bitmap_group_get_bitmap_from_sequence(style->background_bitmap.index, 0, 1),
 		selection, &clip, 0xffffffff);
 }
@@ -2051,6 +2049,10 @@ void widget_free(
 void main_menu_active(
 	boolean active)
 {
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (active) forge_home_restore();
+	else forge_home_release();
+#endif
 	we_are_at_the_main_menu = active;
 
 	return;
@@ -3460,6 +3462,7 @@ static void event_handler_dispatch(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 			handler->function >= _coop_find && handler->function <= _coop_host ?
 				online_coop_event(widget, event, handler->function, &widget_deleted) :
+			handler->function == _forge_select_map ? forge_home_choose(widget, event) :
 			handler->function >= 31970 && handler->function <= 31999 ?
 				game_settings_event(widget, handler->function) :
 			handler->function >= 32000 && handler->function <= 32001 ?
@@ -4002,6 +4005,7 @@ struct widget_instance *ui_widget_load_by_name_or_tag(
 	if (tag_index != NONE)
 	{
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		tag_index = forge_home_remap_tag(tag_index);
 		tag_index = performance_editor_remap_tag(tag_index);
 		tag_index = fiesta_item_options_remap_tag(tag_index);
 		tag_index = teammate_view_menu_remap_tag(tag_index);
@@ -6312,6 +6316,18 @@ static void widget_instance_render_recursive(
 	ui_mouse_note_target(widget, definition, offset);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	native_pause_frame_render(definition, clip_rect, offset, alpha_modifier);
+	if (definition == &forge_home.entry)
+	{
+		struct bitmap_data *title = forge_home_bitmap();
+		if (title)
+		{
+			short top = widget->parent && widget->parent->focused_child == widget ? title->height / 2 : 0;
+			rectangle2d source = {top, 0, top + title->height / 2, title->width};
+			rectangle2d dest = {offset.y, offset.x + 64, offset.y + 32, offset.x + 192};
+			draw_bitmap_region_in_rect(title, &dest, &source, clip_rect,
+				modulate_pixel32_by_real_alpha(0xFFFFFFFF, alpha_modifier), NULL, FALSE, &source);
+		}
+	}
 #endif
 	bitmap = bitmap_group_get_bitmap_from_sequence(
 		definition->background_bitmap.index,
@@ -7776,6 +7792,13 @@ void process_ui_widgets(
 	widget_globals.current_system_milliseconds = system_milliseconds();
 	ui_widgets_capture_player_input();
 	ui_widgets_process_mouse();
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (forge_home_update())
+	{
+		event_manager_flush();
+		return;
+	}
+#endif
 	if (widget_globals.initialization_thread)
 	{
 		if (!thread_has_exited(widget_globals.initialization_thread))

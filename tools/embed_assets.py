@@ -32,6 +32,7 @@ HUD_ASSETS = Path("port/assets/hud")
 LAYOUT = HUD_ASSETS / "layout.json"
 TITLE_ASSETS = Path("port/assets/titles")
 TITLE_LIST = TITLE_ASSETS / "titles.json"
+FORGE_TITLES = [TITLE_ASSETS / f"forge-{scale}x.bgra.z" for scale in (1, 4)]
 BUTTON_ASSETS = Path("port/assets/buttons")
 BUTTON_LIST = BUTTON_ASSETS / "buttons.json"
 FONT_ASSETS = Path("port/assets/fonts")
@@ -85,7 +86,7 @@ def hud_asset_inputs() -> List[Path]:
         return []
     files = sorted({folder / texture_file(asset) for folder, asset, _ in textures() if texture_file(asset)})
     recordings = json.loads((ROOT / TIMER_LIST).read_text())["files"]
-    return [*inputs, *files, *(FONT_ASSETS / name for name in font_files()),
+    return [*inputs, *files, *FORGE_TITLES, *(FONT_ASSETS / name for name in font_files()),
             TIMER_LIST, Path("tools/timer_audio_pack.py"), Path("tools/import_performance_audio.py"),
             *(TIMER_ASSETS / (entry["cue"] + ".wav") for entry in recordings)]
 
@@ -170,6 +171,13 @@ def main() -> None:
     ]
     table = []
     embedded = {}
+    # A new shell item has no corresponding bitmap in the original map.
+    for index, path in enumerate(FORGE_TITLES):
+        data = (ROOT / path).read_bytes()
+        lines.append(f"const unsigned int forge_title_{index}[] = {{")
+        lines.extend(words(data))
+        lines.append("};")
+        lines.append(f"const unsigned int forge_title_size_{index} = {len(data)};")
     for index, (folder, asset, title) in enumerate(textures()):
         name = texture_file(asset)
         scale = asset.get("enlarge", asset.get("scale"))
