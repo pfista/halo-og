@@ -139,7 +139,11 @@ picker uses the saved selection. **B** discards the draft.
 | Community | `maps.show_community` | On | Other installed maps, including earlier catalog imports |
 | Digsite MP | `maps.show_digsite` | Off | Local v5 conversions in the [Digsite MP index](../port/maps/digsite-mp.inc) |
 
-Leave one pack enabled. If none of the selected maps are installed, the list
+Forge lists only the 66 Digsite MP maps with a single structure BSP. All 75
+can appear in the multiplayer picker. The editor checks the actual map again
+when opening a layout.
+
+Leave one pack enabled. If no selected maps are available in a picker, the list
 falls back to the original maps. Hiding a pack leaves its files, approved
 downloads and the ability to join games unchanged.
 

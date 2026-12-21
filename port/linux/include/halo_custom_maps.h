@@ -7,7 +7,7 @@
 /* -1 already means the tag's default string; -2 uses the widget's own text. */
 #define HALO_CUSTOM_MAP_TEXT (-2)
 
-char **native_multiplayer_map_list(char **stock, short stock_count, short *count);
+char **native_multiplayer_map_list(char **stock, short stock_count, int forge, short *count);
 int native_map_is_custom(char const *map);
 /* Not one of the Xbox's multiplayer maps, its menu or a campaign level. */
 int native_map_is_community(char const *map);

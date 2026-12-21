@@ -3035,7 +3035,8 @@ static boolean multiplayer_level_list_initialize(
 		definition->child_count == 3,
 		"expected 3 list items for 'multiplayer level list' widget");
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	levels = native_multiplayer_map_list(levels, level_count, &level_count);
+	levels = native_multiplayer_map_list(levels, level_count,
+		!strcmp(widget_instance_get_topmost_parent(widget)->name, FORGE_MAP_SELECT_WIDGET_NAME), &level_count);
 	widget->generated_list = levels;
 #else
 	widget->generated_list = event_handler_functions.multiplayer_levels;

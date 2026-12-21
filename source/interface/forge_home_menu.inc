@@ -39,7 +39,7 @@ static long forge_home_remap_tag(long tag)
 		SET_FLAG(forge_home.open[i].flags, _event_handler_run_function_bit, FALSE);
 	}
 	csstrcpy(forge_home.entry.name, "forge_item");
-	csstrcpy(forge_home.picker.name, "forge_map_select");
+	csstrcpy(forge_home.picker.name, FORGE_MAP_SELECT_WIDGET_NAME);
 	forge_home.entry.event_handlers.address = forge_home.open;
 	forge_home.entry.background_bitmap.index = NONE;
 	forge_home.entry.text_label_string_list.index = NONE;

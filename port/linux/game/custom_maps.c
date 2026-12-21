@@ -88,17 +88,29 @@ int native_map_header_valid(unsigned char const *header, char const *filename)
     return TRUE;
 }
 
-char const *native_map_digsite_title(char const *map)
+struct digsite_map
 {
-    static const struct { char const *id, *title; } digsite[] = {
+    char const *id, *title;
+    int bsp_count;
+};
+
+static struct digsite_map const *digsite_entry(char const *map)
+{
+    static const struct digsite_map digsite[] = {
 #include "../../maps/digsite-mp.inc"
     };
     char const *name = native_map_basename(map);
     unsigned int i;
     if (_strnicmp(name, "digsite_", 8)) return NULL;
     for (i = 0; i < NUMBEROF(digsite); i++)
-        if (!_stricmp(name, digsite[i].id)) return digsite[i].title;
+        if (!_stricmp(name, digsite[i].id)) return &digsite[i];
     return NULL;
+}
+
+char const *native_map_digsite_title(char const *map)
+{
+    struct digsite_map const *entry = digsite_entry(map);
+    return entry ? entry->title : NULL;
 }
 
 static int map_compare(void const *a, void const *b)
@@ -198,7 +210,7 @@ int native_map_download_pending(char const *map)
 #endif
 }
 
-static void discover_maps(char const *directory, int managed, int community, int digsite)
+static void discover_maps(char const *directory, int managed, int community, int digsite, int forge)
 {
     WIN32_FIND_DATAA entry;
     HANDLE search;
@@ -215,6 +227,7 @@ static void discover_maps(char const *directory, int managed, int community, int
             unsigned long read;
             HANDLE file;
             char path[256];
+            struct digsite_map const *entry_info;
             int duplicate = FALSE;
             if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
                 strlen(entry.cFileName) + strlen(directory) >= sizeof(path))
@@ -226,7 +239,11 @@ static void discover_maps(char const *directory, int managed, int community, int
             if (!ReadFile(file, header, sizeof(header), &read, NULL)) read = 0;
             CloseHandle(file);
             if (read != sizeof(header) || !native_map_header_valid(header, entry.cFileName)) continue;
-            if (!(native_map_digsite_title((char *)header + 0x20) ? digsite : community)) continue;
+            entry_info = digsite_entry((char *)header + 0x20);
+            if (!(entry_info ? digsite : community)) continue;
+            /* Forge layouts target one BSP. Keep the runtime check for all
+               maps, including user files outside this known pack. */
+            if (forge && entry_info && entry_info->bsp_count != 1) continue;
             /* Stock caches are represented by the retail list. Do not let a
                hidden stock set reappear through directory discovery. */
             if (!native_map_is_custom((char *)header + 0x20)) continue;
@@ -256,7 +273,7 @@ static void discover_maps(char const *directory, int managed, int community, int
     }
 }
 
-char **native_multiplayer_map_list(char **stock, short stock_count, short *count)
+char **native_multiplayer_map_list(char **stock, short stock_count, int forge, short *count)
 {
     short i, visible_stock_count;
     int community = config_boolean("maps.show_community");
@@ -270,12 +287,12 @@ char **native_multiplayer_map_list(char **stock, short stock_count, short *count
        and approved download paths above never consult map visibility. */
     if (community || digsite)
     {
-        discover_maps(cache_files_map_directory(), FALSE, community, digsite);
+        discover_maps(cache_files_map_directory(), FALSE, community, digsite, forge);
 #ifdef HALO_MACOS
         {
             char directory[1024];
             if (halo_map_download_directory(directory, sizeof(directory)))
-                discover_maps("m:\\", TRUE, community, digsite);
+                discover_maps("m:\\", TRUE, community, digsite, forge);
         }
 #endif
     }

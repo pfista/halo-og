@@ -145,7 +145,7 @@ class NativeMapTests(unittest.TestCase):
         cls.lib = ctypes.CDLL(str(library))
         cls.lib.native_map_header_valid.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         cls.lib.native_map_header_valid.restype = ctypes.c_int
-        cls.lib.native_multiplayer_map_list.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_short, ctypes.POINTER(ctypes.c_short)]
+        cls.lib.native_multiplayer_map_list.argtypes = [ctypes.POINTER(ctypes.c_char_p), ctypes.c_short, ctypes.c_int, ctypes.POINTER(ctypes.c_short)]
         cls.lib.native_multiplayer_map_list.restype = ctypes.POINTER(ctypes.c_char_p)
         cls.lib.set_directory.argtypes = [ctypes.c_char_p]
         cls.lib.set_overlay.argtypes = [ctypes.c_char_p]
@@ -169,10 +169,10 @@ class NativeMapTests(unittest.TestCase):
         self.lib.set_overlay(b"")
         self.lib.set_download_status(0)
 
-    def map_list(self):
+    def map_list(self, forge=False):
         stock = (ctypes.c_char_p * len(STOCK))(*[s.encode() for s in STOCK])
         count = ctypes.c_short()
-        result = self.lib.native_multiplayer_map_list(stock, len(STOCK), ctypes.byref(count))
+        result = self.lib.native_multiplayer_map_list(stock, len(STOCK), forge, ctypes.byref(count))
         return [result[i] for i in range(count.value)]
 
     def test_overlay_and_rescan_preserve_user_files_and_stock(self):
@@ -270,7 +270,7 @@ class NativeMapTests(unittest.TestCase):
         self.lib.set_directory(str(maps).encode())
         stock = (ctypes.c_char_p * len(STOCK))(*[f"levels\\test\\{s}\\{s}".encode() for s in STOCK])
         count = ctypes.c_short()
-        result = self.lib.native_multiplayer_map_list(stock, len(STOCK), ctypes.byref(count))
+        result = self.lib.native_multiplayer_map_list(stock, len(STOCK), False, ctypes.byref(count))
         self.assertEqual(count.value, 16)
         self.assertEqual([result[i] for i in range(13)], list(stock))
         self.assertEqual([result[i] for i in range(13, count.value)], [b"atlas", b"downrush", b"h1pb_chillout"])
@@ -307,6 +307,20 @@ class NativeMapTests(unittest.TestCase):
             self.lib.set_map_sets(0, 1)
             self.assertEqual(self.map_list(), stock)
 
+
+    def test_forge_excludes_known_multi_bsp_levels_without_hiding_them_in_multiplayer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for name in ("digsite_abyss", "digsite_chillout"):
+                (base / (name + ".map")).write_bytes(header(name))
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_map_sets(0, 0)
+            self.lib.set_digsite(1)
+            self.assertEqual(self.map_list(forge=True), [b"digsite_chillout"])
+            self.assertEqual(self.map_list(), [b"digsite_abyss", b"digsite_chillout"])
+            (base / "digsite_chillout.map").unlink()
+            self.assertEqual(self.map_list(forge=True), [name.encode() for name in STOCK])
+            self.assertEqual(self.map_list(), [b"digsite_abyss"])
 
     def test_digsite_is_independent_of_community_and_sorted_by_title(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -184,7 +184,7 @@ def fixture_source():
                       maps.index("static unsigned long little_u32")]
     callback = "static void mp_level_select_list_update_displayed_items("
     production = "\n".join((identities,
-                            c_block(maps, "char const *native_map_digsite_title("),
+                            maps[maps.index("struct digsite_map"):maps.index("static int map_compare(")],
                             c_block(widgets, "static void custom_map_text("),
                             c_block(widgets, "static void custom_map_title("),
                             c_block(widgets[widgets.rindex(callback):], callback)))

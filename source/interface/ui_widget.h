@@ -65,6 +65,10 @@ enum
 
 /* ---------- macros */
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#define FORGE_MAP_SELECT_WIDGET_NAME "forge_map_select"
+#endif
+
 /* ---------- structures */
 
 /* ---------- prototypes/UI_WIDGET.C */
