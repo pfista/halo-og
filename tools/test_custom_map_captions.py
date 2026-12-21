@@ -21,6 +21,11 @@ PREFIX = r'''
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#ifndef _WIN32
+#include <strings.h>
+#define _strnicmp strncasecmp
+#endif
+typedef int boolean;
 #include "halo_custom_maps.h"
 #define TRUE 1
 #define FALSE 0
@@ -111,12 +116,22 @@ static int caption_equals(const wchar_t *actual, const char *expected) {
     while(*actual && *expected && *actual==(unsigned char)*expected) {actual++;expected++;}
     return !*actual && !*expected;
 }
-static void custom_row(unsigned row, const char *caption) {
+static void pack_row(unsigned row, const char *caption, const char *pack) {
     assert(names[row].parameters.text_box.string_list_index==HALO_CUSTOM_MAP_TEXT);
     assert(caption_equals(names[row].parameters.text_box.text,caption));
     assert(descriptions[row].parameters.text_box.string_list_index==HALO_CUSTOM_MAP_TEXT);
-    assert(caption_equals(descriptions[row].parameters.text_box.text,"Community Map"));
+    assert(caption_equals(descriptions[row].parameters.text_box.text,pack));
     assert(bitmaps[row].animation.current_frame_index==13);
+}
+static void custom_row(unsigned row, const char *caption) {
+    pack_row(row,caption,"Community Map");
+}
+static void digsite_captions(void) {
+    char *maps[]={"chillout_digsite","digsite_chillout","digsite_unknown"};
+    render(maps,3,1,0,1,2);
+    custom_row(0,"Chillout Digsite");
+    pack_row(1,"Chill Out","Digsite MP");
+    custom_row(2,"Digsite Unknown");
 }
 static void stock_captions(void) {
     char *maps[13]; assert(NUMBEROF(stock_names)==NUMBEROF(maps));
@@ -152,6 +167,7 @@ int main(int argc, char **argv) {
     assert(argc==2); setup();
     if(!strcmp(argv[1],"stock")) stock_captions();
     else if(!strcmp(argv[1],"community")) community_only_captions();
+    else if(!strcmp(argv[1],"digsite")) digsite_captions();
     else if(!strcmp(argv[1],"mixed")) mixed_captions();
     else if(!strcmp(argv[1],"reuse")) reused_rows();
     else assert(!"unknown test case");
@@ -168,7 +184,9 @@ def fixture_source():
                       maps.index("static unsigned long little_u32")]
     callback = "static void mp_level_select_list_update_displayed_items("
     production = "\n".join((identities,
+                            c_block(maps, "char const *native_map_digsite_title("),
                             c_block(widgets, "static void custom_map_text("),
+                            c_block(widgets, "static void custom_map_title("),
                             c_block(widgets[widgets.rindex(callback):], callback)))
     return PREFIX.replace("/* PRODUCTION */", production)
 
@@ -186,7 +204,7 @@ class CustomMapCaptionTests(unittest.TestCase):
         source.write_text(fixture_source())
         cls.executable = folder / ("fixture.exe" if sys.platform == "win32" else "fixture")
         command = [compiler, "-std=c99", "-Wall", "-Wextra", "-Werror", "-fshort-wchar",
-                   "-iquote", str(ROOT / "port/linux/include")]
+                   "-iquote", str(ROOT / "port/linux/include"), "-iquote", str(ROOT / "port/linux/game")]
         if sys.platform != "win32":
             command += ["-fsanitize=undefined"]
         compiled = subprocess.run([*command, str(source), "-o", str(cls.executable)],
@@ -204,6 +222,9 @@ class CustomMapCaptionTests(unittest.TestCase):
 
     def test_community_only_list_uses_actual_map_ids_at_zero_six_and_thirteen(self):
         self.run_case("community")
+
+    def test_digsite_captions_distinguish_old_and_unlisted_community_maps(self):
+        self.run_case("digsite")
 
     def test_mixed_list_keeps_stock_and_custom_content_distinct(self):
         self.run_case("mixed")

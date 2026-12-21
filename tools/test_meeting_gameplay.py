@@ -347,6 +347,8 @@ enum { _network_game_server_game_open_bit=0, _network_game_server_state_pregame=
        _network_game_server_state_ingame=2, _network_game_server_state_postgame=3 };
 struct network_game_server { unsigned flags; int state,sent_start_game_message; struct { int free; } game; };
 static int allow=1;
+static int coop;
+static int network_coop_session(const void *game) {assert(game);return coop;}
 static int editing;
 static int forge_editing(void) {return editing;}
 static int config_boolean(const char *key) { assert(!strcmp(key,"network.join_in_progress"));return allow; }
@@ -364,6 +366,7 @@ int main(void) {
         assert(network_game_server_game_is_open(&server)==allow);
         assert(network_game_server_accepts_late_joins(&server)==allow);
         editing=1;assert(!network_game_server_accepts_late_joins(&server));editing=0;
+        coop=1;assert(!network_game_server_accepts_late_joins(&server));coop=0;
         server.game.free=0;assert(!network_game_server_accepts_late_joins(&server));server.game.free=1;
         server.flags=0;assert(!network_game_server_game_is_open(&server));
         assert(!network_game_server_accepts_late_joins(&server));server.flags=1;
