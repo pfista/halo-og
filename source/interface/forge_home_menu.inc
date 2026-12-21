@@ -6,7 +6,6 @@
 #define FORGE_HOME_PREFIX "ui\\shell\\main_menu\\"
 #define FORGE_HOME_ENTRY "ui\\forge\\home"
 #define FORGE_HOME_PICKER "ui\\forge\\select_map"
-enum { _forge_select_map = 32040 };
 
 static struct
 {

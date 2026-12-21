@@ -8,11 +8,6 @@
 #define COOP_DIFFICULTY "ui\\shell\\main_menu\\difficulty_select\\"
 #define COOP_SPLIT COOP_PREFIX "split_screen\\pregame\\"
 
-enum
-{
-	_coop_find = 32040, _coop_create, _coop_pick_level, _coop_view, _coop_host,
-	_coop_lobby_update
-};
 enum { _coop_label, _coop_toggle, _coop_empty, _coop_string_count };
 
 static struct

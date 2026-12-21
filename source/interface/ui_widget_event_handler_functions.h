@@ -18,7 +18,16 @@ struct event_record;
 struct widget_instance;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 /* UI-only entries never reach the saved-profile or network variant paths. */
-enum { UI_WIDGET_GAME_TYPE_CREATE = -2, _ui_widget_create_game_type = 32040 };
+enum { UI_WIDGET_GAME_TYPE_CREATE = -2 };
+/* A single dispatch table handles these runtime buttons. Keep their IDs
+   together so entering Forge cannot start a co-op search. */
+enum
+{
+    _ui_widget_create_game_type = 32040,
+    _forge_select_map,
+    _coop_find, _coop_create, _coop_pick_level, _coop_view, _coop_host,
+    _coop_lobby_update
+};
 boolean ui_widget_directory_join_ready(struct widget_instance *widget, boolean *widget_deleted);
 boolean ui_widget_game_type_create_selected(struct widget_instance *widget, word function_index);
 #endif
