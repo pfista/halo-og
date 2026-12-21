@@ -23,6 +23,8 @@ PREFIX = r'''
 #include <stdlib.h>
 #include <string.h>
 typedef float real;
+typedef int boolean;
+static boolean interpolation_rendering;
 typedef unsigned short word;
 typedef struct { real x,y,z; } real_point3d;
 typedef struct { real i,j,k; } real_vector3d;

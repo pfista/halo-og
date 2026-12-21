@@ -182,6 +182,11 @@ int main(void) {
             '    if (!strcmp(name, "bindings.dpad_left")) return "Left,Home,F2,F12,F11,Escape";')
         # Keep desktop hotkeys enabled; all host work is replaced with authored stubs.
         harness = harness.replace("/* PRODUCTION_CODE */", r'''
+static int platform_sdl_started = 1, platform_video_tried = 1;
+static int config_boolean(const char *name) { (void)name; return 0; }
+static void platform_check_exit_timer(void) {}
+SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID id) { (void)id; return NULL; }
+void SDL_CloseGamepad(SDL_Gamepad *pad) { (void)pad; }
 static void updater_poll(SDL_Window *window) { (void)window; }
 bool SDL_SetWindowFullscreen(SDL_Window *window, bool fullscreen) { (void)window; (void)fullscreen; return true; }
 ''' + foreground + tracking + controls + translation + events)
