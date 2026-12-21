@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Exercise the real Pause editor, disk saves and an invite join on one Mac."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+from pathlib import Path
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import time
+
+from macos_multiplayer_smoke import BUILD, ROOT, prepare, read_host_invite, read_log
+from menu_layout_check import Console, run_tour
+
+
+def wait_for(process, folder, pattern, timeout=45):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and process.poll() is None:
+        if re.search(pattern, read_log(folder)):
+            return
+        time.sleep(0.15)
+    raise RuntimeError(f"{folder.name} did not reach {pattern!r}, see {folder / 'game.log'}")
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=24981)
+    parser.add_argument("--pictures", action="store_true")
+    parser.add_argument("--full-budget", action="store_true", help="Also transfer a maximum-size test layout")
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    host, client = output / "host", output / "client"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect(("192.0.2.1", 9))
+        address = route.getsockname()[0]
+    with ExitStack() as stack:
+        def launch(folder, invite=None):
+            pictures = args.pictures and folder == host
+            env = prepare(folder, folder.name, "invite", 180, address, "127.0.0.1", "slayer", 0,
+                          screenshot_every=10 if pictures else 0)
+            config = folder / "saves/config.toml"
+            settings = [line for line in config.read_text().replace("[network]",
+                        '[network]\npublic_games = false\ndirectory_url = ""').splitlines()
+                        if not line.startswith(("test_input ", "network_test_shoot", "network_test_kill",
+                                                "network_test_start"))]
+            settings += ["network_test_start = 4.0", "ui_layout_check = true"]
+            settings += ["telnet_console = true", f"telnet_console_port = {args.port + (folder == client)}"]
+            if pictures:
+                (folder / "screens").mkdir()
+                stack.callback(shutil.rmtree, folder / "frames", ignore_errors=True)
+            config.write_text("\n".join(settings + ["[display]", "render_height = 480",
+                                                      "defaults_revision = 1", "fullscreen = false", ""]))
+            (folder / "data/init.txt").write_text("")
+            stream = stack.enter_context((folder / "game.log").open("w"))
+            command = [str(BUILD / "halo"), str(BUILD / "halo_guest.elf")]
+            if invite:
+                command.append(invite)
+            process = subprocess.Popen(command, env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
+            stack.callback(stop, process)
+            return process
+
+        server = launch(host)
+        wait_for(server, host, r"network test: tick ")
+        console = Console(args.port)
+
+        def press(buttons):
+            for button in buttons.split():
+                console.press(button)
+
+        def shot(name):
+            if args.pictures:
+                run_tour(console, host, [("shot", name)])
+
+        press("start")
+        run_tour(console, host, [("expect", "pause_1p"), ("focus", "3")])
+        if not console.state()[2].endswith("\\forge"):
+            raise RuntimeError("Forge row missing")
+        shot("pause")
+        press("a")
+        wait_for(server, host, "Forge: editor opened", 5)
+        shot("palette")
+        press("a rb")
+        shot("holding")
+        press("rt left right")
+        wait_for(server, host, "Forge: Redone", 4)
+        press("rt x")
+        wait_for(server, host, r"Forge: Deleted \(0 placements\)", 4)
+        press("left")
+        wait_for(server, host, r"Forge: Undone \(1 placements\)", 4)
+        # Rise before placing a pickup so it is clear of the boulder.
+        press("a a a")
+        press("x right a right rt x right a right right rt")
+        wait_for(server, host, r"Forge: placed Red Spawn \(3 placements\)", 4)
+        shot("placed")
+        press("down")
+        shot("tools")
+        press("up up up a a")
+        wait_for(server, host, "Forge: Layout saved", 4)
+        files = list((host / "saves/u").glob("*.hogf"))
+        if len(files) != 1 or files[0].stat().st_size != 132:
+            raise RuntimeError("Expected three saved placement records")
+        press("down up a a")
+        wait_for(server, host, r"Forge: Layout cleared \(0 placements\)", 4)
+        count = 3
+        if args.full_budget:
+            # Grow only this isolated save. The real client must reconstruct
+            # 128 placements from one reliable packet, including static props.
+            data = bytearray(files[0].read_bytes()[:-32])
+            count = data[6] = 128
+            for i in range(count - 3):
+                prop = bytearray(data[40:60])
+                z = struct.unpack_from("<i", prop, 8)[0]
+                struct.pack_into("<i", prop, 8, z + i + 1)
+                data += prop
+            files[0].write_bytes(data + hashlib.sha256(data).digest())
+        press("down up up a")
+        shot("load")
+        press("a up")
+        wait_for(server, host, f"Forge: playing {count} placements", 8)
+        shot("play")
+        print("Placed scenery, pickup and spawn. Undo, redo, save, clear, reload and play passed.", flush=True)
+        invite = read_host_invite(host)
+        if not invite:
+            raise RuntimeError("Local invite not available")
+        guest = launch(client, invite)
+        wait_for(guest, client, f"Forge: playing {count} placements")
+        for process, folder in ((server, host), (guest, client)):
+            wait_for(process, folder, r"network test: tick [^\n]*player 0:[^\n]*player 1:[^\n]*received [1-9]")
+            if re.search(r"ASSERTION FAILED|Halo fault|guest abort|ui layout: ", read_log(folder), re.I):
+                raise RuntimeError(f"See diagnostics in {folder}")
+        press("start")
+        run_tour(console, host, [("expect", "pause_1p"), ("focus", "3")])
+        if not console.state()[2].endswith("\\leave_game"):
+            raise RuntimeError("Host should lose edit access with another machine connected")
+        guest_console = Console(args.port + 1)
+        guest_console.press("start")
+        run_tour(guest_console, client, [("expect", "pause_1p"), ("focus", "3")])
+        if not guest_console.state()[2].endswith("\\forge"):
+            raise RuntimeError("Guest save action missing")
+        guest_console.press("a")
+        guest_console.press("a")
+        copies = list((client / "saves/u").glob("*.hogf"))
+        if len(copies) != 1 or copies[0].read_bytes() != files[0].read_bytes():
+            raise RuntimeError("Guest did not save exactly one matching copy")
+        print("Late join, two-way updates, host edit lock and byte-identical guest copy passed.")
+
+
+if __name__ == "__main__":
+    main()

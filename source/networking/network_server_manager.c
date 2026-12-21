@@ -456,6 +456,7 @@ symbols in this file:
 #include "game/performance_variant.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
+#include "../../port/linux/game/forge.h"
 #include "saved games/playlist_profile.h"
 #include "performance_audio.h"
 #include "port_config.h"
@@ -840,6 +841,7 @@ static unsigned long network_game_server_client_machine_join_times[MAXIMUM_NETWO
 
 /* A capability is attached to a connection slot, never a player or address. */
 static unsigned network_game_server_performance_capabilities[MAXIMUM_NETWORK_MACHINE_COUNT];
+static boolean network_game_server_forge_clients[MAXIMUM_NETWORK_MACHINE_COUNT];
 void platform_show_message(char const *title, char const *message);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 static struct native_map_cache_selection network_game_server_cache_selection;
@@ -917,6 +919,18 @@ void network_game_server_coop_hello(struct network_game_server_client_machine *m
 boolean network_game_server_supports_coop(struct network_game_server_client_machine *machine)
 {
 	return TEST_FLAG(machine->flags, _network_client_machine_coop_bit);
+}
+
+void network_game_server_forge_capability(struct network_game_server_client_machine *machine)
+{
+	if (machine && VALID_INDEX(machine->machine_index, MAXIMUM_NETWORK_MACHINE_COUNT))
+		network_game_server_forge_clients[machine->machine_index] = TRUE;
+}
+
+boolean network_game_server_forge_supported(struct network_game_server_client_machine *machine)
+{
+	return machine && VALID_INDEX(machine->machine_index, MAXIMUM_NETWORK_MACHINE_COUNT) &&
+		network_game_server_forge_clients[machine->machine_index];
 }
 
 void network_game_server_performance_capability(
@@ -1706,6 +1720,12 @@ boolean network_game_server_idle(
 			name[index] = server->game.name[index] >= 32 && server->game.name[index] <= 126
 				? (char)server->game.name[index] : '?';
 		name[index] = 0;
+		if (forge_host_layout())
+		{
+			char original[33];
+			memcpy(original, name, sizeof(name));
+			snprintf(name, sizeof(name), "Forge - %.24s", original);
+		}
 		game_directory_publish(name, server->game.map.name, coop ? HALO_DIRECTORY_COOP : server->game.variant.game_engine_index,
 			server->game.player_count, server->game.maximum_players,
 			coop ? HALO_COOP_ADVERTISED_VERSION : network_performance_advertised_version(network_game_variant_required_capabilities(&server->game.variant), HALO_PORT_NETWORK_VERSION),
@@ -2867,6 +2887,9 @@ boolean network_game_server_accepts_late_joins(
 	/* (and a player can join it: a machine none of whose players can is
 	refused, network_game_server_refuse_late_joiner) */
 	return server->state == _network_game_server_state_ingame &&
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		!forge_editing() &&
+#endif
 		!network_coop_session(&server->game) && network_game_server_game_is_open(server) &&
 		network_game_has_free_player_slot(&server->game);
 }
@@ -3747,6 +3770,7 @@ boolean network_game_server_remove_client_machine_from_game(
 			server->client_machines[i].connection = NULL;
 			server->client_machines[i].last_received_update_sequence_number = 0;
 			network_game_server_performance_capabilities[i] = 0;
+			network_game_server_forge_clients[i] = FALSE;
 			server->client_machines[i].last_heard_time = 0;
 			server->client_machines[i].machine_index = NONE;
 			server->client_machines[i].flags = 0;
@@ -4436,6 +4460,7 @@ static boolean network_game_server_add_new_client(
 					{
 						server->client_machines[i].connection = new_connection;
 						network_game_server_performance_capabilities[i] = 0;
+						network_game_server_forge_clients[i] = FALSE;
 						network_game_invalidate_machine(&server->game, i);
 						server->client_machines[i].machine_index = (short)i;
 						server->client_machines[i].flags =

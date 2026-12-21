@@ -32,6 +32,7 @@ Keep context small: read only the guide(s) relevant to the work you are doing.
 
 ## Core workflow rules (always apply)
 
+- Keep desktop features working on Windows, Linux and Mac, even when testing on just one.
 - **One commit per cohesive fix/feature**, using Conventional Commits
   (`feat:`, `fix:`, `perf:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:`,
   `chore:`) with concrete, standalone player-readable subjects (changelogs use

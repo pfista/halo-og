@@ -137,6 +137,25 @@ int main(int count, char **arguments)
         {5200,"DELETE",204,0},{5200,"POST",201,0}};
     static const struct event absent[] = {{0,"POST",201,0},{200,"DELETE",404,0},{200,"POST",201,0}};
     assert(count == 2); mode = arguments[1];
+    if (!strcmp(mode, "forge")) {
+        unsigned char bytes[FORGE_BYTES] = {72,79,71,70,1};
+        char json[4097];
+        assert(!game_directory_share_forge(bytes, sizeof(bytes)));
+        running = 1;
+        game_directory_set_invite("halo-og://join/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        publish(1);
+        strcpy(hosted.invite, host_invite);
+        assert(game_directory_share_forge(bytes, sizeof(bytes)));
+        assert(encode_listing(&hosted, json, sizeof(json), forge_body) && !strstr(json,"forge_layout"));
+        hosted.in_progress = 1;
+        assert(encode_listing(&hosted, json, sizeof(json), forge_body));
+        assert(strstr(json, "\"forge_layout\":\"SE9HRgEA") && strlen(json) < 4096);
+        assert(!game_directory_share_forge(bytes, sizeof(bytes)+1));
+        assert(game_directory_share_forge(bytes, 2) && !strcmp(forge_body, "SE8="));
+        game_directory_set_invite(NULL);
+        assert(encode_listing(&hosted, json, sizeof(json), forge_body) && !strstr(json, "forge_layout"));
+        return 0;
+    }
     if (!strcmp(mode, "resume")) { events = resume; expected_count = sizeof(resume)/sizeof(*resume); }
     else if (!strcmp(mode, "retry")) { events = retry; expected_count = sizeof(retry)/sizeof(*retry); }
     else if (!strcmp(mode, "browse")) { events = browse; expected_count = sizeof(browse)/sizeof(*browse); }
@@ -313,6 +332,9 @@ class DirectoryWorkerTests(unittest.TestCase):
 
     def test_resume_reuses_lease_after_failed_withdrawal(self):
         self.run_fixture("resume")
+
+    def test_forge_only_attaches_to_current_public_match(self):
+        self.run_fixture("forge")
 
     def test_failed_withdrawal_retries_without_flooding(self):
         self.run_fixture("retry")

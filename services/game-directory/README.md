@@ -15,6 +15,21 @@ repository secret. Only deployment jobs should receive it; game clients use
 the public directory without Cloudflare credentials. A deployment workflow is
 still pending.
 
+## Forge downloads
+
+The prototype adds an optional `forge_layout` field to active public game
+registrations and renewals. **Save & share** opts in for the current match.
+The client sends a base64-encoded HOGF v1 file, at most 2,632 bytes before
+encoding. The Worker checks its header, count, coordinate and angle ranges,
+reserved bytes and checksum. It stores the file with the existing lease.
+
+Game lists expose only a relative `forge_download` path.
+`GET /v1/games/<id>/forge` returns the binary layout. Replacing the listing
+without a layout, removing it or allowing it to expire ends access. No stock
+assets or complete maps are uploaded. Normal joins get their copy from the
+host, who can also run a private game. This API requires deployment of the
+updated Worker.
+
 ## API v1
 
 | Request | Result |

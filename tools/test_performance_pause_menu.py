@@ -117,6 +117,12 @@ static long cache_files_register_runtime_ui_tag(long group,const char *name,void
  return registry[i].id=100+generation*100+i;
 }
 static void *global_network_game_server_get(void) { return host ? &host : NULL; }
+static int can_forge, forge_entries;
+static int can_copy, copy_slot;
+static int forge_can_copy(void) { return can_copy; }
+static int forge_copy_guest(void) { return copy_slot; }
+static int forge_can_edit(void) { return can_forge; }
+static void forge_enter(void) { forge_entries++; }
 static unsigned long performance_options_get_flags(void) { return host_flags; }
 static boolean performance_options_set_host_flags(unsigned long flags) {
  assert(host); ++set_calls; if(refuse) return FALSE; host_flags=flags; return TRUE;
@@ -455,6 +461,28 @@ int main(void) {
  }
  registry_count=0; generation++; assert(performance_pause_remap_tag(1)!=old && registry_count==8+_pp_widget_count+4);
  assert(!performance_pause_drafts[0].root && !performance_pause_drafts[1].root);
+ can_forge=1;
+ assert(performance_pause_remap_tag(1)==performance_pause_tags[_pp_pause_1p]);
+ assert(performance_pause_definitions[_pp_list_1p].child_widgets.count==5);
+ assert(performance_pause_definitions[_pp_list_2p].child_widgets.count==4);
+ assert(performance_pause_list_children[0][3].widget_tag.index==performance_pause_tags[_pp_forge]);
+ assert(performance_pause_list_children[0][4].widget_tag.index==6);
+ check_page(&performance_pause_definitions[_pp_pause_1p],performance_pause_children[0],
+            &performance_pause_definitions[_pp_list_1p],9,284,27);
+ assert(performance_pause_event(NULL,_performance_pause_forge) && forge_entries==1);
+ can_forge=0;
+ assert(!performance_pause_event(NULL,_performance_pause_forge) && forge_entries==1);
+ assert(performance_pause_remap_tag(1)==performance_pause_tags[_pp_pause_1p]);
+ assert(performance_pause_definitions[_pp_list_1p].child_widgets.count==4);
+ can_copy=1;
+ assert(performance_pause_remap_tag(1)==performance_pause_tags[_pp_pause_1p]);
+ assert(performance_pause_definitions[_pp_forge].string_list_index==_pp_forge_save);
+ struct widget_instance copy={0};
+ for(copy_slot=-1;copy_slot<=6;copy_slot++) {
+   assert(performance_pause_event(&copy,_performance_pause_forge));
+   assert(copy.parameters.text_box.string_list_index==_pp_forge_failed+copy_slot);
+ }
+ assert(forge_entries==1);
  return 0;
 }
 '''

@@ -122,6 +122,7 @@ struct game_options;
 #include "game/game.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
+#include "../../port/linux/game/forge.h"
 #endif
 #include "ai/ai.h"
 #include "bink/bink_playback.h"
@@ -354,6 +355,7 @@ void game_tick(
 		hs_update();
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	performance_options_update();
+	forge_update();
 #endif
 	recorded_animations_update();
 	objects_update();
@@ -860,6 +862,7 @@ void game_dispose_from_old_map(
 {
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	spawn_predictions_clear();
+	forge_dispose();
 	performance_options_dispose_from_old_map();
 #endif
 	rasterizer_dispose_from_old_map();

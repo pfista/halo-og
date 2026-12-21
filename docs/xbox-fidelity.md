@@ -101,6 +101,19 @@ requirements. Split cosmetic or gameplay changes from useful fixes; defer
 uncertain effects. The glyph-padding correction preserves original font pixels
 and is a renderer fix, not authorization to replace fonts.
 
+## Forge prototype
+
+Forge is a host-selected extension. The [editor and controls](playtesting.md#forge-prototype)
+use Halo OG's own Pause artwork, camera and input. Chupa Thingy's
+[`122e04c46`](https://github.com/FractumSeraph/OpenCE/tree/122e04c46836f7afa28bd30cfccde1c6ebcd42b6)
+informed the compact placement format. OpenCE's AGPL-era playback work
+(`c4e95fdfb`, `700946197`, `dc36235d3`, `2946923ed`), local editor
+(`0f9d5c90a`) and networking branch (`98750b505`) were design references.
+No upstream source or menu assets were imported. Halo OG uses its own
+versioned layout, placement checks and reliable join message. The host
+requires support only when a nonempty layout is active. Stock sessions
+retain their protocol version.
+
 ## November 17 fog and audio fixes
 
 Halo OG v0.5.2 includes these selected OpenCE changes. The local commits

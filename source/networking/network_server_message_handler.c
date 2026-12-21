@@ -264,6 +264,10 @@ symbols in this file:
 #include "networking/network_game_protocol.h"
 #include "networking/network_messages.h"
 #include "networking/network_performance_protocol.h"
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/forge_layout.h"
+#endif
 #include "networking/network_variant_capabilities.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "halo_expanded_cache.h"
@@ -1387,6 +1391,12 @@ boolean network_game_server_handle_client_message(
 				unsigned performance_flags;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 				struct network_expanded_cache_identity identity;
+				if (!network_game_server_client_machine_is_joined_to_game(server, machine) &&
+					forge_is_hello((byte const *)message, message_buffer_size))
+				{
+					network_game_server_forge_capability(machine);
+					break;
+				}
 				if (network_expanded_cache_decode((byte const *)message, message_buffer_size,
 					NETWORK_EXPANDED_CACHE_DOWNLOAD_PENDING, &identity))
 				{
@@ -1921,6 +1931,16 @@ static boolean network_game_server_handle_message_client_join_game_request(
 				network_game_server_game_is_loading(server)))
 				full = TRUE;
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (forge_editing() || (forge_host_layout() && !network_game_server_forge_supported(server_client_machine)))
+			{
+				struct message_server_machine_rejected rejection = { forge_editing() ?
+					_network_game_server_rejection_reason_game_not_open : _rejection_code_version_too_old };
+				void *reply = create_network_game_message(_message_server_machine_rejected, &rejection, sizeof(rejection));
+				if (reply) network_game_server_send_message_to_client_machine(server, server_client_machine, reply);
+				return FALSE;
+			}
+#endif
 			/* Discovery prevents stock clients joining an enabled session;
 			 * enforce it here too for stale advertisements and direct joins. */
 			if ((coop && !network_game_server_client_machine_is_local(server, server_client_machine) &&
@@ -2034,6 +2054,18 @@ static boolean network_game_server_handle_message_client_join_game_request(
 								the others are in game) */
 								if (late_join)
 								{
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+									/* Full settings may start loading immediately. Queue the
+									   immutable layout first, on the same reliable stream. */
+									struct forge_layout const *layout = forge_host_layout();
+									if (layout)
+									{
+										word packet[FORGE_PACKET / sizeof(word)];
+										if (!forge_offer((byte *)packet, layout) ||
+											!network_game_server_send_message_to_client_machine(server, server_client_machine, packet))
+											return FALSE;
+									}
+#endif
 									result = network_game_server_send_game_settings_to_client_machine(server,
 										server_client_machine, network_game_server_get_game(server),
 										sizeof(struct network_game));

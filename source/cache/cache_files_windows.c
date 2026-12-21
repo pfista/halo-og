@@ -446,6 +446,16 @@ static struct native_map_cache_selection expanded_cache_slots[NUMBER_OF_CACHED_M
 static struct native_map_cache_selection expanded_cache_copy;
 static boolean native_cache_verified_slots[NUMBER_OF_CACHED_MAP_FILES];
 static unsigned char native_cache_source_digests[NUMBER_OF_CACHED_MAP_FILES][32];
+
+/* Bind a layout to the verified bytes already in the open map slot. */
+unsigned char const *cache_files_open_digest(void)
+{
+	short index = cache_file_globals.open_map_file_index;
+	if (index < 0 || index >= NUMBER_OF_CACHED_MAP_FILES || !native_cache_verified_slots[index])
+		return NULL;
+	return native_cache_source_digests[index];
+}
+
 static boolean native_cache_copy_verified;
 static unsigned char native_cache_copy_digest[32];
 static struct cache_file_header native_cache_copy_header;

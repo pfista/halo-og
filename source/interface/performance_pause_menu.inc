@@ -7,6 +7,7 @@ enum
 	_performance_pause_created = 32010,
 	_performance_pause_apply,
 	_performance_pause_next,
+	_performance_pause_forge,
 };
 
 enum
@@ -21,6 +22,7 @@ enum
 	/* The same controls in split screen's smaller rows. Help has no room there. */
 	_pp_split_column, _pp_split_preset, _pp_split_timer, _pp_split_markers, _pp_split_audio,
 	_pp_split_movement, _pp_split_weapon, _pp_split_odds, _pp_split_apply, _pp_split_title,
+	_pp_forge,
 	_pp_widget_count
 };
 enum { PERFORMANCE_PAUSE_SPLIT = _pp_split_column - _pp_column, PERFORMANCE_PAUSE_ROWS = _pp_apply - _pp_preset + 1 };
@@ -47,6 +49,7 @@ static char const *const performance_pause_names[_pp_widget_count] =
 	"ui\\performance\\split_timer", "ui\\performance\\split_markers", "ui\\performance\\split_audio",
 	"ui\\performance\\split_movement", "ui\\performance\\split_weapon", "ui\\performance\\split_odds",
 	"ui\\performance\\split_apply", "ui\\performance\\split_title",
+	"ui\\performance\\forge",
 };
 
 /* unicode_string_list_get_string writes the terminating NUL; keep these
@@ -78,11 +81,16 @@ static wchar_t performance_pause_text[][64] =
 	L"Spawn Odds\t< Off >", L"Spawn Odds\t< Allies >",
 	L"Spawn Odds\t< Enemies >", L"Spawn Odds\t< Both >",
 	L"Solo or 2v2 Team Slayer.\r\nSee likely spawns through walls.",
+	L"FORGE",
+	L"SAVE FORGE MAP", L"ALL SLOTS FULL", L"SAVE FAILED",
+	L"SAVED IN SLOT 1", L"SAVED IN SLOT 2", L"SAVED IN SLOT 3",
+	L"SAVED IN SLOT 4", L"SAVED IN SLOT 5", L"SAVED IN SLOT 6",
 };
 enum
 {
 	_pp_help_movement = 23, _pp_help_weapon = 26, _pp_help_markers = 29,
 	_pp_help_audio, _pp_help_preset, _pp_help_locked, _pp_odds_start, _pp_help_odds = _pp_odds_start + 4,
+	_pp_forge_enter, _pp_forge_save, _pp_forge_full, _pp_forge_failed,
 };
 static struct string_list_entry performance_pause_strings[NUMBEROF(performance_pause_text)];
 static struct string_list performance_pause_string_lists[8];
@@ -97,7 +105,10 @@ static long performance_pause_string_tags[8];
 static struct ui_widget_definition performance_pause_definitions[_pp_widget_count];
 static long performance_pause_tags[_pp_widget_count];
 static struct ui_widget_child_reference performance_pause_children[3][3];
-static struct ui_widget_child_reference performance_pause_list_children[3][4];
+static struct ui_widget_child_reference performance_pause_list_children[3][5];
+static struct ui_widget_event_handler_reference forge_events[2];
+static boolean performance_pause_has_forge;
+static boolean performance_pause_copy_forge;
 static struct ui_widget_child_reference performance_pause_option_children[3][5];
 static struct ui_widget_child_reference performance_pause_column_children[2][PERFORMANCE_PAUSE_ROWS];
 static struct ui_widget_event_handler_reference performance_pause_entry_events[3][2];
@@ -171,11 +182,14 @@ static boolean performance_pause_build(void)
 
 	/* Runtime registrations are invalidated at every scenario unload. A tag
 	 * name lookup avoids dereferencing stale map definitions after a reload. */
-	if (performance_pause_ready &&
+	if (performance_pause_ready && performance_pause_has_forge == forge_can_edit() &&
+		performance_pause_copy_forge == forge_can_copy() &&
 		tag_loaded(UI_WIDGET_DEFINITION_TAG, performance_pause_names[_pp_pause_1p]) ==
 			performance_pause_tags[_pp_pause_1p])
 		return TRUE;
 	performance_pause_ready = FALSE;
+	performance_pause_has_forge = forge_can_edit();
+	performance_pause_copy_forge = forge_can_copy();
 	csmemset(performance_pause_drafts, 0, sizeof(performance_pause_drafts));
 	if (!native_multiplayer_pause_build())
 		return FALSE;
@@ -208,7 +222,7 @@ static boolean performance_pause_build(void)
 			return FALSE;
 	}
 
-	/* All maps use the regular Xbox frame, four known rows and the kit's
+	/* All maps use the regular Xbox frame, fixed rows and the kit's
 	 * placement in each viewport. Authored map lists cannot add or rearrange rows. */
 	for (layout = 0; layout < 3; layout++)
 	{
@@ -221,13 +235,14 @@ static boolean performance_pause_build(void)
 		struct ui_widget_definition const *menu_row;
 		struct native_pause_panel panel;
 		short menu_style, options_style, controls, row;
+		short rows = !layout && (performance_pause_has_forge || performance_pause_copy_forge) ? 5 : 4;
 		if (!pause_style) return FALSE;
 		*pause = *pause_style;
 		menu_style = native_pause_style_for(&pause->bounds, FALSE);
 		options_style = native_pause_style_for(&pause->bounds, TRUE);
 		controls = options_style == _native_pause_wide ? 0 : PERFORMANCE_PAUSE_SPLIT;
 		menu_row = native_multiplayer_pause_button_style(menu_style);
-		if (!menu_row || !native_pause_panel_place(&panel, menu_style, &pause->bounds, 4, FALSE, FALSE))
+		if (!menu_row || !native_pause_panel_place(&panel, menu_style, &pause->bounds, rows, FALSE, FALSE))
 			return FALSE;
 		performance_pause_child(&performance_pause_children[layout][0], panel.frame_tag,
 			panel.x - NATIVE_PAUSE_FRAME_MARGIN, panel.y);
@@ -241,14 +256,15 @@ static boolean performance_pause_build(void)
 			FLAG(_widget_dpad_updown_tabs_thru_list_items_bit);
 		list->bounds.x1 = menu_row->bounds.x1;
 		list->bounds.y1 = panel.rows_height;
-		for (row = 0; row < 4; row++)
+		for (row = 0; row < rows; row++)
 			performance_pause_child(&performance_pause_list_children[layout][row],
 				row == 0 ? native_multiplayer_pause_resume_tag(menu_style) :
 				row == 1 ? performance_pause_tags[_pp_entry_1p + layout] :
 				row == 2 ? performance_pause_tags[_pp_settings_1p + layout] :
+				row == 3 && rows == 5 ? performance_pause_tags[_pp_forge] :
 					native_multiplayer_pause_leave_tag(menu_style),
-				0, native_pause_row_y(menu_style, row, 4, FALSE));
-		performance_pause_block(&list->child_widgets, 4, performance_pause_list_children[layout]);
+				0, native_pause_row_y(menu_style, row, rows, FALSE));
+		performance_pause_block(&list->child_widgets, rows, performance_pause_list_children[layout]);
 		/* Every row of the list is the same size and font. */
 		*entry = *menu_row;
 		performance_pause_reference(&entry->text_label_string_list, UNICODE_STRING_LIST_TAG,
@@ -259,6 +275,17 @@ static boolean performance_pause_build(void)
 		performance_pause_event_definition(&performance_pause_entry_events[layout][1],
 			_gamepad_binary_button_start, 0, FLAG(_event_handler_open_widget_bit), performance_pause_tags[_pp_options_1p + layout]);
 		performance_pause_block(&entry->event_handlers, 2, performance_pause_entry_events[layout]);
+		if (rows == 5)
+		{
+			struct ui_widget_definition *forge = &performance_pause_definitions[_pp_forge];
+			unsigned flags = FLAG(_event_handler_run_function_bit);
+			if (performance_pause_has_forge) flags |= FLAG(_event_handler_close_current_widget_bit);
+			*forge = *entry;
+			forge->string_list_index = performance_pause_copy_forge ? _pp_forge_save : _pp_forge_enter;
+			performance_pause_event_definition(&forge_events[0], _gamepad_analog_button_a, _performance_pause_forge, flags, NONE);
+			performance_pause_event_definition(&forge_events[1], _gamepad_binary_button_start, _performance_pause_forge, flags, NONE);
+			performance_pause_block(&forge->event_handlers, 2, forge_events);
+		}
 		*settings = *entry;
 		settings->string_list_index = 16;
 		{
@@ -515,6 +542,18 @@ static void performance_pause_update(struct widget_instance *widget)
 static boolean performance_pause_event(struct widget_instance *widget, short function)
 {
 	struct performance_pause_draft *draft = performance_pause_draft_for(widget);
+	if (function == _performance_pause_forge)
+	{
+		if (performance_pause_copy_forge && widget && forge_can_copy())
+		{
+			int slot = forge_copy_guest();
+			widget->parameters.text_box.string_list_index = slot < 0 ? _pp_forge_full : _pp_forge_failed + slot;
+			return TRUE;
+		}
+		if (!forge_can_edit()) return FALSE;
+		forge_enter();
+		return TRUE;
+	}
 	if (!draft)
 		return FALSE;
 	if (function == _performance_pause_created)

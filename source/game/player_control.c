@@ -197,6 +197,9 @@ symbols in this file:
 #include "input/input_abstraction.h"
 #include "interface/player_ui.h"
 #include "interface/ui_widget.h"
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "../../port/linux/game/forge.h"
+#endif
 #include "items/weapons.h"
 #include "main/main.h"
 #include "objects/objects.h"
@@ -1110,7 +1113,11 @@ static void get_local_player_input_blob(
 
 		/* UI events use the raw controller state. Keep that state available to
 		 * menus while producing no movement, look or actions for their player. */
-		if (ui_widgets_inhibit_player_input(local_player_index))
+		if (
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			forge_editing() ||
+#endif
+			ui_widgets_inhibit_player_input(local_player_index))
 		{
 			control->look_acceleration_time = 0.f;
 			return;

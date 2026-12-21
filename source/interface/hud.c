@@ -85,6 +85,7 @@ symbols in this file:
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
 #include "game/spawn_predictions.h"
+#include "../../port/linux/game/forge.h"
 #endif
 #include "game/game_globals.h"
 #include "game/players.h"
@@ -1134,6 +1135,14 @@ void hud_draw_screen(
 	director_perspective perspective = director_get_perspective(render.local_player_index);
 
 	rasterizer_hud_begin();
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (forge_editing())
+	{
+		forge_draw();
+		rasterizer_hud_end();
+		return;
+	}
+#endif
 	if (player_index != NONE)
 	{
 		struct player_datum *player = player_get(player_index);

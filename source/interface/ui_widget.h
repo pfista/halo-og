@@ -83,6 +83,9 @@ void ui_widgets_safe_to_load(
 	boolean safe);
 void ui_widgets_set_fade_value(
 	real value);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+void ui_draw_pause_panel(rectangle2d const *bounds, rectangle2d const *selection);
+#endif
 void ui_widget_debug_show_path(
 	boolean show);
 int widget_instance_count_children(

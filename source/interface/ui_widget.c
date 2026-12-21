@@ -1477,6 +1477,7 @@ static boolean ui_check_for_pause_game(
 #include "teammate_view_menu.inc"
 #include "native_pause_frame.inc"
 #include "native_multiplayer_pause.inc"
+#include "../../port/linux/game/forge.h"
 #include "performance_pause_menu.inc"
 #include "game_settings_menu.inc"
 #include "online_coop_menu.h"
@@ -1939,6 +1940,23 @@ static void native_pause_box_render(struct bitmap_data *bitmap, rectangle2d cons
 			native_pause_box_slice(piece, band, row, &destination, &source);
 			draw_bitmap_region_in_rect(bitmap, &destination, &source, clip, color, NULL, FALSE, &source);
 		}
+}
+
+/* Reuse the resident one-player frame and selection in HUD menus that
+   keep the camera live. Pause has already resolved these map-local tags. */
+void ui_draw_pause_panel(rectangle2d const *bounds, rectangle2d const *selection)
+{
+	struct ui_widget_definition frame = {0};
+	struct ui_widget_definition const *style = native_multiplayer_pause_button_style(_native_pause_wide);
+	point2d origin = {bounds->x0, bounds->y0};
+	rectangle2d clip = *bounds;
+	if (!native_multiplayer_pause_ready || !style) return;
+	frame.flags = FLAG(_widget_native_pause_frame_bit);
+	frame.bounds.x1 = bounds->x1 - bounds->x0;
+	frame.bounds.y1 = bounds->y1 - bounds->y0;
+	native_pause_frame_render(&frame, &clip, origin, 1.f);
+	native_pause_box_render(bitmap_group_get_bitmap_from_sequence(style->background_bitmap.index, 0, 1),
+		selection, &clip, 0xffffffff);
 }
 #endif
 
@@ -3410,6 +3428,8 @@ static void event_handler_dispatch(
 		(!csstrcmp(event_widget_name, "ui\\shell\\multiplayer_game\\pause_game\\resume_game_button") ||
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		 native_multiplayer_pause_is_resume(widget->definition_tag_index) ||
+		 (performance_pause_ready && performance_pause_has_forge &&
+		  widget->definition_tag_index == performance_pause_tags[_pp_forge]) ||
 #endif
 		 !csstrcmp(event_widget_name, "ui\\shell\\solo_game\\pause_game\\resume_game_button")))
 		resume_mouse = TRUE;

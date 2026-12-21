@@ -158,6 +158,29 @@ function validateListing(body) {
   };
 }
 
+// HOGF v1 is a bounded list of placements from an installed map. The game
+// must still check the exact cache, catalog, collision space and object budget.
+async function validateForgeLayout(encoded) {
+  const invalid = () => new ApiError(400, 'invalid_forge_layout');
+  if (typeof encoded !== 'string' || encoded.length > 3512) throw invalid();
+  let binary;
+  try { binary = atob(encoded); } catch { throw invalid(); }
+  if (binary.length < 92 || binary.slice(0, 6) !== 'HOGF\x01\x00' || btoa(binary) !== encoded) throw invalid();
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  if (bytes[6] > 128 || bytes[7] || bytes.length !== 72 + 20 * bytes[6]) throw invalid();
+  const view = new DataView(bytes.buffer);
+  for (let pos = 40; pos < bytes.length - 32; pos += 20) {
+    for (let axis = 0; axis < 12; axis += 4) {
+      if (Math.abs(view.getInt32(pos + axis, true)) > 5000 * 256) throw invalid();
+    }
+    if (view.getUint32(pos + 12, true) > 65535 || bytes[pos + 16] >= 24 ||
+        bytes[pos + 17] >= 24 || bytes[pos + 18] >= 24 || bytes[pos + 19]) throw invalid();
+  }
+  const checksum = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(0, -32)));
+  if (!checksum.every((byte, i) => byte === bytes[bytes.length - 32 + i])) throw invalid();
+  return encoded;
+}
+
 async function readListing(request) {
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ApiError(415, 'json_required');
@@ -186,7 +209,12 @@ async function readListing(request) {
   let body;
   try { body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); }
   catch { throw new ApiError(400, 'invalid_json'); }
-  return validateListing(body);
+  const listing = validateListing(body);
+  if (body.forge_layout !== undefined) {
+    if (!listing.in_progress) throw new ApiError(400, 'forge_requires_active_game');
+    listing.forge_layout = await validateForgeLayout(body.forge_layout);
+  }
+  return listing;
 }
 
 export default {
@@ -205,7 +233,7 @@ export default {
           client_integration: 'native-desktop-source',
         });
       }
-      if (!/^\/(?:health|v1\/games(?:\/[0-9a-f-]{36})?)$/.test(url.pathname)) {
+      if (!/^\/(?:health|v1\/games(?:\/[0-9a-f-]{36}(?:\/forge)?)?)$/.test(url.pathname)) {
         throw new ApiError(404, 'not_found');
       }
       // Only the Cloudflare edge's address header is used; the DO is private.
@@ -292,6 +320,17 @@ export class GameDirectory {
         const active = this.sql.exec('SELECT COUNT(*) AS count FROM games WHERE expires_at > ?', now).one().count;
         return json({ok: true, service: 'halo-og-directory', api_version: 1, active_games: active});
       }
+      const download = /^\/v1\/games\/([0-9a-f-]{36})\/forge$/.exec(url.pathname);
+      if (request.method === 'GET' && download) {
+        this.checkRateLimit('read', address, MAX_READS_PER_MINUTE, now);
+        const row = this.sql.exec('SELECT listing FROM games WHERE id = ? AND expires_at > ?', download[1], now).toArray()[0];
+        const encoded = row && JSON.parse(row.listing).forge_layout;
+        if (!encoded) throw new ApiError(404, 'layout_unavailable');
+        return new Response(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0)), {
+          headers: {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="layout.hogf"',
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': '*'},
+        });
+      }
       if (request.method === 'GET' && url.pathname === '/v1/games') {
         this.checkRateLimit('read', address, MAX_READS_PER_MINUTE, now);
         const version = url.searchParams.get('network_version');
@@ -304,6 +343,10 @@ export class GameDirectory {
         const byInvite = new Map();
         for (const row of this.sql.exec('SELECT id, listing, expires_at, updated_at FROM games WHERE expires_at > ?', now).toArray()) {
           const listing = JSON.parse(row.listing);
+          if (listing.forge_layout) {
+            delete listing.forge_layout;
+            listing.forge_download = '/v1/games/' + row.id + '/forge';
+          }
           const key = inviteKey(listing.invite);
           const previous = byInvite.get(key);
           if (previous && previous.updated_at >= row.updated_at) continue;

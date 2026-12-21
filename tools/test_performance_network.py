@@ -16,6 +16,7 @@ FIXTURE = r'''
 #include <string.h>
 #include <wchar.h>
 #include "networking/network_performance_protocol.h"
+#include "forge_layout.h"
 #include "performance_audio.h"
 #include "halo_expanded_cache.h"
 #include "halo_coop_protocol.h"
@@ -115,7 +116,13 @@ static void *create_network_game_message(unsigned kind,void *data,unsigned size)
 static int network_game_server_send_message_to_all_machines(struct network_game_server *s,void *m) {
     (void)s;(void)m;start_sends++;return TRUE;
 }
+static unsigned forge_announcements;
 static int network_game_client_write(void *connection,void *packet,unsigned size,void *address,int reliable) {
+    if (forge_is_hello(packet,size)) {
+        assert(!address && reliable==1 && capability_count==14);
+        forge_announcements++;
+        return TRUE;
+    }
     (void)connection;assert(!address && reliable==1 && capability_count<14);
     assert(network_performance_decode(packet,size,NETWORK_PERFORMANCE_CAPABILITY,&capabilities[capability_count++]));
     return TRUE;
@@ -241,6 +248,7 @@ int main(void) {
     recordings=0;capability_count=0;assert(announce(&client));
     assert(capability_count==14 && capabilities[0]==3 && capabilities[1]==3 && capabilities[2]==27 && capabilities[3]==59 && capabilities[4]==123 && capabilities[5]==251 && capabilities[6]==507 && capabilities[7]==1019 && capabilities[8]==2043 && capabilities[9]==4091 && capabilities[10]==16379 && capabilities[11]==32763 && capabilities[12]==65531 && capabilities[13]==262139);
     recordings=1;capability_count=0;assert(announce(&client));
+    assert(forge_announcements==2);
     assert(capability_count==14 && capabilities[0]==3 && capabilities[1]==7 && capabilities[2]==31 && capabilities[3]==63 && capabilities[4]==127 && capabilities[5]==255 && capabilities[6]==511 && capabilities[7]==1023 && capabilities[8]==2047 && capabilities[9]==4095 && capabilities[10]==16383 && capabilities[11]==32767 && capabilities[12]==65535 && capabilities[13]==262143);
     capability_count=0;assert(announce_without_queue(&client));
     assert(capability_count==14 && capabilities[0]==3 && capabilities[1]==3 && capabilities[2]==27 && capabilities[3]==27 && capabilities[4]==27 && capabilities[5]==27 && capabilities[6]==27 && capabilities[7]==27 && capabilities[8]==27 && capabilities[9]==27 && capabilities[10]==27 && capabilities[11]==27 && capabilities[12]==27 && capabilities[13]==27);
@@ -669,7 +677,8 @@ int main(void) {
             flags = ["-D_CRT_SECURE_NO_WARNINGS"] if sys.platform == "win32" else []
             subprocess.run([
                 compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags, "-I", str(ROOT / "source"),
-                "-iquote", str(ROOT / "port/linux/include"), str(source), "-o", str(binary),
+                "-iquote", str(ROOT / "port/linux/include"), "-iquote", str(ROOT / "port/linux/game"),
+                str(ROOT / "port/linux/game/forge_layout.c"), str(source), "-o", str(binary),
             ], check=True)
             subprocess.run([str(binary)], check=True)
 

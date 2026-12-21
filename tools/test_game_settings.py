@@ -108,6 +108,10 @@ static void game_time_start(void) { assert(0); }
 struct event_record { int unused; };
 static size_t ustrlen(const wchar_t *s) { return wcslen(s); }
 static void *global_network_game_server_get(void) { return NULL; }
+static int forge_can_edit(void) { return 0; }
+static int forge_can_copy(void) { return 0; }
+static int forge_copy_guest(void) { abort(); }
+static void forge_enter(void) { abort(); }
 static unsigned long performance_options_get_flags(void) { return 0; }
 static boolean performance_options_set_host_flags(unsigned long flags) { (void)flags; return FALSE; }
 static boolean widget_event_function_list_widget_goto_next_item(struct widget_instance *w,struct event_record *e,boolean *d) {

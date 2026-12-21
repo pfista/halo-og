@@ -34,6 +34,8 @@ struct network_player;
 /* Practice capabilities belong to one connection and are reset on slot reuse. */
 void network_game_server_coop_hello(struct network_game_server_client_machine *machine);
 boolean network_game_server_supports_coop(struct network_game_server_client_machine *machine);
+void network_game_server_forge_capability(struct network_game_server_client_machine *machine);
+boolean network_game_server_forge_supported(struct network_game_server_client_machine *machine);
 void network_game_server_performance_capability(
 	struct network_game_server_client_machine *machine, unsigned flags);
 boolean network_game_server_performance_supported(

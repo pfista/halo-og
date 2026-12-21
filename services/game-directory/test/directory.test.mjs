@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {test} from 'node:test';
 import {Miniflare} from 'miniflare';
 import {fileURLToPath} from 'node:url';
@@ -62,6 +63,41 @@ async function setup(t, {inspectStorage = false} = {}) {
   }
   return {mf, request, storage};
 }
+
+test('public Forge downloads live only with the game and stay out of list responses', async (t) => {
+  const {request, storage} = await setup(t, {inspectStorage: true});
+  const payload = Buffer.alloc(40 + 20 * 128);
+  payload.write('HOGF');
+  payload[4] = 1;
+  payload[6] = 128;
+  payload.writeInt32LE(-2352, 40);
+  const encode = () => Buffer.concat([payload, createHash('sha256').update(payload).digest()]);
+  const data = encode();
+  const body = {...listing, in_progress: true, forge_layout: data.toString('base64')};
+  const created = await request('/v1/games', 'POST', body);
+  assert.equal(created.status, 201);
+  const {id, lease_token: lease} = await created.json();
+  const url = '/v1/games/' + id;
+  const game = (await (await request('/v1/games')).json()).games[0];
+  assert.equal(game.forge_download, url + '/forge');
+  assert.equal(game.forge_layout, undefined);
+  const file = await request(game.forge_download);
+  assert.equal(file.status, 200);
+  assert.deepEqual(Buffer.from(await file.arrayBuffer()), data);
+  assert.equal((await request(url, 'PUT', body, 'b'.repeat(64))).status, 403);
+  assert.equal((await request(url, 'PUT', {...body, in_progress: false}, lease)).status, 400);
+  payload[56] = 24;
+  for (const bad of ['garbage', 'A'.repeat(3513), data.subarray(1).toString('base64'),
+    encode().toString('base64'), Buffer.alloc(92).toString('base64'), body.forge_layout.slice(0, -4) + 'AAAA']) {
+    assert.equal((await request(url, 'PUT', {...body, forge_layout: bad}, lease)).status, 400);
+  }
+  assert.equal((await request(url, 'PUT', listing, lease)).status, 200);
+  assert.equal((await request(game.forge_download)).status, 404);
+  assert.equal((await request(url, 'PUT', body, lease)).status, 200);
+  assert.equal((await request(game.forge_download)).status, 200);
+  await storage.exec('UPDATE games SET expires_at = 0 WHERE id = ?', id);
+  assert.equal((await request(game.forge_download)).status, 404);
+});
 
 test('register, list, update, remove; leases and addresses never appear in listings', async (t) => {
   const {request} = await setup(t);

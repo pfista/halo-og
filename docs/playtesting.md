@@ -136,6 +136,47 @@ Restart Halo OG after its first installation; Mac shows progress in
 **Halo OG → Settings**.
 [Performance Options](performance-options.md) explains these settings.
 
+### Forge prototype
+
+Host **System Link** alone, choose **Blood Gulch** and **Slayer**, start the
+match, then open **Pause → Forge**. Keep **Join In Progress** on. The editor
+needs one local player, an unlocked game type, a verified multiplayer map
+with one structure BSP, and no connected guests. The match clock keeps running.
+
+| Action | Controller | Keyboard and mouse defaults |
+| --- | --- | --- |
+| Browse objects and change category | Left stick or D-pad | WASD or arrows |
+| Choose or go back | A or B | Enter or Backspace |
+| Fly and look | Left and right sticks | WASD and mouse |
+| Rise, descend, fly faster | A, left stick click, right stick click | Space, crouch, middle mouse |
+| Open palette, grab or place | X, right trigger | E, left click |
+| Duplicate or stamp another | Y | Tab |
+| Cancel or delete a held piece | B or X | Backspace or E |
+| Change reach, ground, change grid | Left/right, hold up, down | Left/right, hold up, down |
+| Turn, tilt, roll | Hold left trigger and use left/right, up/down, bumpers | Hold right mouse and use arrows, then X and L on Mac or X and Q on Windows/Linux for roll |
+| Undo, redo, tools, play while empty-handed | Left, right, down, up | Arrow keys |
+
+Back out of the palette to fly. With empty hands, press **Down → Save layout**
+and choose one of six slots for this map. **Up** returns to play. To reopen the
+editor, use Pause again. On a fresh host, choose the same base map, enter
+Forge, back out of the palette and choose **Down → Load layout**.
+
+The palette depends on the map. Build with up to 128 placements, including
+up to 32 weapon and powerup pickups. Team starts supplement existing starts
+within the scenario limit. Static level geometry and existing objects stay
+in place. The layout contains only placement data, so everyone needs the
+same base map and a Forge-capable build.
+
+Once the host returns to play, join normally through System Link or an invite.
+The host sends the layout automatically and editing stays locked until every
+guest leaves. **Pause → Save Forge Map** keeps a copy in the first free slot
+on a guest. Saving the same layout again reuses that slot.
+
+**Save & share** saves locally and requests a downloadable copy for the
+duration of a public game. This requires the [directory update](../services/game-directory/README.md#forge-downloads).
+Ordinary **Save layout** stays local. Joining directly works independently
+of the directory.
+
 ### Spawn, sniper and teleporter regression test
 
 Use the same release on both machines, with stock options. Test stock Derelict

@@ -1,0 +1,539 @@
+/* One host controls a draft. The game never receives editor input and the
+   camera is deliberately independent of the player's body and simulation. */
+#include "cseries.h"
+#include "camera/observer.h"
+#include "game/game_engine.h"
+#include "input/input.h"
+#include "interface/ui_widget.h"
+#include "physics/collisions.h"
+#include "forge_editor.h"
+#include "../src/game_directory.h"
+
+extern int halo_linux_mouse_look(short gamepad_index, real *yaw, real *pitch);
+void platform_log(char const *format, ...);
+
+enum
+{
+	ACCEPT = FLAG(_gamepad_analog_button_a),
+	BACK = FLAG(_gamepad_analog_button_b),
+	PICK = FLAG(_gamepad_analog_button_x),
+	COPY = FLAG(_gamepad_analog_button_y),
+	LEFT_BUMPER = FLAG(_gamepad_analog_button_black),
+	RIGHT_BUMPER = FLAG(_gamepad_analog_button_white),
+	ROTATE = FLAG(_gamepad_analog_button_left_trigger),
+	PLACE = FLAG(_gamepad_analog_button_right_trigger),
+	UP = FLAG(_gamepad_binary_button_dpad_up),
+	DOWN = FLAG(_gamepad_binary_button_dpad_down),
+	LEFT = FLAG(_gamepad_binary_button_dpad_left),
+	RIGHT = FLAG(_gamepad_binary_button_dpad_right),
+	DESCEND = FLAG(_gamepad_binary_button_left_thumb),
+	FAST = FLAG(_gamepad_binary_button_right_thumb),
+	HISTORY = 16
+};
+
+static struct forge_editor edit;
+static struct forge_layout history[HISTORY + 1];
+static int cursor, last;
+
+struct forge_editor const *forge_editor_state(void) { return &edit; }
+int forge_editing(void) { return edit.active; }
+
+void forge_dispose(void)
+{
+	forge_world_close();
+	memset(&edit, 0, sizeof(edit));
+	cursor = last = 0;
+}
+
+static void notice(char const *text)
+{
+	snprintf(edit.notice, sizeof(edit.notice), "%s", text);
+	edit.notice_seconds = 2.f;
+	platform_log("Forge: %s (%d placements)", text, forge_current()->count);
+}
+
+static int apply(struct forge_layout const *draft)
+{
+	edit.target = NONE;
+	if (!forge_replace(draft))
+	{
+		notice("Check position or object budget");
+		return FALSE;
+	}
+	if (cursor == HISTORY)
+	{
+		memmove(history, history + 1, HISTORY * sizeof(*history));
+		cursor--;
+	}
+	history[++cursor] = *draft;
+	last = cursor;
+	return TRUE;
+}
+
+static void step(int delta)
+{
+	edit.target = NONE;
+	if (cursor + delta < 0 || cursor + delta > last)
+		notice(delta < 0 ? "Nothing to undo" : "Nothing to redo");
+	else if (forge_replace(&history[cursor + delta]))
+	{
+		cursor += delta;
+		notice(delta < 0 ? "Undone" : "Redone");
+	}
+	else notice("Cannot restore layout");
+}
+
+int forge_category_asset(int category, int row)
+{
+	int i;
+	for (i = 0; i < forge_asset_count(); i++)
+		if (forge_asset_at(i)->category == category && row-- == 0) return i;
+	return NONE;
+}
+
+int forge_category_count(int category)
+{
+	int count = 0, i;
+	for (i = 0; i < forge_asset_count(); i++)
+		if (forge_asset_at(i)->category == category) count++;
+	return count;
+}
+
+static void palette(int delta)
+{
+	edit.page = PALETTE;
+	if (!delta)
+	{
+		int i;
+		edit.category = forge_asset_at(edit.asset)->category;
+		edit.row = 0;
+		for (i = 0; i < edit.asset; i++)
+			if (forge_asset_at(i)->category == edit.category) edit.row++;
+		return;
+	}
+	do edit.category = (edit.category + delta + FORGE_CATEGORIES) % FORGE_CATEGORIES;
+	while (!forge_category_count(edit.category));
+	edit.row = 0;
+}
+
+/* Show the selected prop next to the palette with the map's own lighting.
+   Never include this temporary instance in the draft, history or transfer. */
+static void preview_selection(void)
+{
+	struct forge_asset const *asset = forge_asset_at(forge_category_asset(edit.category, edit.row));
+	struct forge_piece piece = {0};
+	real_point3d pos;
+	real distance;
+	if (!asset || asset->category != FORGE_SCENERY || forge_preview_object() != NONE) return;
+	distance = MAX(1.2f, 3.4f * asset->radius);
+	point_from_line3d(&edit.eye, &edit.camera.forward, distance, &pos);
+	point_from_line3d(&pos, &edit.camera.left, 0.31f * distance, &pos);
+	if (!forge_point_valid(&pos)) return;
+	piece.asset = asset->id;
+	piece.x = (int)(pos.x * FORGE_UNITS);
+	piece.y = (int)(pos.y * FORGE_UNITS);
+	piece.z = (int)(pos.z * FORGE_UNITS);
+	pos = forge_position(&piece);
+	if (forge_point_valid(&pos)) forge_preview(&piece, NONE);
+}
+
+void forge_enter(void)
+{
+	if (!forge_can_edit() || !forge_world_open()) return;
+	if (!edit.initialized)
+	{
+		edit.grid = 1;
+		history[0] = *forge_current();
+		palette(0);
+	}
+	else
+	{
+		edit.page = TOOLS;
+		edit.row = PLAY;
+	}
+	forge_begin_building();
+	forge_clear_preview();
+	edit.source = edit.target = NONE;
+	edit.held = ~0u;
+	edit.confirm = NONE;
+	edit.wait_for_rise_release = TRUE;
+	edit.holding = FALSE;
+	edit.active = TRUE;
+	platform_log("Forge: editor opened with %d assets", forge_asset_count());
+}
+
+static void release(void)
+{
+	forge_clear_preview();
+	edit.source = edit.target = NONE;
+	edit.holding = FALSE;
+	edit.rotating = FALSE;
+}
+
+static void play(void)
+{
+	release();
+	edit.active = FALSE;
+	forge_begin_play();
+}
+
+static void hold(int target, int copy)
+{
+	struct forge_asset const *asset;
+	if ((target == NONE || copy) && forge_current()->count >= FORGE_LIMIT)
+	{
+		notice("Object budget full");
+		return;
+	}
+	if (target == NONE)
+	{
+		asset = forge_asset_at(edit.asset);
+		memset(&edit.piece, 0, sizeof(edit.piece));
+		edit.piece.asset = asset->id;
+		edit.reach = MAX(2.f, 2.3f * asset->radius);
+	}
+	else
+	{
+		real_point3d pos;
+		edit.piece = forge_current()->pieces[target];
+		pos = forge_position(&edit.piece);
+		edit.reach = distance3d(&edit.eye, &pos);
+		edit.asset = (int)(forge_lookup(edit.piece.asset) - forge_asset_at(0));
+	}
+	edit.page = FLY;
+	edit.holding = TRUE;
+	edit.source = copy ? NONE : target;
+	edit.target = NONE;
+	edit.valid = FALSE;
+}
+
+static void slots(int page)
+{
+	int i;
+	struct forge_layout saved;
+	for (i = 0; i < FORGE_SLOT_COUNT; i++)
+		edit.slots[i] = forge_load(&saved, forge_current()->base, i) ? saved.count :
+			forge_slot_used(forge_current()->base, i) ? DAMAGED_SLOT : NONE;
+	edit.page = page;
+	edit.row = edit.slot;
+}
+
+static void perform(int action)
+{
+	struct forge_layout draft;
+	edit.page = FLY;
+	switch (action)
+	{
+	case PLAY: play(); break;
+	case SHARE:
+		if (!forge_current()->count) { notice("Place an object first"); break; }
+		edit.sharing = TRUE;
+		slots(SAVE);
+		break;
+	case GRID: edit.grid = (edit.grid + 1) % 3; break;
+	case UNDO: step(-1); break;
+	case REDO: step(1); break;
+	case SAVE_AS: edit.sharing = FALSE; slots(SAVE); break;
+	case OPEN: slots(LOAD); break;
+	case CLEAR:
+		if (edit.confirm == CLEAR)
+		{
+			draft = *forge_current();
+			draft.count = 0;
+			if (apply(&draft)) notice("Layout cleared");
+		}
+		else edit.page = CONFIRM;
+		break;
+	case ACTION_COUNT + SAVE:
+		if (!forge_save(forge_current(), edit.slot)) notice("Save failed");
+		else if (edit.sharing)
+		{
+			unsigned char bytes[FORGE_BYTES];
+			int size = forge_encode(bytes, forge_current());
+			if (size && game_directory_share_forge(bytes, size)) play();
+			else notice("Saved locally. Public host required");
+		}
+		else notice("Layout saved");
+		break;
+	case ACTION_COUNT + LOAD:
+		if (!forge_load(&draft, forge_current()->base, edit.slot)) notice("Cannot load this slot");
+		else if (apply(&draft)) notice("Layout loaded");
+		break;
+	}
+	edit.confirm = edit.page == CONFIRM ? action : NONE;
+}
+
+static void menu(unsigned pressed)
+{
+	int rows = edit.page == PALETTE ? forge_category_count(edit.category) :
+		edit.page == TOOLS ? ACTION_COUNT : FORGE_SLOT_COUNT;
+	int delta = !!(pressed & DOWN) - !!(pressed & UP);
+	if (edit.page == PALETTE && (pressed & (LEFT | RIGHT | UP | DOWN | LEFT_BUMPER | RIGHT_BUMPER |
+		ACCEPT | PLACE | BACK))) forge_clear_preview();
+	if (pressed & BACK)
+	{
+		if (edit.page == SAVE || edit.page == LOAD)
+		{
+			edit.row = edit.page == LOAD ? OPEN : edit.sharing ? SHARE : SAVE_AS;
+			edit.page = TOOLS;
+		}
+		else edit.page = FLY;
+		edit.confirm = NONE;
+		return;
+	}
+	if (edit.page == CONFIRM)
+	{
+		if (pressed & (ACCEPT | PLACE)) perform(edit.confirm);
+		return;
+	}
+	edit.row = (edit.row + delta + rows) % rows;
+	if (edit.page == PALETTE)
+	{
+		if (pressed & (LEFT | LEFT_BUMPER)) palette(-1);
+		if (pressed & (RIGHT | RIGHT_BUMPER)) palette(1);
+		if (pressed & (ACCEPT | PLACE))
+		{
+			edit.asset = forge_category_asset(edit.category, edit.row);
+			hold(NONE, FALSE);
+		}
+	}
+	else if (pressed & (ACCEPT | PLACE))
+	{
+		if (edit.page == TOOLS) perform(edit.row);
+		else
+		{
+			int action = ACTION_COUNT + edit.page;
+			edit.slot = edit.row;
+			if (edit.page == LOAD && edit.slots[edit.slot] == NONE) notice("Empty slot");
+			else if (edit.page == LOAD && edit.slots[edit.slot] == DAMAGED_SLOT) notice("Cannot load damaged save");
+			else if (edit.page == SAVE ? edit.slots[edit.slot] != NONE : forge_current()->count > 0)
+			{
+				edit.confirm = action;
+				edit.page = CONFIRM;
+			}
+			else perform(action);
+		}
+	}
+}
+
+static int ray(real_point3d const *origin, real_vector3d const *direction, real length, struct collision_result *hit)
+{
+	real_vector3d vector;
+	scale_vector3d(direction, length, &vector);
+	return collision_test_vector(FLAG(_collision_test_front_facing_surfaces_bit) |
+		FLAG(_collision_test_structure_bit) | FLAG(_collision_test_objects_bit) |
+		FLAG(_collision_test_objects_scenery_bit), origin, &vector, forge_preview_object(), hit);
+}
+
+/* Markers have no collision. Pick the closest visible marker along the ray,
+   never an existing map object, and stop the ray at solid scenery. */
+static int aim(void)
+{
+	struct collision_result hit;
+	int i, target = NONE;
+	real range = 32.f;
+	long object = NONE;
+	if (ray(&edit.eye, &edit.camera.forward, range, &hit))
+	{
+		object = hit.object_index;
+		range *= hit.t;
+	}
+	for (i = 0; i < forge_current()->count; i++)
+	{
+		struct forge_piece const *p = &forge_current()->pieces[i];
+		real_point3d pos = forge_position(p);
+		real_vector3d v;
+		real depth, tolerance;
+		if (object != NONE && object == forge_object(i))
+		{
+			if (target == NONE) target = i;
+			continue;
+		}
+		vector_from_points3d(&edit.eye, &pos, &v);
+		depth = dot_product3d(&v, &edit.camera.forward);
+		tolerance = 0.14f + depth * 0.02f;
+		if (depth > 0.f && depth < range && dot_product3d(&v, &v) - depth * depth < tolerance * tolerance)
+		{
+			target = i;
+			range = depth;
+		}
+	}
+	return target;
+}
+
+static int coordinate(real value)
+{
+	int unit = edit.grid == 2 ? FORGE_UNITS / 2 : edit.grid ? FORGE_UNITS / 8 : 1;
+	return (int)floor(value * FORGE_UNITS / unit + 0.5f) * unit;
+}
+
+static void place(int ground)
+{
+	struct collision_result hit;
+	real_point3d pos;
+	real_vector3d down = {0.f, 0.f, -1.f};
+	point_from_line3d(&edit.eye, &edit.camera.forward, edit.reach, &pos);
+	edit.piece.x = coordinate(pos.x);
+	edit.piece.y = coordinate(pos.y);
+	edit.piece.z = coordinate(pos.z);
+	pos = forge_position(&edit.piece);
+	if (ground && forge_point_valid(&pos) && ray(&pos, &down, 64.f, &hit))
+	{
+		edit.piece.z = (int)ceil(hit.point.z * FORGE_UNITS) + 2;
+		pos = forge_position(&edit.piece);
+	}
+	edit.valid = forge_point_valid(&pos) && forge_preview(&edit.piece, edit.source);
+	if (!edit.valid) forge_clear_preview();
+}
+
+static void rotate(unsigned char *angle, int amount)
+{
+	*angle = (*angle + amount + FORGE_TURN) % FORGE_TURN;
+}
+
+static void holding(unsigned pressed, unsigned held)
+{
+	struct forge_layout draft;
+	if (pressed & BACK) { release(); return; }
+	if (pressed & PICK)
+	{
+		if (edit.source != NONE)
+		{
+			int i;
+			draft = *forge_current();
+			for (i = edit.source; i + 1 < draft.count; i++) draft.pieces[i] = draft.pieces[i + 1];
+			draft.count--;
+			if (apply(&draft)) notice("Deleted");
+		}
+		release();
+		return;
+	}
+	edit.rotating = !!(held & ROTATE);
+	if (edit.rotating)
+	{
+		rotate(&edit.piece.yaw, !!(pressed & LEFT) - !!(pressed & RIGHT));
+		if (forge_lookup(edit.piece.asset)->category != FORGE_SPAWN)
+		{
+			rotate(&edit.piece.pitch, !!(pressed & UP) - !!(pressed & DOWN));
+			rotate(&edit.piece.roll, !!(pressed & RIGHT_BUMPER) - !!(pressed & LEFT_BUMPER));
+		}
+	}
+	else
+	{
+		real distance = edit.reach + 0.5f * (!!(pressed & RIGHT) - !!(pressed & LEFT));
+		edit.reach = MAX(0.5f, MIN(32.f, distance));
+		rotate(&edit.piece.yaw, !!(pressed & LEFT_BUMPER) - !!(pressed & RIGHT_BUMPER));
+		if (pressed & DOWN) edit.grid = (edit.grid + 1) % 3;
+	}
+	place(!edit.rotating && (held & UP));
+	if (!(pressed & (PLACE | COPY))) return;
+	if (!edit.valid) { notice("Move inside the map"); return; }
+	draft = *forge_current();
+	if (edit.source != NONE) draft.pieces[edit.source] = edit.piece;
+	else draft.pieces[draft.count++] = edit.piece;
+	if (apply(&draft))
+	{
+		int again = pressed & COPY, placed = edit.source == NONE ? draft.count - 1 : edit.source;
+		platform_log("Forge: placed %s (%d placements)", forge_lookup(edit.piece.asset)->label, draft.count);
+		release();
+		if (again) hold(placed, TRUE);
+	}
+}
+
+static real axis(short value)
+{
+	real amount = value / 32768.f;
+	if (amount > 0.15f) return (amount - 0.15f) / 0.85f;
+	if (amount < -0.15f) return (amount + 0.15f) / 0.85f;
+	return 0.f;
+}
+
+static void fly(struct gamepad_state const *pad, unsigned pressed, unsigned held, real dt, real yaw, real pitch)
+{
+	real_point3d next = edit.eye;
+	real speed = (held & FAST ? 14.f : 3.5f) * dt;
+	edit.look.yaw += yaw - 2.8f * dt * axis(pad->sticks[_gamepad_stick_right].x);
+	edit.look.pitch += pitch + 2.2f * dt * axis(pad->sticks[_gamepad_stick_right].y);
+	edit.look.pitch = MAX(-1.54f, MIN(1.54f, edit.look.pitch));
+	matrix4x3_rotation_from_angles(&edit.camera, edit.look.yaw, edit.look.pitch, 0.f);
+	point_from_line3d(&next, &edit.camera.forward, speed * axis(pad->sticks[_gamepad_stick_left].y), &next);
+	point_from_line3d(&next, &edit.camera.left, -speed * axis(pad->sticks[_gamepad_stick_left].x), &next);
+	if (!(held & ACCEPT)) edit.wait_for_rise_release = FALSE;
+	next.z += speed * ((!edit.wait_for_rise_release && (held & ACCEPT)) - !!(held & DESCEND));
+	if (forge_point_valid(&next)) edit.eye = next;
+	if (edit.holding) { holding(pressed, held); return; }
+	edit.target = aim();
+	if (pressed & PICK) palette(0);
+	else if (pressed & (DOWN | BACK)) { edit.page = TOOLS; edit.row = PLAY; }
+	else if (pressed & UP) play();
+	else if (pressed & LEFT) step(-1);
+	else if (pressed & RIGHT) step(1);
+	else if (pressed & COPY) hold(edit.target, TRUE);
+	else if ((pressed & PLACE) && edit.target != NONE) hold(edit.target, FALSE);
+	else if (pressed & PLACE) palette(0);
+}
+
+int forge_camera(short local, float dt, struct observer_command *command)
+{
+	unsigned i, held = 0, pressed;
+	real yaw = 0, pitch = 0;
+	if (!edit.active) return FALSE;
+	if (game_engine_showing_postgame()) { play(); return FALSE; }
+	if (!edit.initialized)
+	{
+		struct observer_result const *view = observer_get_camera(local);
+		real_point3d raised = view->position;
+		raised.z += 0.85f;
+		edit.eye = forge_point_valid(&raised) ? raised : view->position;
+		euler_angles2d_from_vector3d(&edit.look, &view->forward);
+		matrix4x3_rotation_from_angles(&edit.camera, edit.look.yaw, edit.look.pitch, 0.f);
+		edit.initialized = TRUE;
+	}
+	halo_linux_mouse_look(local, &yaw, &pitch);
+	dt = MIN(0.08f, MAX(0.f, dt));
+	if (!ui_widgets_inhibit_player_input(local) && input_has_gamepad(local))
+	{
+		struct gamepad_state const *pad = input_get_gamepad_state(local);
+		for (i = 0; i < NUMBER_OF_GAMEPAD_BUTTONS; i++)
+			if (pad->buttons[i]) held |= FLAG(i);
+		if (edit.page != FLY)
+		{
+			point2d stick = pad->sticks[_gamepad_stick_left];
+			if (stick.y > 18000) held |= UP;
+			else if (stick.y < -18000) held |= DOWN;
+			else if (stick.x > 18000) held |= RIGHT;
+			else if (stick.x < -18000) held |= LEFT;
+		}
+		pressed = held & ~edit.held;
+		if (edit.page != FLY || edit.holding)
+		{
+			unsigned arrows = held & (UP | DOWN | LEFT | RIGHT);
+			if (!arrows || (pressed & arrows)) edit.repeat = 0.36f;
+			else if ((edit.repeat -= dt) <= 0.f)
+			{
+				pressed |= arrows;
+				edit.repeat = 0.11f;
+			}
+		}
+		edit.held = held;
+		edit.notice_seconds -= dt;
+		if (edit.page == FLY) fly(pad, pressed, held, dt, yaw, pitch);
+		else
+		{
+			menu(pressed);
+			/* Accepting an object with A must not also move it upward. */
+			if (edit.page == FLY) edit.wait_for_rise_release = TRUE;
+		}
+		if (edit.page == PALETTE) preview_selection();
+	}
+	else edit.held = ~0u;
+	if (!edit.active) return FALSE;
+	memset(command, 0, sizeof(*command));
+	command->flags = FLAG(_observer_command_valid_bit) | FLAG(_observer_command_force_time_bit) |
+		FLAG(_observer_command_ignore_obstructions_bit);
+	command->focus_position = edit.eye;
+	command->forward = edit.camera.forward;
+	command->up = edit.camera.up;
+	command->field_of_view = DEGREES_TO_RADIANS(70.f);
+	return TRUE;
+}

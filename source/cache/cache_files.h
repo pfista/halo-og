@@ -64,6 +64,9 @@ void cache_files_show_multiplayer_unavailable(
 	char const *map_name,
 	char const *build);
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+unsigned char const *cache_files_open_digest(void);
+#endif
 unsigned long cache_files_get_checksum(
 	void);
 unsigned long tag_groups_checksum(

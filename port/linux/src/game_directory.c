@@ -1,6 +1,7 @@
 #include "game_directory.h"
 #if defined(HALO_ANDROID) && !defined(HALO_MACOS)
 void game_directory_set_invite(const char *invite) { (void)invite; }
+int game_directory_share_forge(const unsigned char *layout, int size) { return 0; }
 void game_directory_publish(const char *name, const char *map, int engine, int players, int maximum,
     int version, int open, int in_progress, int teams, int score_limit, int oddball_variant, int enabled) {}
 void game_directory_browse(int enabled) { (void)enabled; }
@@ -36,6 +37,44 @@ static int running, browsing, publishing, cached_count;
 static int worker_busy, exiting, release_registered;
 static int foreground = 1;
 static unsigned browse_generation, retry_random = 1;
+static unsigned forge_generation;
+static char forge_body[4 * ((FORGE_BYTES + 2) / 3) + 1];
+
+int game_directory_share_forge(const unsigned char *layout, int size)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    int i, length = 0;
+    if (size < 0 || size > FORGE_BYTES || (size && !layout)) return 0;
+    pthread_mutex_lock(&directory_lock);
+    if (size && (!publishing || !running || exiting || !host_invite[0])) {
+        pthread_mutex_unlock(&directory_lock);
+        return 0;
+    }
+    for (i = 0; i < size; i += 3) {
+        unsigned bits = (unsigned)layout[i] << 16;
+        if (i + 1 < size) bits |= (unsigned)layout[i + 1] << 8;
+        if (i + 2 < size) bits |= layout[i + 2];
+        forge_body[length++] = alphabet[bits >> 18];
+        forge_body[length++] = alphabet[(bits >> 12) & 63];
+        forge_body[length++] = i + 1 < size ? alphabet[(bits >> 6) & 63] : '=';
+        forge_body[length++] = i + 2 < size ? alphabet[bits & 63] : '=';
+    }
+    forge_body[length] = 0;
+    forge_generation++;
+    pthread_mutex_unlock(&directory_lock);
+    return 1;
+}
+
+static int encode_listing(const struct halo_directory_game *game, char *body, int capacity, const char *layout)
+{
+    int end, remaining, length;
+    if (!halo_directory_encode(game, body, capacity)) return 0;
+    if (!layout[0] || !game->in_progress) return 1;
+    end = (int)strlen(body) - 1;
+    remaining = capacity - end;
+    length = snprintf(body + end, remaining, ",\"forge_layout\":\"%s\"}", layout);
+    return length > 0 && length < remaining;
+}
 
 /* Small positive jitter spreads retries between clients. No engine RNG state. */
 static unsigned retry_delay(unsigned *backoff, unsigned maximum, int retry_after_seconds)
@@ -105,7 +144,8 @@ static void end_worker_http(const char *id, const char *lease, int update_active
 static void *directory_worker(void *unused)
 {
     struct halo_directory_game previous = {0}, desired, games[HALO_DIRECTORY_MAX_GAMES];
-    char id[37] = {0}, lease[65] = {0}, body[1024], small[4096];
+    char id[37] = {0}, lease[65] = {0}, body[4097], small[4096], layout[sizeof(forge_body)];
+    unsigned published_forge = 0;
     char *response = malloc(HALO_DIRECTORY_BODY_LIMIT);
     unsigned long published_time = 0, browse_time = 0, withdrawal_time = 0, lease_time = 0;
     unsigned publish_backoff = 0, publish_retry = 0, browse_backoff = 0, browse_retry = 0;
@@ -117,11 +157,13 @@ static void *directory_worker(void *unused)
     }
     for (;;) {
         int browse, publish, stop, status = 0, size, count, retry_after_seconds = 0;
-        unsigned generation;
+        unsigned generation, layout_generation;
         unsigned long now = p2p_now();
         pthread_mutex_lock(&directory_lock);
         stop = exiting;
         desired = hosted;
+        layout_generation = forge_generation;
+        memcpy(layout, forge_body, sizeof(layout));
         snprintf(desired.invite, sizeof(desired.invite), "%s", host_invite);
         publish = publishing && desired.invite[0];
 #if defined(HALO_IOS)
@@ -161,9 +203,10 @@ static void *directory_worker(void *unused)
             (!publish_retry || (unsigned long)(now - published_time) >= publish_retry) &&
             (first_publish || (unsigned long)(now - published_time) >= 30000 ||
             (publish_retry && (unsigned long)(now - published_time) >= publish_retry) ||
-            ((unsigned long)(now - published_time) >= 5000 && memcmp(&desired, &previous, sizeof(desired))))) {
+            ((unsigned long)(now - published_time) >= 5000 &&
+             (layout_generation != published_forge || memcmp(&desired, &previous, sizeof(desired)))))) {
             first_publish = 0; published_time = now;
-            if (halo_directory_encode(&desired, body, sizeof(body))) {
+            if (encode_listing(&desired, body, sizeof(body), layout)) {
                 if (!begin_worker_http()) break;
                 retry_after_seconds = 0;
                 size = request(id[0] ? "PUT" : "POST", id, lease, body, small, sizeof(small), &status, &retry_after_seconds);
@@ -175,6 +218,7 @@ static void *directory_worker(void *unused)
                     (id[0] && status == 200))) {
                     end_worker_http(id, lease, 1);
                     previous = desired; failure_logged = 0;
+                    published_forge = layout_generation;
                     publish_retry = publish_backoff = 0;
                     platform_log("System Link directory: advertised %s (%s, %d/%d players)",
                         desired.name, desired.map, desired.player_count, desired.max_players);
@@ -242,6 +286,10 @@ static void start_locked(void)
 void game_directory_set_invite(const char *invite)
 {
     pthread_mutex_lock(&directory_lock);
+    if (forge_body[0] && (!invite || strcmp(host_invite, invite))) {
+        forge_body[0] = 0;
+        forge_generation++;
+    }
     snprintf(host_invite, sizeof(host_invite), "%s", invite ? invite : "");
     pthread_mutex_unlock(&directory_lock);
 }

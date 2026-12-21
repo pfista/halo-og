@@ -119,6 +119,9 @@ symbols in this file:
 
 #include "director.h"
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "../../port/linux/game/forge.h"
+#endif
 #include "camera_scripting.h"
 #include "dead_camera.h"
 #include "editor_flying_camera.h"
@@ -320,6 +323,9 @@ director_perspective director_get_perspective(
 {
 	struct director *camera;
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (forge_editing()) return _director_perspective_neutral;
+#endif
 	camera = director_get(local_player_index);
 
 	if (camera->camera_proc == first_person_camera_update)
@@ -1002,6 +1008,10 @@ void director_update(
 			director->inhibited_input = FALSE;
 			switch_camera =
 				director_update_controls(local_player_index, &controls);
+
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (forge_editing()) switch_camera = FALSE;
+#endif
 			director_choose_camera(
 				local_player_index,
 				director_globals.initialize_camera,
@@ -1020,6 +1030,10 @@ void director_update(
 					&command);
 			}
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			if (forge_camera(local_player_index, time_delta_sec, &command))
+				director->camera_change_pause = 0.f;
+#endif
 			if (TEST_FLAG(command.flags, _observer_command_valid_bit))
 			{
 				if (director->camera_change_pause != 0.f)

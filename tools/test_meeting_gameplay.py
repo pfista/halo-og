@@ -25,9 +25,11 @@ def run_fixture(text):
 class MeetingGameplayTests(unittest.TestCase):
     def test_precision_pistol_reticle_draws_without_mutating_map_tags(self):
         source = (ROOT / "source/interface/hud_weapon.c").read_text()
-        functions = "\n".join(block(source, signature) for signature in (
+        functions = (ROOT / "source/interface/community_weapon_hud.h").read_text()
+        functions += "\n".join(block(source, signature) for signature in (
             "static boolean performance_pistol_reticle_tag_matches(\n",
             "static void performance_pistol_reticle_placement(\n",
+            "static void community_dw2_reticle_placement(\n",
             "static void crosshairs_draw(\n\tstruct player_datum *player,\n"
             "\tlong weapon_index,\n\tlong hud_index,\n"
             "\tstruct weapon_interface_state *weapon_state)\n{",
@@ -345,6 +347,8 @@ enum { _network_game_server_game_open_bit=0, _network_game_server_state_pregame=
        _network_game_server_state_ingame=2, _network_game_server_state_postgame=3 };
 struct network_game_server { unsigned flags; int state,sent_start_game_message; struct { int free; } game; };
 static int allow=1;
+static int editing;
+static int forge_editing(void) {return editing;}
 static int config_boolean(const char *key) { assert(!strcmp(key,"network.join_in_progress"));return allow; }
 static int network_game_has_free_player_slot(const void *g) { return ((const int *)g)[0]; }
 /* PRODUCTION */
@@ -359,6 +363,7 @@ int main(void) {
         server.state=2;server.sent_start_game_message=0;
         assert(network_game_server_game_is_open(&server)==allow);
         assert(network_game_server_accepts_late_joins(&server)==allow);
+        editing=1;assert(!network_game_server_accepts_late_joins(&server));editing=0;
         server.game.free=0;assert(!network_game_server_accepts_late_joins(&server));server.game.free=1;
         server.flags=0;assert(!network_game_server_game_is_open(&server));
         assert(!network_game_server_accepts_late_joins(&server));server.flags=1;

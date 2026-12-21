@@ -377,6 +377,8 @@ symbols in this file:
 #include "game/performance_variant.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
+#include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/forge_layout.h"
 #include "performance_audio.h"
 #endif
 #include "game/local_players.h"
@@ -816,6 +818,7 @@ static boolean network_game_client_joining_coop;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 static struct network_expanded_cache_identity network_game_client_cache_offer;
 static boolean network_game_client_cache_offer_valid;
+static struct forge_layout pending_forge;
 /* Full settings remain private until the host's exact offered cache validates.
    No game/client wire layout changes, and no old-map readiness while waiting. */
 static struct network_game network_game_client_cache_settings;
@@ -929,6 +932,7 @@ void network_game_client_dispose(
 #endif
 		network_game_client_performance_host_capabilities = 0;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		pending_forge.count = 0;
 		network_game_client_cache_offer_valid = FALSE;
 		network_game_client_cache_settings_pending = FALSE;
 		network_game_client_cache_begin_pending = FALSE;
@@ -1931,6 +1935,16 @@ boolean network_game_client_game_has_started(
 		network_connection_keep_alive(client->connection);
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (pending_forge.count)
+		{
+			if (!forge_install_guest(&pending_forge))
+			{
+				platform_show_message("Forge layout unavailable",
+					"Could not load the host's layout. Check that you have the same version of the map.");
+				return FALSE;
+			}
+			pending_forge.count = 0;
+		}
 		/* A late join can load directly after full settings. Confirm the same
 		   digest before its ordinary loaded message on the reliable stream. */
 		if (!network_game_client_send_cache_ready(client)) return FALSE;
@@ -2286,6 +2300,7 @@ boolean network_game_client_initiate_join_game(
 
 	network_game_client_performance_host_capabilities = 0;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		pending_forge.count = 0;
 		network_game_client_cache_offer_valid = FALSE;
 		network_game_client_cache_settings_pending = FALSE;
 		network_game_client_cache_begin_pending = FALSE;
@@ -2462,6 +2477,7 @@ void network_game_client_reset(
 
 	network_game_client_performance_host_capabilities = 0;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		pending_forge.count = 0;
 		network_game_client_cache_offer_valid = FALSE;
 		network_game_client_cache_settings_pending = FALSE;
 		network_game_client_cache_begin_pending = FALSE;
@@ -2837,6 +2853,16 @@ static boolean network_game_client_process_incoming_messages(
 			continue;
 		}
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (reliable && !global_network_game_server_get() && message_packet_size >= 3 &&
+			(message_packet[0] & 15) == 8 && ((byte *)message_packet)[2] == FORGE_MESSAGE)
+		{
+			if (client->state < _network_game_client_state_joining ||
+				client->state > _network_game_client_state_pregame || pending_forge.count ||
+				!forge_read_offer(&pending_forge, (byte const *)message_packet, message_packet_size))
+				return FALSE;
+			message_packet_size = sizeof(message_packet);
+			continue;
+		}
 		if (network_game_client_receive_cache_identity(client, (byte const *)message_packet, message_packet_size, reliable))
 		{
 			message_packet_size = sizeof(message_packet);
@@ -3236,6 +3262,11 @@ static boolean network_game_client_idle_joining(
 					if (!network_game_client_write(client->connection, hello, sizeof(hello), NULL, 1))
 						return FALSE;
 				}
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				forge_hello((byte *)capability);
+				if (!network_game_client_write(client->connection, capability, FORGE_HELLO_SIZE, NULL, 1))
+					return FALSE;
+#endif
 				csmemset(&join_game_request, 0, sizeof(join_game_request));
 				network_game_generate_local_machine_name(join_game_request.machine_name);
 				csmemcpy(

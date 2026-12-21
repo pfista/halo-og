@@ -3,6 +3,7 @@
 
 #include "../include/halo_coop_protocol.h"
 #include "p2p_invite.h"
+#include "../game/forge_layout.h"
 
 /* Shared desktop directory. Fixed-width character buffers and ints keep the
    same layout in the Apple ILP32 guest and native host. No Cloudflare token. */
@@ -23,6 +24,8 @@ int halo_directory_encode(const struct halo_directory_game *game, char *out, int
 int halo_directory_engine(const char *gametype);
 
 void game_directory_set_invite(const char *invite);
+/* Only Save & share opts a running public game into publishing a layout. */
+int game_directory_share_forge(const unsigned char *layout, int size);
 void game_directory_publish(const char *name, const char *map, int engine,
     int players, int maximum, int version, int open, int in_progress, int teams,
     int score_limit, int oddball_variant, int enabled);
