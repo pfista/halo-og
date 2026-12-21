@@ -32,6 +32,17 @@ class MapSmokeTests(unittest.TestCase):
         (root / "data/stabbed.txt").touch()
         self.assertEqual(map_faults(root, "Game exited (0)"), ["Texture cache exhausted"])
 
+    def test_names_the_sound_cache_when_that_was_the_full_one(self):
+        root = self.path.parent
+        self.assertEqual(map_faults(root, "SOUND CACHE BLOWN!!!!"), ["Sound cache exhausted"])
+        (root / "data").mkdir()
+        (root / "data/stabbed.txt").write_text("xbox sound cache (v1: only blocks used this frame are locked)\n")
+        self.assertEqual(map_faults(root, "Game exited (0)"), ["Sound cache exhausted"])
+
+    def test_a_draw_left_out_is_a_fault(self):
+        self.assertEqual(map_faults(self.path.parent, "Native Metal: left out a draw whose stage 0 reads a 2D texture"),
+                         ["Draw with a texture of the wrong shape"])
+
     def test_only_counts_completed_draws_after_player_creation(self):
         self.path.write_bytes((self.before + self.after + frame(69)).encode())
         result = metal_frame_summary(self.path, self.ready)

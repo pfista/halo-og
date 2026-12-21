@@ -18,6 +18,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+from macos_map_collection_smoke import map_faults  # noqa: E402
 from primary_checkout import PRIMARY  # noqa: E402
 
 # The build is this checkout's; the game data exists once, in the primary checkout.
@@ -226,6 +227,7 @@ def main():
                        if (folders[role] / "data/debug.txt").exists() else log
                        for role, log in logs.items()}
         ticks = {role: re.findall(r"network test: tick[^\n]+", log) for role, log in logs.items()}
+        faults = {role: map_faults(folders[role], text) for role, text in diagnostics.items()}
         checks = {
             "clean_exit": all(code == 0 for code in codes.values()),
             "both_simulated_multiple_players": all(any(len(set(re.findall(r"player (\d+):", t))) >= 2
@@ -234,6 +236,7 @@ def main():
             "host_received_client_updates": any(re.search(r"received [1-9]\d*", t) for t in ticks["host"]),
             "no_assertion_or_fault": all(not re.search(r"ASSERTION FAILED|EXCEPTION halt in|guest abort|SIGSEGV|signal 11|signal 10",
                                                         log, re.I) for log in diagnostics.values()),
+            "no_cache_or_drawing_fault": not any(faults.values()),
         }
         if args.variants == "coop":
             checks["campaign_on_both"] = all(any("| campaign " in t and "local_count 1 " in t and
@@ -280,6 +283,7 @@ def main():
                   "download_client": args.download_client,
                   "variants": args.variants, "score_to_win": args.score,
                   "exit_codes": codes, "logged_ticks": {k: len(v) for k, v in ticks.items()},
+                  "runtime_faults": faults,
                   "checks": checks, "passed": all(checks.values())}
         (out / "validation.json").write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result, indent=2), flush=True)

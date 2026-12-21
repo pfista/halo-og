@@ -155,10 +155,17 @@ screenshot_directory = {json.dumps(str(screenshots) if args.screenshot_every els
 
 def map_faults(folder, diagnostics):
     faults = set(FAULT.findall(diagnostics))
-    if "YOU GOT STABBED" in diagnostics or (folder / "data/stabbed.txt").is_file():
+    # Both caches write this file; its first line names the one that was full.
+    dump = folder / "data/stabbed.txt"
+    dumped = dump.read_text(errors="replace").partition("\n")[0] if dump.is_file() else None
+    if "YOU GOT STABBED" in diagnostics or (dumped is not None and "sound cache" not in dumped):
         faults.add("Texture cache exhausted")
+    if "SOUND CACHE BLOWN" in diagnostics or (dumped is not None and "sound cache" in dumped):
+        faults.add("Sound cache exhausted")
     if "Native unsupported NV2A program:" in diagnostics:
         faults.add("Unsupported NV2A program")
+    if "Native Metal: left out a draw" in diagnostics:
+        faults.add("Draw with a texture of the wrong shape")
     return sorted(faults)
 
 
