@@ -11,7 +11,7 @@ enum { _device_settings_initialize = 31990, _device_settings_accept,
     _device_settings_next, _device_settings_previous, _device_settings_enter_timer, _device_settings_cancel,
     _device_settings_about_next, _device_settings_about_previous, _device_settings_about_initialize };
 enum { _device_settings_chooser_preview = 31980, _device_settings_option_help };
-enum { _ds_game, _ds_audio, _ds_video, _ds_timer, _ds_controller, _ds_multiplayer, _ds_page_count };
+enum { _ds_game, _ds_audio, _ds_video, _ds_timer, _ds_controller, _ds_multiplayer, _ds_map_packs, _ds_page_count };
 enum { _ds_main, _ds_pause_1p, _ds_pause_2p, _ds_pause_4p, _ds_solo, _ds_coop, _ds_layout_count };
 enum { _ds_settings_label, _ds_profile_label, _ds_game_label, _ds_about_label, _ds_audio_label,
     _ds_video_label, _ds_accept_label, _ds_back_help, _ds_audio_help,
@@ -19,29 +19,30 @@ enum { _ds_settings_label, _ds_profile_label, _ds_game_label, _ds_about_label, _
     _ds_timer_label, _ds_timer_help, _ds_timer_link_label, _ds_timer_link_help,
     _ds_select_key_label, _ds_accept_key_label, _ds_failure_brief, _ds_partial_failure_brief,
     _ds_about_heading, _ds_about_info, _ds_multiplayer_label, _ds_multiplayer_help,
-    _ds_controller_label, _ds_controller_help, _ds_pause_timer_link_label, _ds_row_label_start,
+    _ds_controller_label, _ds_controller_help, _ds_pause_timer_link_label,
+    _ds_packs_label, _ds_packs_help, _ds_row_label_start,
     _ds_help_start = _ds_row_label_start + NUMBER_OF_DEVICE_SETTINGS,
     _ds_value_start = _ds_help_start + NUMBER_OF_DEVICE_SETTINGS };
-static short const device_settings_choices[] = {_ds_audio, _ds_video, _ds_controller, _ds_multiplayer};
+static short const device_settings_choices[] = {_ds_audio, _ds_video, _ds_controller, _ds_multiplayer, _ds_map_packs};
 #define DEVICE_SETTINGS_CHOICE_COUNT NUMBEROF(device_settings_choices)
 static short const device_settings_deadzone_presets[] = {0, 3277, 6553, 9000, 9830, 13107, 16000};
 static char const *const device_settings_deadzone_labels[] = {"0%", "10%", "20%", "Xbox", "30%", "40%", "49%"};
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
 #define DEVICE_SETTINGS_MAX_PAGE_ROWS 7
-static short const device_settings_page_counts[_ds_page_count] = {4, 6, 7, 7, 6, 4};
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 7, 6, 2, 3};
 #elif HALO_DEVICE_HAS_RENDER_RESOLUTION
 #define DEVICE_SETTINGS_MAX_PAGE_ROWS 7
-static short const device_settings_page_counts[_ds_page_count] = {4, 6, 7, 5, 5, 4};
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 5, 5, 2, 3};
 #else
 #define DEVICE_SETTINGS_MAX_PAGE_ROWS 6
-static short const device_settings_page_counts[_ds_page_count] = {4, 6, 6, 5, 5, 4};
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 6, 5, 5, 2, 3};
 #endif
 /* A Pause page shows its settings and ACCEPT. One more setting than fits
  * belongs on a sub-page, as Audio's TIMER AUDIO; the rows are never squeezed. */
 typedef char device_settings_pages_fit_a_pause_panel[
     DEVICE_SETTINGS_MAX_PAGE_ROWS + 1 <= NATIVE_PAUSE_MAXIMUM_ROWS ? 1 : -1];
 static short const device_settings_page_rows[_ds_page_count][DEVICE_SETTINGS_MAX_PAGE_ROWS] = {
-    {NONE, NONE, NONE, NONE},
+    {NONE, NONE, NONE, NONE, NONE},
     {_device_setting_master_volume, _device_setting_music_volume, _device_setting_effects_volume,
      _device_setting_dialogue_volume, NONE, _device_setting_menu_music},
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
@@ -75,10 +76,10 @@ static short const device_settings_page_rows[_ds_page_count][DEVICE_SETTINGS_MAX
      , _device_setting_direct_camera
 #endif
     },
-    {_device_setting_show_og_maps, _device_setting_show_community_maps, _device_setting_join_in_progress,
-     _device_setting_show_default_game_types}};
-static short const device_settings_page_titles[_ds_page_count] = {_ds_game_label, _ds_audio_label, _ds_video_label, _ds_timer_label, _ds_controller_label, _ds_multiplayer_label};
-static short const device_settings_page_help[_ds_page_count] = {_ds_back_help, _ds_audio_help, _ds_video_help, _ds_timer_help, _ds_controller_help, _ds_multiplayer_help};
+    {_device_setting_join_in_progress, _device_setting_show_default_game_types},
+    {_device_setting_show_og_maps, _device_setting_show_community_maps, _device_setting_show_digsite_maps}};
+static short const device_settings_page_titles[_ds_page_count] = {_ds_game_label, _ds_audio_label, _ds_video_label, _ds_timer_label, _ds_controller_label, _ds_multiplayer_label, _ds_packs_label};
+static short const device_settings_page_help[_ds_page_count] = {_ds_back_help, _ds_audio_help, _ds_video_help, _ds_timer_help, _ds_controller_help, _ds_multiplayer_help, _ds_packs_help};
 #define DEVICE_SETTINGS_STRING_COUNT (_ds_value_start + MAXIMUM_NUMBER_OF_LOCAL_PLAYERS * NUMBER_OF_DEVICE_SETTINGS)
 static struct
 {
@@ -417,7 +418,8 @@ static boolean device_settings_build_native_pages(long strings, long const *head
 #else
         L"Choose stick deadzones\r\nand look acceleration\r\nfor this device.",
 #endif
-        L"Pick map sets and game types.\r\nLet new players join matches\r\nafter they start."};
+        L"Choose game types and let\r\nplayers join matches after\r\nthey start.",
+        L"Choose which maps appear\r\nwhen you host a game or\r\nopen Forge."};
     struct ui_widget_definition *base[NUMBEROF(templates)];
     struct ui_widget_child_reference *chooser_rows;
     long i, tag, page, row;
@@ -429,7 +431,7 @@ static boolean device_settings_build_native_pages(long strings, long const *head
     }
     if (base[0]->child_widgets.count != 3 || base[1]->child_widgets.count != 5 ||
         base[3]->child_widgets.count != 2 || base[5]->type != _ui_widget_type_spinner_list ||
-        base[7]->child_widgets.count != DEVICE_SETTINGS_CHOICE_COUNT) return FALSE;
+        base[7]->child_widgets.count != 4) return FALSE;
     chooser_rows = base[7]->child_widgets.address;
     device_settings.screen[_ds_main][_ds_game] = device_settings.settings_screen;
     device_settings.column[_ds_main][_ds_game] = device_settings.settings_menu;
@@ -437,32 +439,33 @@ static boolean device_settings_build_native_pages(long strings, long const *head
     device_settings.heading[_ds_game].string_list_index = _ds_game_label;
     csmemcpy(device_settings.screen_children[_ds_main][_ds_game], device_settings.settings_children,
         sizeof(device_settings.settings_children));
-    /* The outer Settings chooser only borrows three rows. Source all four
-     * Game choices from the untouched retail list, including its last row. */
+    /* The original list has four rows. Reuse its last button for extra
+     * choices, keeping the same font, background and row spacing. */
     device_settings.screen_children[_ds_main][_ds_game][0].widget_tag.index = heading_tags[_ds_game];
     device_settings.screen_children[_ds_main][_ds_game][1].widget_tag.index = column_tags[_ds_game];
     performance_pause_block(&device_settings.screen[_ds_main][_ds_game].child_widgets, 4,
         device_settings.screen_children[_ds_main][_ds_game]);
     for (i = 0; i < (long)DEVICE_SETTINGS_CHOICE_COUNT; i++)
     {
+        long source_row = i < 4 ? i : 3;
         tag = tag_loaded(UI_WIDGET_DEFINITION_TAG, device_settings.choice_names[_ds_main][i]);
         if (tag == NONE) return FALSE;
-        device_settings.choice[_ds_main][i] = *ui_widget_definition_get(chooser_rows[i].widget_tag.index);
+        device_settings.choice[_ds_main][i] = *ui_widget_definition_get(chooser_rows[source_row].widget_tag.index);
         device_settings.choice[_ds_main][i].text_label_string_list = device_settings_reference(UNICODE_STRING_LIST_TAG, strings);
         device_settings.choice[_ds_main][i].string_list_index = device_settings_page_titles[device_settings_choices[i]];
         performance_pause_block(&device_settings.choice[_ds_main][i].event_handlers, 2, device_settings.choice_events[_ds_main][i]);
-        device_settings.column_children[_ds_main][_ds_game][i] = chooser_rows[i];
-        /* Retail separates the fourth item from the first three. These four
-         * peer choices use the same pitch, with the separator below them. */
-        if (i == DEVICE_SETTINGS_CHOICE_COUNT - 1)
-            device_settings.column_children[_ds_main][_ds_game][i].vertical_offset = chooser_rows[i - 1].vertical_offset;
+        device_settings.column_children[_ds_main][_ds_game][i] = chooser_rows[source_row];
+        if (i >= 3)
+        {
+            short pitch = device_settings.choice[_ds_main][2].bounds.y1 - device_settings.choice[_ds_main][1].bounds.y1;
+            device_settings.column_children[_ds_main][_ds_game][i].vertical_offset =
+                chooser_rows[2].vertical_offset + (i - 3) * pitch;
+            device_settings.screen_children[_ds_main][_ds_game][3].vertical_offset += pitch;
+        }
         device_settings.column_children[_ds_main][_ds_game][i].widget_tag.index = tag;
         device_settings_native.game_description_entries[i].string.address = descriptions[i];
         device_settings_native.game_description_entries[i].string.size = (ustrlen(descriptions[i]) + 1) * sizeof(wchar_t);
     }
-    device_settings.screen_children[_ds_main][_ds_game][3].vertical_offset +=
-        device_settings.choice[_ds_main][DEVICE_SETTINGS_CHOICE_COUNT - 1].bounds.y1 -
-        device_settings.choice[_ds_main][DEVICE_SETTINGS_CHOICE_COUNT - 2].bounds.y1;
     performance_pause_block(&device_settings_native.game_descriptions.strings, DEVICE_SETTINGS_CHOICE_COUNT, device_settings_native.game_description_entries);
     tag = cache_files_register_runtime_ui_tag(UNICODE_STRING_LIST_TAG, "ui\\native_settings\\game_descriptions", &device_settings_native.game_descriptions);
     if (tag == NONE) return FALSE;
@@ -604,12 +607,13 @@ static boolean device_settings_build(void)
         "CONTROLLER", "Left/Right: Adjust\r\nAccept saves. B: Cancel",
         /* In Pause the link to the sub-page lines up with the names of the
          * settings around it; it has no value to show. */
-        "Timer Audio...\t"};
+        "Timer Audio...\t",
+        "MAP PACKS", "Keep at least one pack on.\r\nAccept saves. B: Cancel"};
     static char const *const row_labels[] = {
         "MASTER VOLUME:", "MUSIC VOLUME:", "EFFECTS VOLUME:", "DIALOGUE VOLUME:", "TIMER VOLUME:",
         "MENU MUSIC:", "FULLSCREEN:", "VSYNC:", "SMOOTH MOTION:",
         "COUNTDOWN:", "BEEPS:", "MINUTE ANNOUNCEMENTS:", "ITEM CUES:", "TIMER POSITION:", "TIMER SIZE:",
-        "OG MAPS:", "COMMUNITY MAPS:", "JOIN IN PROGRESS:", "LEFT STICK DEADZONE:", "RIGHT STICK DEADZONE:", "LOOK ACCELERATION:", "", "ASSET QUALITY:"
+        "ORIGINAL XBOX:", "COMMUNITY:", "JOIN IN PROGRESS:", "LEFT STICK DEADZONE:", "RIGHT STICK DEADZONE:", "LOOK ACCELERATION:", "", "ASSET QUALITY:"
 #if HALO_DEVICE_HAS_RENDER_RESOLUTION
         , "RESOLUTION:"
 #endif
@@ -622,7 +626,7 @@ static boolean device_settings_build(void)
 #if HALO_DEVICE_HAS_DIRECT_CAMERA
         , "DIRECT CAMERA:"
 #endif
-        , "DEFAULT GAME TYPES:", "HORIZONTAL SENSITIVITY:", "VERTICAL SENSITIVITY:"
+        , "DEFAULT GAME TYPES:", "HORIZONTAL SENSITIVITY:", "VERTICAL SENSITIVITY:", "DIGSITE MP:"
         };
     static char const *const help[] = {
         "Hear the whole battlefield.\r\nAdjust master game audio.",
@@ -640,8 +644,8 @@ static boolean device_settings_build(void)
         "Play scheduled rocket and powerup cues\r\nwhen supported by this map.\r\nHost Timer Sounds must be on.",
         "Choose where the match timer appears.\r\nThe host must enable the timer.",
         "Adjust timer size from 50% to 100%.\r\nThe host must enable the timer.",
-        "Show original Xbox maps when hosting.\r\nKeep at least one map set enabled.\r\nJoining hidden maps stays available.",
-        "Show installed community maps.\r\nAn empty list shows OG maps.\r\nJoining hidden maps stays available.",
+        "Show the 13 original Xbox maps.\r\nKeep at least one pack on.",
+        "Show other community maps.\r\nHidden maps still work when joining.",
         "Allow new players into running matches\r\nthat you host. Pregame lobbies stay\r\nopen when this option is off.",
         "Ignore small left-stick movements.\r\nXbox keeps the original deadzone.\r\nLower values may allow stick drift.",
         "Ignore small right-stick movements.\r\nXbox keeps the original deadzone.\r\nLower values may allow stick drift.",
@@ -668,10 +672,11 @@ static boolean device_settings_build(void)
         , "Show original built-in game types.\r\nCustom types and Team Slayer Pro\r\nstay visible when this option is off."
         , "Set turning speed on its own, 1 to 10.\r\nProfile uses each player's own\r\nLook Sensitivity, as on the Xbox."
         , "Set looking up and down, 1 to 10.\r\nProfile uses each player's own\r\nLook Sensitivity, as on the Xbox."
+        , "Show the Digsite MP pack.\r\nIf no selected maps are installed,\r\nthe Xbox maps appear."
         };
-    static char const *const heading_names[] = {"ui\\native_settings\\game_title", "ui\\native_settings\\audio_title", "ui\\native_settings\\video_title", "ui\\native_settings\\timer_title", "ui\\native_settings\\controller_title", "ui\\native_settings\\multiplayer_title"};
-    static char const *const split_heading_names[] = {"ui\\native_settings\\split_game_title", "ui\\native_settings\\split_audio_title", "ui\\native_settings\\split_video_title", "ui\\native_settings\\split_timer_title", "ui\\native_settings\\split_controller_title", "ui\\native_settings\\split_multiplayer_title"};
-    static char const *const footer_names[] = {"ui\\native_settings\\game_help", "ui\\native_settings\\audio_help", "ui\\native_settings\\video_help", "ui\\native_settings\\timer_help", "ui\\native_settings\\controller_help", "ui\\native_settings\\multiplayer_help"};
+    static char const *const heading_names[] = {"ui\\native_settings\\game_title", "ui\\native_settings\\audio_title", "ui\\native_settings\\video_title", "ui\\native_settings\\timer_title", "ui\\native_settings\\controller_title", "ui\\native_settings\\multiplayer_title", "ui\\native_settings\\map_packs_title"};
+    static char const *const split_heading_names[] = {"ui\\native_settings\\split_game_title", "ui\\native_settings\\split_audio_title", "ui\\native_settings\\split_video_title", "ui\\native_settings\\split_timer_title", "ui\\native_settings\\split_controller_title", "ui\\native_settings\\split_multiplayer_title", "ui\\native_settings\\split_map_packs_title"};
+    static char const *const footer_names[] = {"ui\\native_settings\\game_help", "ui\\native_settings\\audio_help", "ui\\native_settings\\video_help", "ui\\native_settings\\timer_help", "ui\\native_settings\\controller_help", "ui\\native_settings\\multiplayer_help", "ui\\native_settings\\map_packs_help"};
     struct ui_widget_definition const *bases[_ds_layout_count] = {0};
     struct ui_widget_definition const *style;
     long tag, strings, font, layout, page, row, i, profile_tag = NONE;
@@ -1150,7 +1155,7 @@ static void device_settings_render_draft(struct device_settings_draft *draft)
         "Master", "Music", "Effects", "Dialogue", "Volume",
         "Menu Music", "Fullscreen", "VSync", "Smooth Motion",
         "Countdown", "Beeps", "Minutes", "Item Cues", "Position", "Timer Size",
-        "OG Maps", "Community Maps", "Join In Progress", "Left Deadzone", "Right Deadzone", "Look Acceleration", "Menu Repeat", "Asset Quality"
+        "Original Xbox", "Community", "Join In Progress", "Left Deadzone", "Right Deadzone", "Look Acceleration", "Menu Repeat", "Asset Quality"
 #if HALO_DEVICE_HAS_RENDER_RESOLUTION
         , "Resolution"
 #endif
@@ -1163,7 +1168,7 @@ static void device_settings_render_draft(struct device_settings_draft *draft)
 #if HALO_DEVICE_HAS_DIRECT_CAMERA
         , "Direct Camera"
 #endif
-        , "Default Game Types", "Look Horizontal", "Look Vertical"
+        , "Default Game Types", "Look Horizontal", "Look Vertical", "Digsite MP"
         };
     short row, local = (short)(draft - device_settings_drafts);
     for (row = 0; row < NUMBER_OF_DEVICE_SETTINGS; row++)
@@ -1465,7 +1470,7 @@ static void game_settings_input(struct widget_instance *widget, short function)
         {
             preview->child->visible = index == 0 || index == 2;
             preview->child->animation.current_frame_index = index == 2 ? 1 : 2;
-            preview->child->next->visible = index == 1 || index == 3;
+            preview->child->next->visible = index == 1 || index == 3 || index == 4;
             preview->child->next->animation.current_frame_index = 0;
             preview->child->next->next->parameters.text_box.string_list_index = index >= 0 && index < (short)DEVICE_SETTINGS_CHOICE_COUNT ? index : 0;
         }

@@ -278,6 +278,10 @@ static const struct config_setting config_settings[] =
 		"Includes alternate and refined imports; their caches remain available\n"
 		"for joining games and automatic map downloads when this is false." },
 
+	{ "maps.show_digsite", _config_boolean, "false", NULL, _environment_value, _platform_all,
+		"Show installed Digsite MP maps in multiplayer and Forge map lists.\n"
+		"Hidden maps remain available when joining a game." },
+
 	{ "paths.data", _config_string, "\"\"", "HALO_DATA_ROOT", _environment_value, _platform_desktop,
 		"The folder holding the game data's maps folder; empty looks in the\n"
 		"working directory and its assets folder. Windows paths are easiest in\n"

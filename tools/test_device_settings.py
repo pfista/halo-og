@@ -36,7 +36,7 @@ static const char *names[] = {"audio.volume", "audio.music_volume", "audio.effec
     "maps.show_og", "maps.show_community", "network.join_in_progress",
     "input.left_stick_deadzone", "input.right_stick_deadzone", "input.look_acceleration",
     "input.fast_menu_repeat", "display.high_res_hud", "game.show_default_game_types",
-    "input.look_sensitivity_horizontal", "input.look_sensitivity_vertical", "display.direct_camera"};
+    "input.look_sensitivity_horizontal", "input.look_sensitivity_vertical", "display.direct_camera", "maps.show_digsite"};
 #define TEST_SETTING_COUNT (sizeof(names)/sizeof(names[0]))
 static double saved[TEST_SETTING_COUNT];
 static const char *antialiasing="off";
@@ -94,6 +94,7 @@ static void reset(double values[NUMBER_OF_DEVICE_SETTINGS]) {
     saved[18]=saved[19]=9000;
     saved[21]=saved[22]=0;
     saved[24]=saved[25]=0;
+    saved[index_of("maps.show_digsite")]=0;
     saved[0]=0.15; fullscreen=native_fullscreen=1; write_ok=switch_ok=apply_ok=1;
     antialiasing="off";render_height=480;frame_limit=0;
     writes=audio_applies=video_applies=switches=starts=stops=0;
@@ -406,6 +407,12 @@ int main(void) {
     values[0]=0.2;
     assert(!device_settings_apply(1UL|(1UL<<_device_setting_show_og_maps)|(1UL<<_device_setting_show_community_maps),values));
     assert(!writes && saved[0]==0.15 && saved[15]==1 && saved[16]==1);
+    values[_device_setting_show_digsite_maps]=1;
+    assert(device_settings_apply((1UL<<_device_setting_show_og_maps)|(1UL<<_device_setting_show_community_maps)|
+        (1UL<<_device_setting_show_digsite_maps),values));
+    assert(!saved[15] && !saved[16] && device_settings_get(_device_setting_show_digsite_maps));
+    values[_device_setting_show_digsite_maps]=0;
+    assert(!device_settings_apply(1UL<<_device_setting_show_digsite_maps,values));
     reset(values); values[_device_setting_show_og_maps]=0; write_ok=0;
     assert(!device_settings_apply(1UL<<_device_setting_show_og_maps,values));
     assert(saved[15]==1 && saved[16]==1 && writes==1);
@@ -415,7 +422,7 @@ int main(void) {
         (1UL<<_device_setting_join_in_progress),values));
     assert(writes==2 && saved[6]==1 && saved[15]==1 && saved[16]==1 && saved[17]==1);
 #if MAC_FULLSCREEN
-    assert(NUMBER_OF_DEVICE_SETTINGS==30);
+    assert(NUMBER_OF_DEVICE_SETTINGS==31);
     reset(values);values[_device_setting_render_height]=0;
     values[_device_setting_frame_limit]=120;values[_device_setting_anti_aliasing]=1;
     assert(device_settings_apply((1UL<<_device_setting_render_height)|
@@ -453,9 +460,9 @@ int main(void) {
     assert(values[_device_setting_render_height]==720);
     assert(device_settings_apply(1UL<<_device_setting_render_height,values) && !writes);
 #elif HALO_DEVICE_HAS_RENDER_RESOLUTION
-    assert(NUMBER_OF_DEVICE_SETTINGS==27);
+    assert(NUMBER_OF_DEVICE_SETTINGS==28);
 #else
-    assert(NUMBER_OF_DEVICE_SETTINGS==26);
+    assert(NUMBER_OF_DEVICE_SETTINGS==27);
 #endif
     puts("device settings save/apply tests passed");
 }

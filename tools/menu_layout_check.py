@@ -89,7 +89,8 @@ TOURS = {
     "settings": GAME_SETTINGS + game_settings_page(0, "screen_0_1", "game-settings-audio")
     + game_settings_page(1, "screen_0_2", "game-settings-video")
     + game_settings_page(2, "screen_0_4", "game-settings-controller")
-    + game_settings_page(3, "screen_0_5", "game-settings-multiplayer"),
+    + game_settings_page(3, "screen_0_5", "game-settings-multiplayer")
+    + game_settings_page(4, "screen_0_6", "game-settings-map-packs"),
     # Pause in a hosted Slayer game, one player.
     "pause": pause_tour(1),
     # The same pages as two and four players' split screen lays them out. One

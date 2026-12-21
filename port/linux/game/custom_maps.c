@@ -88,9 +88,27 @@ int native_map_header_valid(unsigned char const *header, char const *filename)
     return TRUE;
 }
 
+char const *native_map_digsite_title(char const *map)
+{
+    static const struct { char const *id, *title; } digsite[] = {
+#include "../../maps/digsite-mp.inc"
+    };
+    char const *name = native_map_basename(map);
+    unsigned int i;
+    if (_strnicmp(name, "digsite_", 8)) return NULL;
+    for (i = 0; i < NUMBEROF(digsite); i++)
+        if (!_stricmp(name, digsite[i].id)) return digsite[i].title;
+    return NULL;
+}
+
 static int map_compare(void const *a, void const *b)
 {
-    return _stricmp(*(char *const *)a, *(char *const *)b);
+    char const *left = *(char *const *)a, *right = *(char *const *)b;
+    char const *left_title = native_map_digsite_title(left), *right_title = native_map_digsite_title(right);
+    /* Keep each pack together and sort by the title the player sees. */
+    if (!left_title && !right_title) return _stricmp(left, right);
+    if (!left_title || !right_title) return left_title ? 1 : -1;
+    return _stricmp(left_title, right_title);
 }
 
 #ifdef HALO_MACOS
@@ -180,7 +198,7 @@ int native_map_download_pending(char const *map)
 #endif
 }
 
-static void discover_maps(char const *directory, int managed)
+static void discover_maps(char const *directory, int managed, int community, int digsite)
 {
     WIN32_FIND_DATAA entry;
     HANDLE search;
@@ -208,6 +226,7 @@ static void discover_maps(char const *directory, int managed)
             if (!ReadFile(file, header, sizeof(header), &read, NULL)) read = 0;
             CloseHandle(file);
             if (read != sizeof(header) || !native_map_header_valid(header, entry.cFileName)) continue;
+            if (!(native_map_digsite_title((char *)header + 0x20) ? digsite : community)) continue;
             /* Stock caches are represented by the retail list. Do not let a
                hidden stock set reappear through directory discovery. */
             if (!native_map_is_custom((char *)header + 0x20)) continue;
@@ -240,6 +259,8 @@ static void discover_maps(char const *directory, int managed)
 char **native_multiplayer_map_list(char **stock, short stock_count, short *count)
 {
     short i, visible_stock_count;
+    int community = config_boolean("maps.show_community");
+    int digsite = config_boolean("maps.show_digsite");
     /* The menu calls this on reopening. Only complete, atomically published
        files are visible; no worker thread mutates these guest-side arrays. */
     map_count = config_boolean("maps.show_og") ? stock_count : 0;
@@ -247,14 +268,14 @@ char **native_multiplayer_map_list(char **stock, short stock_count, short *count
     for (i = 0; i < map_count; i++) map_list[i] = stock[i];
     /* These preferences affect this host selection menu only. The load/join
        and approved download paths above never consult map visibility. */
-    if (config_boolean("maps.show_community"))
+    if (community || digsite)
     {
-        discover_maps(cache_files_map_directory(), FALSE);
+        discover_maps(cache_files_map_directory(), FALSE, community, digsite);
 #ifdef HALO_MACOS
         {
             char directory[1024];
             if (halo_map_download_directory(directory, sizeof(directory)))
-                discover_maps("m:\\", TRUE);
+                discover_maps("m:\\", TRUE, community, digsite);
         }
 #endif
     }

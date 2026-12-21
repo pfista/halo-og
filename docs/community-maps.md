@@ -67,8 +67,9 @@ resolved asset list agreed by every peer before joining.
 ## Runtime support for compatible v5 maps
 
 Place a compatible v5 multiplayer cache in the active data root's `maps/`
-directory and restart. Discovery keeps the original 13 maps in order, then
-appends custom maps sorted by name, up to 128 entries total. Headers must have
+directory and restart. [Map Packs](native-settings.md#map-packs) filters the host and Forge lists.
+Discovery keeps the original 13 maps in order, then appends Community and
+Digsite MP, sorted within each pack, up to 256 entries total. Headers must have
 a recognized regional build, multiplayer type and a name matching the filename,
 ignoring case. Names are 1–31 ASCII letters, numbers, spaces, underscores or
 hyphens; stock-name duplicates are skipped. Native disk caches are bounded at

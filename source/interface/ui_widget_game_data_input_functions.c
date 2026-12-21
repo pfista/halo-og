@@ -777,7 +777,7 @@ static boolean campaign_server_visible(struct network_advertised_game const *gam
 		!campaign;
 }
 
-static void custom_map_text(struct widget_instance *widget, char const *caption)
+static void custom_map_text(struct widget_instance *widget, char const *caption, boolean literal)
 {
 	unsigned int i;
 	int capitalize = TRUE;
@@ -788,12 +788,18 @@ static void custom_map_text(struct widget_instance *widget, char const *caption)
 	{
 		unsigned char c = (unsigned char)caption[i];
 		if (c == '_') c = ' ';
-		if (capitalize && c >= 'a' && c <= 'z') c -= 'a' - 'A';
+		if (!literal && capitalize && c >= 'a' && c <= 'z') c -= 'a' - 'A';
 		widget->parameters.text_box.text[i] = c;
 		capitalize = c == ' ';
 	}
 	widget->parameters.text_box.text[i] = 0;
 	widget->parameters.text_box.string_list_index = HALO_CUSTOM_MAP_TEXT;
+}
+
+static void custom_map_title(struct widget_instance *widget, char const *map)
+{
+    char const *title = native_map_digsite_title(map);
+    custom_map_text(widget, title ? title : native_map_basename(map), title != NULL);
 }
 #endif
 
@@ -1415,7 +1421,7 @@ static void server_list_menu_update(
 					map_bitmap->animation.current_frame_index;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 				if (native_map_is_custom(map_name))
-					custom_map_text(map_name_text, native_map_basename(map_name));
+					custom_map_title(map_name_text, map_name);
 #endif
 
 				switch (server->engine_type)
@@ -2670,7 +2676,7 @@ static void multiplayer_game_set_text_box_for_map_name(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		if (native_map_is_custom(map_name))
 		{
-			custom_map_text(widget, native_map_basename(map_name));
+			custom_map_title(widget, map_name);
 			return;
 		}
 #endif
@@ -4721,8 +4727,8 @@ static void mp_level_select_list_update_displayed_items(
 		char *map = ((char **)list_widget->parameters.list.list_items)[displayed_item_indices[item_index]];
 		if (native_map_is_custom(map))
 		{
-			custom_map_text(map_name, native_map_basename(map));
-			custom_map_text(map_description, "Community map");
+			custom_map_title(map_name, map);
+			custom_map_text(map_description, native_map_digsite_title(map) ? "Digsite MP" : "Community Map", TRUE);
 			map_bitmap->animation.current_frame_index = 13;
 		}
 #endif

@@ -11,7 +11,7 @@ Spartan artwork; Game Settings shows the controller artwork. Moving between
 the rows updates the preview, with the original fonts, blue highlights and
 button legend retained.
 
-Game Settings uses the same two-column chooser for Audio, Video, Controller and Multiplayer, with the
+Game Settings uses the same two-column chooser for Audio, Video, Controller, Multiplayer and Map Packs, with the
 original controller-calibration and TV/Xbox illustrations. Its Audio and Video
 pages clone the original Advanced Controls editor: blue option rows, separate
 labels and values, the original arrow graphics, contextual help, and the native
@@ -127,19 +127,28 @@ This fixed behavior has no settings row or saved preference; an older
 `input.fast_menu_repeat` value is ignored. Gameplay input and simulation timing
 remain separate. See [menu repeat](menu-repeat.md).
 
+## Map Packs
+
+Open **Game Settings → Map Packs** from the home screen or Pause. Toggle each
+pack independently and choose **Accept**. The next multiplayer or Forge map
+picker uses the saved selection. **B** discards the draft.
+
+| Pack | Config key | Default | Maps |
+| --- | --- | --- | --- |
+| Original Xbox | `maps.show_og` | On | The 13 Xbox multiplayer maps |
+| Community | `maps.show_community` | On | Other installed maps, including earlier catalog imports |
+| Digsite MP | `maps.show_digsite` | Off | Local v5 conversions in the [Digsite MP index](../port/maps/digsite-mp.inc) |
+
+Leave one pack enabled. If none of the selected maps are installed, the list
+falls back to the original maps. Hiding a pack leaves its files, approved
+downloads and the ability to join games unchanged.
+
 ## Multiplayer
 
 | Menu control | Config key | Default | Meaning |
 | --- | --- | --- | --- |
-| OG Maps | `maps.show_og` | On | Show the original Xbox maps when hosting |
-| Community Maps | `maps.show_community` | On | Show installed community maps, including alternate/refined imports |
 | Join In Progress | `network.join_in_progress` | On | Permit new players to join a running hosted match |
 | Default Game Types | `game.show_default_game_types` | Off | Show the original built-in game types in game-type menus |
-
-Map visibility affects the host's map-selection list. Hidden maps remain
-available for joining and approved downloads. At least one set must remain
-On; if no visible community map is installed, the list falls back to OG maps.
-Separate alternate/refined categories require reviewed catalog metadata.
 
 Default Game Types controls the local game-type lists. The original built-in
 types are hidden by default; turn it On to show them. Custom game types and

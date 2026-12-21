@@ -2,7 +2,7 @@
 #ifndef HALO_CUSTOM_MAPS_H
 #define HALO_CUSTOM_MAPS_H
 
-#define HALO_CUSTOM_MAP_LIMIT 128
+#define HALO_CUSTOM_MAP_LIMIT 256
 #define HALO_CUSTOM_MAP_NAME_SIZE 32
 /* -1 already means the tag's default string; -2 uses the widget's own text. */
 #define HALO_CUSTOM_MAP_TEXT (-2)
@@ -12,6 +12,8 @@ int native_map_is_custom(char const *map);
 /* Not one of the Xbox's multiplayer maps, its menu or a campaign level. */
 int native_map_is_community(char const *map);
 char const *native_map_basename(char const *map);
+/* NULL for stock maps and other community imports. */
+char const *native_map_digsite_title(char const *map);
 int native_map_header_valid(unsigned char const *header, char const *filename);
 /* User-supplied files take precedence over the read-only managed-map overlay. */
 int native_map_get_path(char const *map, char *path, unsigned int capacity);

@@ -47,7 +47,7 @@ void SDL_free(void *data) { free(data); }
 int main(int argc,char **argv) {
     assert(argc==5);
     int numeric=!strcmp(argv[2],"number") || !strcmp(argv[2],"number_failure");
-    const char *read_setting=numeric || !strcmp(argv[3],"maps.show_og") || !strcmp(argv[3],"maps.show_community") ||
+    const char *read_setting=numeric || !strcmp(argv[3],"maps.show_og") || !strcmp(argv[3],"maps.show_community") || !strcmp(argv[3],"maps.show_digsite") ||
         !strcmp(argv[3],"network.join_in_progress") || !strcmp(argv[3],"input.look_acceleration") ||
         !strcmp(argv[3],"input.fast_menu_repeat") || !strcmp(argv[3],"display.high_res_hud") ? argv[3]:"audio.menu_music";
     int original=numeric ? (int)config_integer(read_setting):
@@ -503,12 +503,13 @@ static void settings_check_pause_page(short layout,short page,struct ui_widget_d
 static void settings_structure(void) {
     settings_setup(0); assert(game_settings_remap_tag(entry_id)!=entry_id);
     assert(device_settings.settings_menu.child_widgets.count==3);
-    assert(device_settings.column[0][_ds_game].child_widgets.count==4);
+    assert(device_settings.column[0][_ds_game].child_widgets.count==5);
     assert(device_settings.column[0][_ds_audio].child_widgets.count==6);
     assert(device_settings.column[0][_ds_video].child_widgets.count==(HALO_DEVICE_HAS_RENDER_RESOLUTION ? 7:6));
     assert(device_settings.column[0][_ds_timer].child_widgets.count==5);
     assert(device_settings.column[0][_ds_controller].child_widgets.count==5);
-    assert(device_settings.column[0][_ds_multiplayer].child_widgets.count==4);
+    assert(device_settings.column[0][_ds_multiplayer].child_widgets.count==2);
+    assert(device_settings.column[0][_ds_map_packs].child_widgets.count==3);
     assert(!game_settings_is_adjustable(NULL));
     struct widget_instance item={0};
     for(unsigned i=0;i<NUMBER_OF_DEVICE_SETTINGS;i++) {
@@ -796,7 +797,7 @@ static void settings_native_options(void) {
         L"MASTER VOLUME:",L"MUSIC VOLUME:",L"EFFECTS VOLUME:",L"DIALOGUE VOLUME:",L"TIMER VOLUME:",
         L"MENU MUSIC:",L"FULLSCREEN:",L"VSYNC:",L"SMOOTH MOTION:",L"COUNTDOWN:",L"BEEPS:",
         L"MINUTE ANNOUNCEMENTS:",L"ITEM CUES:",L"TIMER POSITION:",L"TIMER SIZE:",
-        L"OG MAPS:",L"COMMUNITY MAPS:",L"JOIN IN PROGRESS:",L"LEFT STICK DEADZONE:",L"RIGHT STICK DEADZONE:",L"LOOK ACCELERATION:",L"",L"ASSET QUALITY:"
+        L"ORIGINAL XBOX:",L"COMMUNITY:",L"JOIN IN PROGRESS:",L"LEFT STICK DEADZONE:",L"RIGHT STICK DEADZONE:",L"LOOK ACCELERATION:",L"",L"ASSET QUALITY:"
 #if HALO_DEVICE_HAS_RENDER_RESOLUTION
         ,L"RESOLUTION:"
 #endif
@@ -809,8 +810,8 @@ static void settings_native_options(void) {
 #if HALO_DEVICE_HAS_DIRECT_CAMERA
         ,L"DIRECT CAMERA:"
 #endif
-        ,L"DEFAULT GAME TYPES:",L"HORIZONTAL SENSITIVITY:",L"VERTICAL SENSITIVITY:"};
-    static const short rows_by_page[5][7]={
+        ,L"DEFAULT GAME TYPES:",L"HORIZONTAL SENSITIVITY:",L"VERTICAL SENSITIVITY:",L"DIGSITE MP:"};
+    static const short rows_by_page[6][7]={
         {0,1,2,3,NONE,5},
 #if defined(HALO_IOS)
         /* The iPhone lists only what it can change: no Fullscreen or VSync. */
@@ -828,15 +829,16 @@ static void settings_native_options(void) {
         ,_device_setting_direct_camera
 #endif
         },
-        {15,16,17,_device_setting_show_default_game_types}};
+        {17,_device_setting_show_default_game_types},
+        {15,16,_device_setting_show_digsite_maps}};
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
-    static const short counts[5]={6,7,5,6,4};
+    static const short counts[6]={6,7,5,6,2,3};
 #else
-    static const short counts[5]={6,HALO_DEVICE_HAS_RENDER_RESOLUTION ? 7:6,5,5,4};
+    static const short counts[6]={6,HALO_DEVICE_HAS_RENDER_RESOLUTION ? 7:6,5,5,2,3};
 #endif
     settings_setup(0); assert(device_settings_build());
     assert(device_settings.native_pages && !game_settings_is_native_spinner(NULL));
-    for(short page=_ds_audio;page<=_ds_multiplayer;page++) {
+    for(short page=_ds_audio;page<_ds_page_count;page++) {
         struct ui_widget_definition *screen=&device_settings.screen[_ds_main][page];
         struct ui_widget_definition *column=&device_settings.column[_ds_main][page];
         struct ui_widget_definition *footer=&device_settings.footer[page];
@@ -961,21 +963,21 @@ static void settings_game_chooser(void) {
     settings_setup(0); assert(device_settings_build());
     struct ui_widget_definition *screen=&device_settings.screen[_ds_main][_ds_game];
     struct ui_widget_definition *column=&device_settings.column[_ds_main][_ds_game];
-    assert(screen->child_widgets.count==4 && column->child_widgets.count==4);
+    assert(screen->child_widgets.count==4 && column->child_widgets.count==5);
     assert(!memcmp(&screen->bounds,&chooser.defs[CHOOSER_ROOT].bounds,sizeof(screen->bounds)));
     struct ui_widget_child_reference *children=screen->child_widgets.address,*rows=column->child_widgets.address;
     assert(!memcmp(&children[2],&chooser.root[2],sizeof(children[2])));
-    assert(children[3].vertical_offset==219 && children[3].vertical_offset==chooser.root[3].vertical_offset+33);
+    assert(children[3].vertical_offset==252 && children[3].vertical_offset==chooser.root[3].vertical_offset+66);
     assert(column->game_data_inputs.count==1);
     assert(((struct ui_widget_game_data_input_reference *)column->game_data_inputs.address)->function==31980);
-    static const wchar_t *names[]={L"AUDIO",L"VIDEO",L"CONTROLLER",L"MULTIPLAYER"};
-    static const short pages[]={_ds_audio,_ds_video,_ds_controller,_ds_multiplayer};
-    for(unsigned i=0;i<4;i++) {
+    static const wchar_t *names[]={L"AUDIO",L"VIDEO",L"CONTROLLER",L"MULTIPLAYER",L"MAP PACKS"};
+    static const short pages[]={_ds_audio,_ds_video,_ds_controller,_ds_multiplayer,_ds_map_packs};
+    for(unsigned i=0;i<5;i++) {
         struct ui_widget_definition *row=ui_widget_definition_get(rows[i].widget_tag.index);
-        assert(row->background_bitmap.index==chooser.defs[CHOOSER_COOP+i].background_bitmap.index);
-        assert(row->text_font.index==chooser.defs[CHOOSER_COOP+i].text_font.index);
+        assert(row->background_bitmap.index==chooser.defs[CHOOSER_COOP+(i<4 ? i:3)].background_bitmap.index);
+        assert(row->text_font.index==chooser.defs[CHOOSER_COOP+(i<4 ? i:3)].text_font.index);
         assert(row->horizontal_offset==13 && row->vertical_offset==5);
-        assert(rows[i].vertical_offset==-33);
+        assert(rows[i].vertical_offset==(i==4 ? 0:-33));
         assert(row->bounds.y0+rows[i].vertical_offset==78+33*(int)i);
         assert(row->bounds.y1+rows[i].vertical_offset==110+33*(int)i);
         assert(!wcscmp(string_at(row,row->string_list_index),names[i]));
@@ -991,18 +993,18 @@ static void settings_game_chooser(void) {
     struct ui_widget_definition *description=ui_widget_definition_get(parts[2].widget_tag.index);
     assert(audio->background_bitmap.index==chooser.defs[CHOOSER_PROFILE_PICTURE].background_bitmap.index);
     assert(video->background_bitmap.index==chooser.defs[CHOOSER_MP_PICTURE].background_bitmap.index);
-    assert(unicode_string_list_definition_get(description->text_label_string_list.index)->strings.count==4);
+    assert(unicode_string_list_definition_get(description->text_label_string_list.index)->strings.count==5);
     struct widget_instance *root=open_settings(_ds_main,_ds_game,0);
     struct widget_instance *list=widget_instance_find_by_tag_index_recursive(root,children[1].widget_tag.index);
     struct widget_instance *extended=list->parameters.list.extended_description;
     assert(extended && extended->child && extended->child->next && extended->child->next->next);
-    for(unsigned turn=0;turn<5;turn++) {
-        short selected=turn==4 ? 0:turn;
+    for(unsigned turn=0;turn<6;turn++) {
+        short selected=turn==5 ? 0:turn;
         list->focused_child=list->child;
         for(short i=0;i<selected;i++) list->focused_child=list->focused_child->next;
         list->parameters.list.selected_index=(short)selected;
         settings_render_inputs(list);
-        assert(extended->child->visible==(selected==0 || selected==2) && extended->child->next->visible==(selected==1 || selected==3));
+        assert(extended->child->visible==(selected==0 || selected==2) && extended->child->next->visible==(selected==1 || selected==3 || selected==4));
         assert(extended->child->animation.current_frame_index==(selected==2 ? 1:2));
         assert(extended->child->next->animation.current_frame_index==0);
         assert(extended->child->next->next->parameters.text_box.string_list_index==(short)selected);
@@ -1069,28 +1071,34 @@ static void settings_multiplayer_staging(void) {
         short layout=layouts[i],local=layout==_ds_pause_4p ? 3:0;
         settings_setup(layout==_ds_main ? 0:layout<=_ds_pause_4p ? 1:2);
         assert(device_settings_build());
-        struct widget_instance *root=open_settings(layout,_ds_multiplayer,local);
+        settings_values[_device_setting_show_digsite_maps]=1;
+        struct widget_instance *root=open_settings(layout,_ds_map_packs,local);
         assert(device_settings_drafts[local].values[_device_setting_show_og_maps]==1 &&
             device_settings_drafts[local].values[_device_setting_show_community_maps]==1 &&
-            device_settings_drafts[local].values[_device_setting_join_in_progress]==1);
+            device_settings_drafts[local].values[_device_setting_show_digsite_maps]==1);
         assert(game_settings_event(setting_control(root,_device_setting_show_community_maps),_device_settings_next));
-        assert(game_settings_event(setting_control(root,_device_setting_join_in_progress),_device_settings_previous));
+        assert(game_settings_event(setting_control(root,_device_setting_show_digsite_maps),_device_settings_previous));
         assert(!writes && settings_values[_device_setting_show_community_maps]==1 &&
-            settings_values[_device_setting_join_in_progress]==1);
+            settings_values[_device_setting_show_digsite_maps]==1);
         assert(game_settings_event(root,_device_settings_cancel)); dispose(root);
-        root=open_settings(layout,_ds_multiplayer,local);
+        root=open_settings(layout,_ds_map_packs,local);
         assert(device_settings_drafts[local].values[_device_setting_show_community_maps]==1 &&
-            device_settings_drafts[local].values[_device_setting_join_in_progress]==1);
+            device_settings_drafts[local].values[_device_setting_show_digsite_maps]==1);
         assert(game_settings_event(setting_control(root,_device_setting_show_community_maps),_device_settings_next));
-        assert(game_settings_event(setting_control(root,_device_setting_join_in_progress),_device_settings_next));
+        assert(game_settings_event(setting_control(root,_device_setting_show_digsite_maps),_device_settings_next));
         save_succeeds=FALSE;
         assert(!game_settings_event(root,_device_settings_accept));
-        assert(settings_values[_device_setting_show_community_maps]==1 && settings_values[_device_setting_join_in_progress]==1);
+        assert(settings_values[_device_setting_show_community_maps]==1 && settings_values[_device_setting_show_digsite_maps]==1);
         save_succeeds=TRUE; assert(game_settings_event(root,_device_settings_accept));
-        assert(writes==2 && applied_mask==((1UL<<_device_setting_show_community_maps)|(1UL<<_device_setting_join_in_progress)));
+        assert(writes==2 && applied_mask==((1UL<<_device_setting_show_community_maps)|(1UL<<_device_setting_show_digsite_maps)));
         assert(settings_values[_device_setting_show_og_maps]==1 && settings_values[_device_setting_show_community_maps]==0 &&
-            settings_values[_device_setting_join_in_progress]==0 && settings_values[_device_setting_master_volume]==0.125);
+            settings_values[_device_setting_show_digsite_maps]==0 && settings_values[_device_setting_master_volume]==0.125);
         assert(game_settings_event(root,_device_settings_accept) && writes==2);
+        dispose(root);
+        root=open_settings(layout,_ds_multiplayer,local);
+        assert(game_settings_event(setting_control(root,_device_setting_join_in_progress),_device_settings_next));
+        assert(game_settings_event(root,_device_settings_accept));
+        assert(!settings_values[_device_setting_join_in_progress] && writes==3);
         dispose(root);
     }
 }
@@ -1664,7 +1672,7 @@ static unsigned mac_visible_rows(struct widget_instance *column) {
 }
 static void mac_settings_video(void) {
     settings_setup(0); assert(device_settings_build());
-    assert(NUMBER_OF_DEVICE_SETTINGS==30 && device_settings_page_counts[_ds_video]==7 && device_settings_page_counts[_ds_timer]==7);
+    assert(NUMBER_OF_DEVICE_SETTINGS==31 && device_settings_page_counts[_ds_video]==7 && device_settings_page_counts[_ds_timer]==7);
     /* Direct Camera has the Controller page's sixth row; Video is full. */
     assert(device_settings_page_counts[_ds_controller]==6 &&
         device_settings_page_rows[_ds_controller][5]==_device_setting_direct_camera);
@@ -2096,6 +2104,11 @@ class ConfigBooleanPersistenceTests(unittest.TestCase):
             table, key = setting.split(".")
             original = f'# player preferences\n[{table}]\n{key} = true # retain\n'
             self.run_save(original, original.replace('= true # retain', '= false # retain'), setting=setting)
+
+    def test_digsite_is_opt_in_and_can_be_enabled_independently(self):
+        source = '[maps]\nshow_og = false\nshow_community = false\nshow_digsite = false # retain\n'
+        self.run_save(source, source.replace('false # retain', 'true # retain'),
+                      setting='maps.show_digsite', value=1, original_value=0)
 
     def test_deadzone_raw_integers_save_reload_and_failure(self):
         for setting in ("input.left_stick_deadzone", "input.right_stick_deadzone"):

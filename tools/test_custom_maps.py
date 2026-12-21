@@ -58,11 +58,13 @@ void set_private_cache(const char *physical) {
 }
 static char overlay[256];
 static int download_status;
-static int show_og = 1, show_community = 1;
+static int show_og = 1, show_community = 1, show_digsite;
+void set_digsite(int enabled) { show_digsite=enabled; }
 void set_map_sets(int og, int community) { show_og = og; show_community = community; }
 int config_boolean(const char *name) {
     if (!strcmp(name, "maps.show_og")) return show_og;
     if (!strcmp(name, "maps.show_community")) return show_community;
+    if (!strcmp(name, "maps.show_digsite")) return show_digsite;
     abort();
 }
 void set_directory(const char *p) { snprintf(directory, sizeof(directory), "%s/", p); }
@@ -162,6 +164,7 @@ class NativeMapTests(unittest.TestCase):
 
     def setUp(self):
         self.lib.set_map_sets(1, 1)
+        self.lib.set_digsite(0)
         self.lib.set_private_cache(b"")
         self.lib.set_overlay(b"")
         self.lib.set_download_status(0)
@@ -303,6 +306,30 @@ class NativeMapTests(unittest.TestCase):
             (base / "h1pb_chillout.map").unlink()
             self.lib.set_map_sets(0, 1)
             self.assertEqual(self.map_list(), stock)
+
+
+    def test_digsite_is_independent_of_community_and_sorted_by_title(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            for name in ("digsite_as", "digsite_albatross", "chillout_dig", "digsite_unrelated"):
+                (base / (name + ".map")).write_bytes(header(name))
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_overlay(b"")
+            self.lib.set_map_sets(0, 1)
+            self.assertEqual(self.map_list(), [b"chillout_dig", b"digsite_unrelated"])
+            self.lib.set_digsite(1)
+            self.lib.set_map_sets(0, 0)
+            self.assertEqual(self.map_list(), [b"digsite_albatross", b"digsite_as"])
+            self.lib.set_map_sets(1, 1)
+            for i in range(120):
+                name = f"test_{i}"
+                (base / (name + ".map")).write_bytes(header(name))
+            self.assertEqual(len(self.map_list()), len(STOCK) + 124)
+            self.lib.set_map_sets(0, 0)
+            (base / "digsite_as.map").unlink()
+            (base / "digsite_albatross.map").unlink()
+            self.assertEqual(self.map_list(), [value.encode() for value in STOCK])
+
 
 
 class ImportBoundaryTests(unittest.TestCase):

@@ -43,6 +43,7 @@ static const char *const setting_names[NUMBER_OF_DEVICE_SETTINGS] =
 #endif
     , "game.show_default_game_types"
     , "input.look_sensitivity_horizontal", "input.look_sensitivity_vertical"
+    , "maps.show_digsite"
 };
 
 static int device_setting_is_look_sensitivity(int setting)
@@ -121,13 +122,20 @@ int device_settings_apply(unsigned long changed_mask,
     if (!values) return 0;
     /* A local map-selection preference must retain at least one enabled set.
      * Unchanged rows come from the current config, not the caller's draft. */
-    if (changed_mask & ((1UL << _device_setting_show_og_maps) | (1UL << _device_setting_show_community_maps)))
+    if (changed_mask & ((1UL << _device_setting_show_og_maps) |
+            (1UL << _device_setting_show_community_maps) | (1UL << _device_setting_show_digsite_maps)))
     {
-        double og = changed_mask & (1UL << _device_setting_show_og_maps) ?
-            values[_device_setting_show_og_maps] : device_settings_get(_device_setting_show_og_maps);
-        double community = changed_mask & (1UL << _device_setting_show_community_maps) ?
-            values[_device_setting_show_community_maps] : device_settings_get(_device_setting_show_community_maps);
-        if (og == 0.0 && community == 0.0) return 0;
+        static const short packs[] = {_device_setting_show_og_maps,
+            _device_setting_show_community_maps, _device_setting_show_digsite_maps};
+        unsigned i;
+        int visible = 0;
+        for (i = 0; i < sizeof(packs) / sizeof(packs[0]); i++)
+        {
+            short pack = packs[i];
+            if ((changed_mask & (1UL << pack) ? values[pack] : device_settings_get(pack)) != 0.0)
+                visible = 1;
+        }
+        if (!visible) return 0;
     }
     for (setting = 0; setting < NUMBER_OF_DEVICE_SETTINGS; setting++)
     {

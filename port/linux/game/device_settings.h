@@ -63,6 +63,7 @@ enum
     /* 0 keeps the player profile's Look Sensitivity; 1 to 10 set this axis. */
     _device_setting_look_sensitivity_horizontal,
     _device_setting_look_sensitivity_vertical,
+    _device_setting_show_digsite_maps,
     NUMBER_OF_DEVICE_SETTINGS
 };
 
