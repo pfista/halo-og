@@ -19,9 +19,11 @@ import time
 if __package__:
     from .community_maps import ROOT, NTSC_BUILD, MAX_CACHE_BYTES, TAG_ARENA_BYTES, NAME, cache_header, digest, output_directory
     from .macos_benchmark import Console, FAULT
+    from .macos_renderer_benchmark import parse_log, timing_summary
 else:
     from community_maps import ROOT, NTSC_BUILD, MAX_CACHE_BYTES, TAG_ARENA_BYTES, NAME, cache_header, digest, output_directory
     from macos_benchmark import Console, FAULT
+    from macos_renderer_benchmark import parse_log, timing_summary
 
 
 def validate_import(record):
@@ -79,6 +81,27 @@ def frame_summary(path, after_frame):
             "max_footprint_mb": max(float(row["footprint_mb"]) for row in active)}
 
 
+def metal_frame_summary(path, ready_offset):
+    # Native Metal writes submission and presentation records to the game log,
+    # not frames.csv. Require both a draw and a completed Present after spawn.
+    with path.open("rb") as stream:
+        stream.seek(ready_offset)
+        text = stream.read().decode(errors="replace")
+    parsed = parse_log(text)
+    drawn = {int(sequence) for sequence in re.findall(
+        r"Native Metal packet: sequence (\d+), .*?draws [1-9]\d*,", text)}
+    presented = {row["sequence"] for row in parsed["gpu_completions"] if row["presented"]}
+    completed = drawn & presented
+    frames = {row["frame"] for row in parsed["flush_frames"] if row["sequence"] in completed}
+    times = [row["ns"] for row in parsed["frame_timing"] if row["initialized"] and row["frame"] in frames]
+    if len(times) < 30:
+        raise ValueError("Fewer than 30 rendered frames after player creation")
+    stats = timing_summary([(b - a) / 1e6 for a, b in zip(times, times[1:])])
+    return {"rendered_frames_after_player_ready": len(times),
+            "median_frame_ms": stats["p50_ms"], "p95_frame_ms": stats["p95_ms"],
+            "observed_mean_fps": stats["render_fps"]}
+
+
 def prepare(folder, source, stock, port, args):
     maps, saves = folder / "data/maps", folder / "saves"
     maps.mkdir(parents=True)
@@ -123,8 +146,9 @@ screenshot_every = {args.screenshot_every}
 screenshot_directory = {json.dumps(str(screenshots) if args.screenshot_every else "")}
 ''')
     environment = {key: value for key, value in os.environ.items() if not key.startswith("HALO_")}
+    # Metal only emits frame timings and draw counts when GPU stats are enabled.
     environment.update(HALO_DATA_ROOT=str(folder / "data"), HALO_SAVE_ROOT=str(saves),
-                       HALO_PERF_LOG=str(folder / "frames.csv"), HALO_WINDOWED="1",
+                       HALO_GPU_STATS="1", HALO_PERF_LOG=str(folder / "frames.csv"), HALO_WINDOWED="1",
                        HALO_SCREEN_WIDTH="640")
     return environment
 
@@ -162,11 +186,16 @@ def smoke(record, folder, stock, args):
             console.wait("smoke_exactly_one_player", timeout=2)
             result["player_count"] = 1
             result["player_ready_seconds"] = time.monotonic() - started
+            ready_offset = os.fstat(log.fileno()).st_size
             current = read_frames(folder / "frames.csv")
             after_frame = int(current[-1]["frame"]) if current else -1
-            result["player_ready_frame"] = after_frame
+            if current:
+                result["player_ready_frame"] = after_frame
+            else:
+                result["player_ready_log_offset"] = ready_offset
             process.wait(timeout=max(1, args.seconds + 15 - (time.monotonic() - started)))
-        result["metrics"] = frame_summary(folder / "frames.csv", after_frame)
+        result["metrics"] = (frame_summary(folder / "frames.csv", after_frame) if current
+                             else metal_frame_summary(folder / "game.log", ready_offset))
         if process.returncode:
             raise RuntimeError("Game exited with code " + str(process.returncode))
         if time.monotonic() - started < args.seconds - 3:
