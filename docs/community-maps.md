@@ -75,15 +75,24 @@ ignoring case. Names are 1–31 ASCII letters, numbers, spaces, underscores or
 hyphens; stock-name duplicates are skipped. Native disk caches are bounded at
 512 MiB and the original tag arena remains 22 MiB.
 
-A community map loads with a 32 MiB texture cache, the arena full-arsenal Fiesta
-maps use; the Xbox's own maps, the menu and the campaign keep the original
-22 MiB. Converted maps carry larger textures than the Xbox budget allows: with
-a second player in view, a Digsite map locked all 22 MiB in one frame (8 MiB of
-it the other player's armour), and the next texture had no room. The engine
-logs that as `YOU GOT STABBED` in `debug.txt` and writes `stabbed.txt`; on
-screen it was red and green bands under dynamic lights, missing HUD pieces and,
-on iPhone, the game stopping. Treat either log phrase on a community map as a
-budget failure to fix in the map or the arena.
+A community map loads with a 64 MiB texture cache and an 8 MiB sound cache, as
+full-arsenal Fiesta maps do; the Xbox's own maps, the menu and the campaign keep
+the original 22 MiB and 4 MiB. The memory is set aside at the larger size from
+the start and the caches keep to the budget of the map
+(`port/linux/include/halo_port_capacity.h`). 64 MiB is what the 128 MiB Xbox
+memory window has room for on every platform.
+
+Converted maps carry textures of up to 2048x2048, 5.3 MiB each, and one frame of
+a match can want more than 64 MiB of them. When a frame fills three quarters of
+the cache, the largest textures give up their top mipmap level for the rest of
+the map, then the next largest, until a quarter is free again
+(`texture_cache_relieve_pressure`). Lightmaps, cube maps and textures without
+levels are never reduced, and nothing is on the original budget.
+
+A texture that still finds no room is drawn with a default for that frame. The
+engine logs that as `YOU GOT STABBED` in `debug.txt` (`SOUND CACHE BLOWN` for a
+sound) and writes `stabbed.txt`. Both Mac map smokes fail on either phrase:
+treat it as a budget failure to fix in the map or the arena.
 
 A v7 cache cannot be converted by renaming it or changing its version field.
 Passing header checks does not establish support for every tag or game mode.

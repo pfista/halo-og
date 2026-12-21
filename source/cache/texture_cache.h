@@ -34,10 +34,14 @@ void texture_cache_delete(
 	void);
 void texture_cache_open(
 	void);
-/* Configure a just-opened, empty cache for this logical map. Only an accepted
-   matching global Fiesta selection can use the larger native texture budget. */
-boolean texture_cache_set_map(
+/* Configure a just-opened, empty cache for this logical map. Only a community
+   map or an accepted matching global Fiesta selection can use the larger native
+   texture budget. */
+void texture_cache_set_map(
 	char const *logical_map);
+/* whether the current map uses it */
+boolean texture_cache_is_expanded(
+	void);
 void texture_cache_idle(
 	void);
 void texture_cache_return_memory(

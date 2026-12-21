@@ -913,11 +913,8 @@ long scenario_tags_load(
 	result = NONE;
 	texture_cache_open();
 	sound_cache_open();
-	if (!texture_cache_set_map(stripped_scenario_name))
-	{
-		error(_error_delayed, "Cannot allocate the texture cache for this map.");
-		return NONE;
-	}
+	texture_cache_set_map(stripped_scenario_name);
+	sound_cache_set_expanded(texture_cache_is_expanded());
 	if (cache_file_open(stripped_scenario_name, &cache_file_globals.header))
 	{
 		tag_cache_base_address = physical_memory_get_tag_cache_base_address();

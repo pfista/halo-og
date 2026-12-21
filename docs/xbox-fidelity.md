@@ -118,7 +118,8 @@ retain their protocol version.
 
 Converted maps reach original engine paths that the shipped maps never do.
 These corrections came out of two-player matches on the 75 Digsite maps. The
-Xbox's own maps draw as before.
+Xbox's own maps keep their 22 MiB texture and 4 MiB sound budgets and draw as
+before.
 
 - **Layered shaders.** A chicago shader's extra layers never advanced past the
   first, and a layer without a shader was drawn. The January code has the same
@@ -127,6 +128,11 @@ Xbox's own maps draw as before.
   the game. The loop now advances, a missing layer is skipped and nesting stops
   at four. Ported from OpenCE `d7efd3934` (MrBruh, October 7, 2026, before the
   AGPL licence change of October 19).
+- **Room for textures and sounds.** Community maps load with 64 MiB of textures
+  and 8 MiB of sounds. Before a frame outgrows that, the largest textures give up
+  their top mipmap level ([details](community-maps.md#runtime-support-for-compatible-v5-maps)).
+  Halo OG's own; OpenCE enlarges its memory window instead, which the Mac,
+  iPhone and Android layout has no address space for.
 - **Textures that are not there yet.** A light volume waits for its texture, as
   lens flares already do, instead of drawing with the previous pass's. A volume
   texture without room falls back to the volume default that the Xbox creates

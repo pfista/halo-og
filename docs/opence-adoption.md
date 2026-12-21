@@ -216,7 +216,7 @@ that are not Halo 1 originals.
 | 1 | Radar blips sit at half their distance: the converter halves `motion_sensor_scale` (32 to 16), but the Xbox value and the MCC value are both 32 | Stop treating it as a 960-line pixel value in `normalize_mcc_hud.cpp` |
 | 2 | The indicator over a teammate is twice the Xbox size (128x64 against 64x32) | Install the Xbox `hud_multiplayer` bitmap, as `hud_digits.py` does for digits |
 | 3 | Button prompt icons shift one to three pixels: the MCC tag already holds the Xbox offsets and the converter halves them | Leave offsets that equal the Xbox value |
-| 4 | A texture or sound is replaced or dropped when the 22 MiB texture cache or 4 MiB sound cache fills | Add a budget rule to the mip stage, or give converted maps the larger arena Fiesta maps use |
+| 4 | A texture or sound is replaced or dropped when the 22 MiB texture cache or 4 MiB sound cache fills | Done in the engine: converted maps load with 64 MiB and 8 MiB, and the largest textures give up detail before the cache is full |
 | 5 | Player armour and kept custom weapons shine and colour wrongly: their multipurpose maps are in Gearbox channel order (15 shaders in converted Chillout) | New bitmap stage that reorders the channels and sets the Xbox-order flag |
 | 6 | A kept custom weapon's meter fills wrongly: HUD meter channels are in Gearbox order | Exchange colour and alpha in the meter bitmap in `normalize_mcc_hud.cpp` |
 | 7 | Scope masks of kept custom zoom weapons are the wrong size | Treat `screen_effect` masks as fixed-size consumers |

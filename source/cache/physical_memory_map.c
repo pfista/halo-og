@@ -47,8 +47,12 @@ symbols in this file:
 #define GAME_STATE_VERIFY_SIZE HALO_PORT_GAME_STATE_CPU_SIZE
 #define TAG_CACHE_BASE_ADDRESS 0x803A6000
 #define TAG_CACHE_SIZE 0x1600000
-#define TEXTURE_CACHE_SIZE HALO_PORT_TEXTURE_CACHE_SIZE
-#define SOUND_CACHE_SIZE 0x400000
+/* the native builds place these two as well, at the size a community map uses
+(halo_port_capacity.h); the caches themselves keep to the budget of the map */
+#define TEXTURE_CACHE_BASE_ADDRESS HALO_PORT_TEXTURE_CACHE_BASE_ADDRESS
+#define TEXTURE_CACHE_SIZE HALO_PORT_EXPANDED_TEXTURE_CACHE_SIZE
+#define SOUND_CACHE_BASE_ADDRESS HALO_PORT_SOUND_CACHE_BASE_ADDRESS
+#define SOUND_CACHE_SIZE HALO_PORT_EXPANDED_SOUND_CACHE_SIZE
 
 /* ---------- macros */
 
@@ -67,7 +71,6 @@ struct physical_memory_map_globals
 /* ---------- globals */
 
 static struct physical_memory_map_globals physical_memory_map_globals;
-static long physical_memory_texture_cache_size = TEXTURE_CACHE_SIZE;
 
 /* ---------- public code */
 
@@ -82,14 +85,13 @@ void physical_memory_allocate(
 #line 50 "c:\\halo\\SOURCE\\cache\\physical_memory_map.c"
 	match_assert(__FILE__, __LINE__, (unsigned long)physical_memory_map_globals.tag_cache_base_address==TAG_CACHE_BASE_ADDRESS);
 
-	physical_memory_map_globals.texture_cache_base_address = XPhysicalAlloc(TEXTURE_CACHE_SIZE, -1, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);
+	physical_memory_map_globals.texture_cache_base_address = XPhysicalAlloc(TEXTURE_CACHE_SIZE, TEXTURE_CACHE_BASE_ADDRESS & 0x7FFFFFFF, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);
 #line 55 "c:\\halo\\SOURCE\\cache\\physical_memory_map.c"
-	match_assert(__FILE__, __LINE__, physical_memory_map_globals.texture_cache_base_address);
-	physical_memory_texture_cache_size = TEXTURE_CACHE_SIZE;
+	match_assert(__FILE__, __LINE__, (unsigned long)physical_memory_map_globals.texture_cache_base_address==TEXTURE_CACHE_BASE_ADDRESS);
 
-	physical_memory_map_globals.sound_cache_base_address = XPhysicalAlloc(SOUND_CACHE_SIZE, -1, 0, PAGE_READWRITE);
+	physical_memory_map_globals.sound_cache_base_address = XPhysicalAlloc(SOUND_CACHE_SIZE, SOUND_CACHE_BASE_ADDRESS & 0x7FFFFFFF, 0, PAGE_READWRITE);
 #line 58 "c:\\halo\\SOURCE\\cache\\physical_memory_map.c"
-	match_assert(__FILE__, __LINE__, physical_memory_map_globals.sound_cache_base_address);
+	match_assert(__FILE__, __LINE__, (unsigned long)physical_memory_map_globals.sound_cache_base_address==SOUND_CACHE_BASE_ADDRESS);
 
 	return;
 }
@@ -152,26 +154,6 @@ void *physical_memory_get_texture_cache_base_address(
 	void)
 {
 	return physical_memory_map_globals.texture_cache_base_address;
-}
-
-int physical_memory_resize_texture_cache(
-	long size)
-{
-	void *replacement;
-
-	if (size != TEXTURE_CACHE_SIZE && size != HALO_PORT_GLOBAL_FIESTA_TEXTURE_CACHE_SIZE)
-		return FALSE;
-	if (size == physical_memory_texture_cache_size)
-		return TRUE;
-	/* Allocate before freeing: a failed expansion leaves a usable original
-	   arena, rather than exposing a null/dangling cache base to the loader. */
-	replacement = XPhysicalAlloc(size, -1, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);
-	if (!replacement)
-		return FALSE;
-	XPhysicalFree(physical_memory_map_globals.texture_cache_base_address);
-	physical_memory_map_globals.texture_cache_base_address = replacement;
-	physical_memory_texture_cache_size = size;
-	return TRUE;
 }
 
 void *physical_memory_get_sound_cache_base_address(

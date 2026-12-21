@@ -117,6 +117,10 @@ long lruv_block_new(
 	struct lruv_cache *cache,
 	long size);
 
+/* port: the pages lruv_block_new cannot take back in this tick */
+long lruv_get_locked_page_count(
+	struct lruv_cache *cache);
+
 void lruv_cache_get_page_usage(
 	struct lruv_cache *cache,
 	byte *page_usage);

@@ -512,6 +512,27 @@ void lruv_flush(
 	return;
 }
 
+long lruv_get_locked_page_count(
+	struct lruv_cache *cache)
+{
+	struct data_iterator iterator;
+	struct lruv_cache_block *block;
+	long page_count = 0;
+
+	lruv_cache_verify(cache, FALSE);
+	data_iterator_new(&iterator, cache->blocks);
+	while ((block = data_iterator_next(&iterator)) != NULL)
+	{
+		if ((unsigned long)block->last_used_tick == (unsigned long)cache->tick ||
+			(cache->locked_block_proc && cache->locked_block_proc(iterator.datum_index)))
+		{
+			page_count += block->page_count;
+		}
+	}
+
+	return page_count;
+}
+
 long lruv_block_new(
 	struct lruv_cache *cache,
 	long size)

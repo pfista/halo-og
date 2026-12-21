@@ -178,11 +178,10 @@ bytes, both Digsite, within native limits. Exact authoring source snapshots are
 stored alongside the completion report. Native validation and installation are
 separate from these construction proofs.
 
-The native texture cache retains the original 22 MiB allocation and page budget
-for the Xbox's own maps, UI and campaign. Loading a community map, or an
-accepted hidden global Fiesta cache for the exact selected logical map, replaces
-that empty arena with 32 MiB; the next original map restores 22 MiB. Allocation failure preserves the prior
-arena and fails the map load. The budget remains fixed while that map is open,
+The native texture cache retains the original 22 MiB page budget for the Xbox's
+own maps, UI and campaign. Loading a community map, or an accepted hidden global
+Fiesta cache for the exact selected logical map, raises the empty cache to
+64 MiB; the next original map restores 22 MiB. The budget remains fixed while that map is open,
 including borrowed movie/precache memory. Diagnostic logs record budget changes.
 The original 1,408 texture/LRU datum slots and all world placements remain intact.
 Global Fiesta also skips the added whole-pool eager weapon prewarm; selected

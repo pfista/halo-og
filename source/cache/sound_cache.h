@@ -26,6 +26,10 @@ void sound_cache_delete(
 	void);
 void sound_cache_open(
 	void);
+/* Configure a just-opened, empty cache with the original or the larger native
+   budget. */
+void sound_cache_set_expanded(
+	boolean expanded);
 void sound_cache_idle(
 	void);
 void sound_cache_sound_new(

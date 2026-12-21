@@ -19,12 +19,21 @@ client's own objects take the upper half of the object array).
    slots. This is a file capacity, not an increase to the 22 MiB tag arena. */
 #define HALO_PORT_MULTIPLAYER_CACHE_SIZE 0x20000000 /* 512 MiB, streamed from disk */
 
-/* Original maps retain the Xbox texture budget. Community maps, and validated
-   hidden global Fiesta maps, request the larger arena when loading; it is
-   released on the next ordinary map load. Both allocations must fit the native
-   128 MiB window. */
+/* Original maps retain the Xbox texture and sound budgets. Community maps, and
+   validated hidden global Fiesta maps, get the expanded ones. The memory is
+   set aside at the expanded size from the start, above the game state below:
+   the system backs only the pages a map has touched, and nothing moves or goes
+   while the renderer or the sound mixer may still read it. What the 128 MiB
+   window hands out top-down (Direct3D resources, about 7 MiB) has the 14 MiB
+   that remain. The Metal and Android guest images are linked directly above the
+   window, so the window itself cannot grow. */
+#define HALO_PORT_TEXTURE_CACHE_BASE_ADDRESS 0x82A00000
 #define HALO_PORT_TEXTURE_CACHE_SIZE 0x01600000
-#define HALO_PORT_GLOBAL_FIESTA_TEXTURE_CACHE_SIZE 0x02000000
+#define HALO_PORT_EXPANDED_TEXTURE_CACHE_SIZE 0x04000000
+#define HALO_PORT_SOUND_CACHE_BASE_ADDRESS \
+	(HALO_PORT_TEXTURE_CACHE_BASE_ADDRESS+HALO_PORT_EXPANDED_TEXTURE_CACHE_SIZE)
+#define HALO_PORT_SOUND_CACHE_SIZE 0x00400000
+#define HALO_PORT_EXPANDED_SOUND_CACHE_SIZE 0x00800000
 
 /* ---------- game state
 
@@ -32,8 +41,9 @@ The Xbox game state is 0x345000 bytes at 0x80061000 and ends where the tag
 cache begins (0x803A6000). Cache files are linked to that tag cache address,
 so the game state cannot grow in place. The native builds put a 16 MB game
 state above the tag cache (which ends at 0x819A6000), inside the Xbox memory
-window (0x80000000-0x88000000, port/linux/src/platform.h) and below everything
-the window hands out top-down (texture and sound caches, Direct3D resources).
+window (0x80000000-0x88000000, port/linux/src/platform.h) and below the texture
+and sound caches above and everything the window hands out top-down (Direct3D
+resources).
 
 The CPU part holds about 13.6 MB of pools at the sizes below (the Xbox pools
 fill 3,165,260 of its 0x305000 bytes); the GPU part holds only the decal

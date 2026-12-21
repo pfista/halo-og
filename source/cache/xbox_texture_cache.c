@@ -116,6 +116,7 @@ symbols in this file:
 #include "render/render_debug.h"
 #include "scenario/scenario.h"
 #include "sound/sound_manager.h"
+#include "structures/structure_bsp_definitions.h"
 #include "tag_files/tag_files.h"
 #include "tag_files/tag_groups.h"
 #include "text/draw_string.h"
@@ -130,14 +131,18 @@ symbols in this file:
 enum
 {
 	XBOX_TEXTURE_CACHE_PAGE_COUNT = 0x580,
-	NATIVE_GLOBAL_FIESTA_TEXTURE_CACHE_PAGE_COUNT =
-		HALO_PORT_GLOBAL_FIESTA_TEXTURE_CACHE_SIZE >> 14,
+	NATIVE_EXPANDED_TEXTURE_CACHE_PAGE_COUNT =
+		HALO_PORT_EXPANDED_TEXTURE_CACHE_SIZE >> 14,
 	XBOX_TEXTURE_CACHE_PAGE_SIZE_BITS = 14,
 	XBOX_TEXTURE_CACHE_PAGE_SIZE = 1 << XBOX_TEXTURE_CACHE_PAGE_SIZE_BITS,
 	XBOX_TEXTURE_CACHE_STEAL_GUARD_SIZE = 0x104000,
 	XBOX_TEXTURE_CACHE_ENTRY_SIZE = 0x20,
 	XBOX_TEXTURE_CACHE_SIZE = 0x1600000,
 	XBOX_TEXTURE_CACHE_PROTECTION = 0x404,
+	/* a texture that has to give way keeps at least this much of its larger
+	   and of its smaller dimension (texture_cache_reduce_bitmap) */
+	NATIVE_REDUCED_BITMAP_MINIMUM_LARGER_DIMENSION = 128,
+	NATIVE_REDUCED_BITMAP_MINIMUM_SMALLER_DIMENSION = 8,
 };
 
 enum
@@ -215,6 +220,7 @@ struct xbox_texture_cache_texture
 	short read_request_handle;
 	boolean loaded;
 	boolean used;
+	short mipmap_reduction; /* (port: padding on the Xbox) largest levels left on the disk */
 	struct bitmap_data *bitmap;
 	D3DBaseTexture hardware_format;
 };
@@ -280,7 +286,9 @@ static boolean compare(
 	struct bitmap_data *second);
 static void texture_cache_initialize_hardware_format(
 	struct bitmap_data *bitmap,
-	D3DBaseTexture *texture);
+	D3DBaseTexture *texture,
+	byte *base_address,
+	short mipmap_reduction);
 static void render_inverse_transform_screen_point(
 	real_point2d const *screen_position,
 	real_point3d *world_position,
@@ -288,6 +296,8 @@ static void render_inverse_transform_screen_point(
 static boolean texture_cache_start_loading_bitmap(
 	struct bitmap_data *bitmap,
 	boolean block);
+static void texture_cache_relieve_pressure(
+	void);
 
 /* ---------- globals */
 
@@ -345,6 +355,11 @@ static unsigned long texture_cache_last_failure_time = 0;
 /* The original structs and datum/block counts stay unchanged. Pages can grow
    for a validated global arsenal, which includes world + imported FP textures. */
 static long texture_cache_page_count = XBOX_TEXTURE_CACHE_PAGE_COUNT;
+/* what a texture of the current map may take while it can still be loaded with
+   less detail, and whether one found no room in this frame
+   (texture_cache_relieve_pressure) */
+static long texture_cache_page_limit = LONG_MAX;
+static boolean texture_cache_refused_texture = FALSE;
 
 /* ---------- public code */
 
@@ -365,7 +380,7 @@ void texture_cache_open(
 	return;
 }
 
-boolean texture_cache_set_map(
+void texture_cache_set_map(
 	char const *logical_map)
 {
 	long page_count = XBOX_TEXTURE_CACHE_PAGE_COUNT;
@@ -377,7 +392,7 @@ boolean texture_cache_set_map(
 	   map. The resolver has already verified this exact accepted selection. */
 	if (logical_map && selection && selection->expanded &&
 		!_stricmp(logical_map, selection->logical_name))
-		page_count = NATIVE_GLOBAL_FIESTA_TEXTURE_CACHE_PAGE_COUNT;
+		page_count = NATIVE_EXPANDED_TEXTURE_CACHE_PAGE_COUNT;
 	/* A community map is authored beyond the Xbox's budget. With a second
 	   player in view, a converted Digsite map locked all 1,408 pages in one
 	   frame (8 MiB of them the other player's armour), the next texture had
@@ -386,16 +401,13 @@ boolean texture_cache_set_map(
 	   texture was the wrong kind. Such a map takes the larger arena as well.
 	   The Xbox's own maps, the menu and the campaign keep 22 MiB. */
 	else if (logical_map && native_map_is_community(logical_map))
-		page_count = NATIVE_GLOBAL_FIESTA_TEXTURE_CACHE_PAGE_COUNT;
+		page_count = NATIVE_EXPANDED_TEXTURE_CACHE_PAGE_COUNT;
 #else
 	(void)logical_map;
 #endif
 	match_assert(__FILE__, __LINE__, !xbox_texture_cache_globals.stolen_memory);
 	match_assert(__FILE__, __LINE__, xbox_texture_cache_globals.textures->actual_count == 0);
 	match_assert(__FILE__, __LINE__, xbox_texture_cache_globals.cache->blocks->actual_count == 0);
-	if (!physical_memory_resize_texture_cache(page_count * XBOX_TEXTURE_CACHE_PAGE_SIZE))
-		return FALSE;
-	xbox_texture_cache_globals.base_address = physical_memory_get_texture_cache_base_address();
 	lruv_resize(xbox_texture_cache_globals.cache, page_count);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	if (page_count != texture_cache_page_count)
@@ -403,13 +415,22 @@ boolean texture_cache_set_map(
 			logical_map ? logical_map : "<none>");
 #endif
 	texture_cache_page_count = page_count;
-	return TRUE;
+	texture_cache_page_limit = LONG_MAX;
+	texture_cache_refused_texture = FALSE;
+
+	return;
+}
+
+boolean texture_cache_is_expanded(
+	void)
+{
+	return texture_cache_page_count > XBOX_TEXTURE_CACHE_PAGE_COUNT;
 }
 
 void texture_cache_idle(
 	void)
 {
-	lruv_idle(xbox_texture_cache_globals.cache);
+	texture_cache_relieve_pressure();
 
 	return;
 }
@@ -650,7 +671,9 @@ static void texture_cache_delete_block_proc(
 
 static void texture_cache_initialize_hardware_format(
 	struct bitmap_data *bitmap,
-	D3DBaseTexture *texture)
+	D3DBaseTexture *texture,
+	byte *base_address,
+	short mipmap_reduction)
 {
 	match_assert(
 		"c:\\halo\\SOURCE\\cache\\xbox_texture_cache.c",
@@ -681,17 +704,17 @@ static void texture_cache_initialize_hardware_format(
 	{
 		texture->Format =
 			(floor_log2(bitmap->depth) << D3DFORMAT_PSIZE_SHIFT) |
-			(floor_log2(bitmap->height) << D3DFORMAT_VSIZE_SHIFT) |
-			(floor_log2(bitmap->width) << D3DFORMAT_USIZE_SHIFT) |
+			((floor_log2(bitmap->height) - mipmap_reduction) << D3DFORMAT_VSIZE_SHIFT) |
+			((floor_log2(bitmap->width) - mipmap_reduction) << D3DFORMAT_USIZE_SHIFT) |
 			(bitmap_format_to_d3d_format(bitmap->format, bitmap->flags) << D3DFORMAT_FORMAT_SHIFT) |
 			((bitmap->type == _bitmap_type_3d ? 3 : 2) << D3DFORMAT_DIMENSION_SHIFT) |
-			((rasterizer_xbox_bitmap_get_max_mipmap_count(bitmap) + 1) << D3DFORMAT_MIPMAP_SHIFT) |
+			((rasterizer_xbox_bitmap_get_max_mipmap_count(bitmap) + 1 - mipmap_reduction) << D3DFORMAT_MIPMAP_SHIFT) |
 			(bitmap->type == _bitmap_type_cube_map ? D3DFORMAT_CUBEMAP : 0) |
 			D3DFORMAT_BORDERSOURCE_COLOR |
 			D3DFORMAT_DMACHANNEL_A;
 		texture->Size = 0;
 	}
-	IDirect3DBaseTexture8_Register(texture, bitmap->base_address);
+	IDirect3DBaseTexture8_Register(texture, base_address);
 
 	return;
 }
@@ -783,6 +806,123 @@ void texture_cache_close(
 	return;
 }
 
+/* Community maps carry textures of up to 2048x2048, a quarter of the original
+cache each, and no arena that fits the Xbox memory window holds every such
+texture one frame of a match can show. The original cache then refuses the
+texture and the pass that needs it draws with a default. A map with the
+extended arena gives way by detail instead: the largest mipmap level stays on
+the disk, which quarters the texture.
+
+Leaves out one more level and returns TRUE if the texture can spare it. Only a
+plain texture with its levels stored one after another can. Lightmaps stay
+whole, because the lights on objects read their largest level on the CPU
+(sample_lightmap); the ground color they read beside it comes from a level far
+down the chain (sample_diffuse_texture), hence at most half of the levels. */
+static boolean texture_cache_reduce_bitmap(
+	struct bitmap_data *bitmap,
+	short *mipmap_reduction,
+	long *reduced_size)
+{
+	short reduction = *mipmap_reduction + 1;
+
+	if (!texture_cache_is_expanded() ||
+		bitmap->type != _bitmap_type_2d ||
+		TEST_FLAG(bitmap->flags, _bitmap_linear_bit) ||
+		!TEST_FLAG(bitmap->flags, _bitmap_has_power_of_two_dimensions_bit) ||
+		reduction > rasterizer_xbox_bitmap_get_max_mipmap_count(bitmap) / 2 ||
+		MAX(bitmap->width, bitmap->height) >> reduction < NATIVE_REDUCED_BITMAP_MINIMUM_LARGER_DIMENSION ||
+		MIN(bitmap->width, bitmap->height) >> reduction < NATIVE_REDUCED_BITMAP_MINIMUM_SMALLER_DIMENSION ||
+		(global_structure_bsp_index != NONE &&
+			global_structure_bsp_get()->lightmap_group.index == bitmap->tag_index))
+	{
+		return FALSE;
+	}
+
+	*reduced_size += bitmap_mipmap_get_pixel_data_size(bitmap, *mipmap_reduction);
+	*mipmap_reduction = reduction;
+
+	return TRUE;
+}
+
+/* The pages of a cached texture that could be loaded with less detail, or 0. */
+static long texture_cache_reducible_page_count(
+	long block_index)
+{
+	struct xbox_texture_cache_texture *texture = datum_get(
+		xbox_texture_cache_globals.textures,
+		block_index);
+	struct lruv_cache_block *block = datum_get(
+		xbox_texture_cache_globals.cache->blocks,
+		block_index);
+	short mipmap_reduction = texture->mipmap_reduction;
+	long reduced_size = 0;
+
+	return texture_cache_reduce_bitmap(texture->bitmap, &mipmap_reduction, &reduced_size) ?
+		block->page_count : 0;
+}
+
+/* Once the textures of one frame fill three quarters of the extended arena, the
+largest of them give way for the rest of the map, all at once, so that detail
+goes where it is least missed instead of from whatever texture comes last.
+They are dropped here, between two frames, and load again when next drawn. The
+last quarter is for what the next turn of the camera brings. */
+static void texture_cache_relieve_pressure(
+	void)
+{
+	struct lruv_cache *cache = xbox_texture_cache_globals.cache;
+	struct data_iterator iterator;
+	long largest_page_count = 0;
+
+	if (!texture_cache_is_expanded() ||
+		(!texture_cache_refused_texture &&
+		lruv_get_locked_page_count(cache) <= cache->page_count - cache->page_count / 4))
+	{
+		lruv_idle(cache);
+		return;
+	}
+
+	data_iterator_new(&iterator, xbox_texture_cache_globals.textures);
+	while (data_iterator_next(&iterator))
+	{
+		if (lruv_block_touched(cache, iterator.datum_index))
+		{
+			long page_count = texture_cache_reducible_page_count(iterator.datum_index);
+
+			largest_page_count = MAX(largest_page_count, page_count);
+		}
+	}
+	lruv_idle(cache);
+	texture_cache_refused_texture = FALSE;
+	if (largest_page_count > 1)
+	{
+		texture_cache_page_limit = largest_page_count - 1;
+		data_iterator_new(&iterator, xbox_texture_cache_globals.textures);
+		while (data_iterator_next(&iterator))
+		{
+			struct xbox_texture_cache_texture *texture = datum_get(
+				xbox_texture_cache_globals.textures,
+				iterator.datum_index);
+
+			/* and with them whatever gave way in haste, to load again with
+			what the new limit allows */
+			if (!texture_cache_locked_block_proc(iterator.datum_index) &&
+				(texture->mipmap_reduction ||
+				texture_cache_reducible_page_count(iterator.datum_index) > texture_cache_page_limit))
+			{
+				lruv_block_delete(cache, iterator.datum_index);
+			}
+		}
+	}
+
+	return;
+}
+
+static long texture_cache_bytes_to_pages(
+	long size)
+{
+	return (size + XBOX_TEXTURE_CACHE_PAGE_SIZE - 1) >> XBOX_TEXTURE_CACHE_PAGE_SIZE_BITS;
+}
+
 static boolean texture_cache_start_loading_bitmap(
 	struct bitmap_data *bitmap,
 	boolean block)
@@ -790,11 +930,41 @@ static boolean texture_cache_start_loading_bitmap(
 	long cache_block_index;
 	byte *base_address;
 	long size = rasterizer_xbox_bitmap_get_pixel_data_size(bitmap);
+	short mipmap_reduction = 0;
+	long reduced_size = 0;
 
 	size = MAX(size, bitmap->pixels_size);
-	cache_block_index = lruv_block_new(
-		xbox_texture_cache_globals.cache,
-		size);
+	if (texture_cache_is_expanded())
+	{
+		/* Nor does a texture take more than a quarter of what this frame has
+		left, so that the ones still to come find room, and far less once the
+		frame is full enough for texture_cache_relieve_pressure to share the
+		arena out anew after it. The last eighth is for those that are drawn
+		and cannot give way: what is only wanted soon (an area's predicted
+		resources all come in the frame that enters it) waits for a later
+		frame. */
+		struct lruv_cache *cache = xbox_texture_cache_globals.cache;
+		long available_page_count = cache->page_count - cache->page_count / 8 -
+			lruv_get_locked_page_count(cache);
+		long page_limit = MIN(texture_cache_page_limit,
+			available_page_count / (available_page_count > cache->page_count / 8 ? 4 : 16));
+
+		while (texture_cache_bytes_to_pages(size - reduced_size) > page_limit &&
+			texture_cache_reduce_bitmap(bitmap, &mipmap_reduction, &reduced_size))
+		{
+		}
+		if (!block && texture_cache_bytes_to_pages(size - reduced_size) > available_page_count)
+			return FALSE;
+	}
+	do
+	{
+		cache_block_index = lruv_block_new(
+			xbox_texture_cache_globals.cache,
+			size - reduced_size);
+	}
+	/* the pages left may not lie together */
+	while (cache_block_index == NONE &&
+		texture_cache_reduce_bitmap(bitmap, &mipmap_reduction, &reduced_size));
 	if (cache_block_index != NONE)
 	{
 		long new_texture_index;
@@ -815,19 +985,27 @@ static boolean texture_cache_start_loading_bitmap(
 			431,
 			new_texture_index==cache_block_index);
 		bitmap->cache_block_index = cache_block_index;
-		bitmap->base_address = base_address;
+		/* where the largest level would start: the levels that are present
+		are then where bitmap_mipmap_address looks for them */
+		bitmap->base_address = base_address - reduced_size;
 		texture->bitmap = bitmap;
-		texture_cache_initialize_hardware_format(bitmap, &texture->hardware_format);
+		texture->mipmap_reduction = mipmap_reduction;
+		texture_cache_initialize_hardware_format(
+			bitmap,
+			&texture->hardware_format,
+			base_address,
+			mipmap_reduction);
 		texture->read_request_handle = cache_file_read(
 			bitmap->tag_index,
-			bitmap->pixels_offset,
-			bitmap->pixels_size,
+			bitmap->pixels_offset + reduced_size,
+			bitmap->pixels_size - reduced_size,
 			base_address,
 			&texture->loaded,
 			block);
 
 		return TRUE;
 	}
+	texture_cache_refused_texture = TRUE;
 
 	return FALSE;
 }
@@ -837,7 +1015,7 @@ void texture_cache_debug_render(
 {
 	if (texture_cache_debug_options.graph)
 	{
-		byte page_usage[NATIVE_GLOBAL_FIESTA_TEXTURE_CACHE_PAGE_COUNT];
+		byte page_usage[NATIVE_EXPANDED_TEXTURE_CACHE_PAGE_COUNT];
 		real_point3d world_positions[2];
 		real_point2d screen_positions[2];
 		real_point3d *world_position;

@@ -80,11 +80,10 @@ finish. No map load or BEGIN takes effect with unverified assets.
 
 Expanded Fiesta streams held and visible weapon textures through the ordinary
 prediction paths, instead of prewarming the entire arsenal in one frame. It uses
-a bounded 32 MiB native texture cache to accommodate the imported assets.
+a bounded 64 MiB native texture cache to accommodate the imported assets.
 [Community maps](community-maps.md#runtime-support-for-compatible-v5-maps) use
-the same 32 MiB cache. The Xbox's own maps, menus and campaign retain the
-original 22 MiB cache; transitions restore that budget, and failed allocations
-preserve the previous arena.
+the same 64 MiB cache. The Xbox's own maps, menus and campaign retain the
+original 22 MiB budget, which the next map load restores.
 
 The generation-one arsenal contains 31 playable definitions, including all nine
 Uncut weapons. Original and imported versions of the same recovered identity
@@ -157,4 +156,4 @@ The final texture-cache build also passed Uncut with ANGLE and All with Native
 Metal on Chill Out Digsite, the largest prepared cache. Both peers rendered
 frames, agreed on each player's two-weapon inventory and exited cleanly without
 texture-cache warnings. Production lifecycle fixtures separately verify the
-32 MiB expanded budget, restoration to 22 MiB and allocation-failure recovery.
+64 MiB expanded budget and restoration to 22 MiB.

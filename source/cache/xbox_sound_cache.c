@@ -111,6 +111,12 @@ symbols in this file:
 
 /* ---------- constants */
 
+enum
+{
+	XBOX_SOUND_CACHE_PAGE_COUNT = 0x400,
+	XBOX_SOUND_CACHE_PAGE_SIZE_BITS = 12,
+};
+
 /* ---------- macros */
 
 #define cache_block_index unknown0
@@ -212,6 +218,21 @@ void sound_cache_open(
 	void)
 {
 	data_make_valid(xbox_sound_cache_globals.cache_sounds);
+
+	return;
+}
+
+/* A community map's ambience can take 700 KiB for one of several pieces that
+play over each other; among the short sounds scattered over the original 4 MiB
+the next piece then found no room, and the ambience broke off. */
+void sound_cache_set_expanded(
+	boolean expanded)
+{
+	match_assert(__FILE__, __LINE__, xbox_sound_cache_globals.cache_sounds->actual_count == 0);
+	lruv_resize(
+		xbox_sound_cache_globals.cache,
+		(expanded ? HALO_PORT_EXPANDED_SOUND_CACHE_SIZE : HALO_PORT_SOUND_CACHE_SIZE) >>
+			XBOX_SOUND_CACHE_PAGE_SIZE_BITS);
 
 	return;
 }
@@ -369,8 +390,8 @@ void sound_cache_new(
 		"xbox_sound_cache_globals.cache_sounds");
 	xbox_sound_cache_globals.cache = lruv_new(
 		"xbox sound cache",
-		1024,
-		12,
+		XBOX_SOUND_CACHE_PAGE_COUNT,
+		XBOX_SOUND_CACHE_PAGE_SIZE_BITS,
 		512,
 		sound_cache_delete_block_proc,
 		(lruv_locked_block_proc)sound_cache_locked_block_proc);
@@ -700,7 +721,7 @@ void sound_cache_debug_render(
 	if (debug_sound_cache)
 	{
 		short rows = 1024 / 640;
-		byte page_usage[1024];
+		byte page_usage[HALO_PORT_EXPANDED_SOUND_CACHE_SIZE >> XBOX_SOUND_CACHE_PAGE_SIZE_BITS];
 		long x;
 		real_argb_color const *colors[4];
 
