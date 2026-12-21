@@ -67,6 +67,21 @@ static struct { boolean valid; real average, deviation; }
 static word distributed_player_pings[MAXIMUM_TRACKED_PLAYERS];
 static int32_t distributed_received_times[MAXIMUM_SENDERS][NUMBER_OF_DISTRIBUTED_MESSAGES];
 static int32_t distributed_host_time = NONE;
+static int32_t distributed_sender_times[MAXIMUM_SENDERS];
+static boolean network_coop_active(void) { return FALSE; }
+#define network_actors_damage_entry_size() 0
+#define network_actors_entry_size() 0
+#define network_coop_device_group_entry_size() 0
+#define network_coop_device_state_entry_size() 0
+#define network_coop_event_entry_size() 0
+#define network_coop_object_look_entry_size() 0
+#define network_coop_object_names_entry_size() 0
+#define network_coop_object_transform_entry_size() 0
+#define network_coop_presentation_entry_size() 0
+#define network_coop_screen_effect_entry_size() 0
+#define network_coop_skip_vote_entry_size() 0
+#define network_objects_damage_animation_entry_size() 0
+
 static struct { unsigned received; } distributed_statistics;
 
 /* Non-ping entry sizes are only needed to compile the original validation switch. */
@@ -102,6 +117,7 @@ static void reset(void) {
     memset(distributed_player_machines, 0xff, sizeof(distributed_player_machines));
     memset(distributed_round_trips, 0, sizeof(distributed_round_trips));
     memset(distributed_player_pings, 0xff, sizeof(distributed_player_pings));
+    memset(distributed_sender_times, 0xff, sizeof(distributed_sender_times));
     memset(distributed_received_times, 0xff, sizeof(distributed_received_times));
     distributed_host_time = NONE; sends = 0; in_game = 1;
 }
@@ -109,7 +125,8 @@ static void wire_layout(void) {
     struct distributed_player_ping ping = {7, 0, 0x1234};
     const byte expected[] = {7, 0, 0x34, 0x12};
     assert(_distributed_message_client_identity == 18 && _distributed_message_pings == 19);
-    assert(NUMBER_OF_DISTRIBUTED_MESSAGES == 20);
+    assert(_distributed_message_actor_states == 64 && _distributed_message_coop_device_states == 77);
+    assert(NUMBER_OF_DISTRIBUTED_MESSAGES == 78);
     assert(sizeof(struct distributed_message_header) == 8);
     assert(offsetof(struct distributed_message_header, game_time) == 4);
     assert(sizeof(ping) == 4 && offsetof(struct distributed_player_ping, milliseconds) == 2);
@@ -159,7 +176,7 @@ static void sending(void) {
     for (int i = 0; i < sent_count; i++) assert(sent.players[i].player_index == i);
 }
 static void receive(struct distributed_pings_message *message, word size) {
-    network_distributed_handle_message(NONE, (word const *)message, size);
+    network_distributed_handle_message(NONE, (word const *)message, size, FALSE);
 }
 static void receiving(void) {
     struct distributed_pings_message message = {0};
@@ -207,9 +224,9 @@ static void batching(void) {
     memcpy((byte *)buffer + sizeof(batch), &length, sizeof(length));
     memcpy((byte *)buffer + sizeof(batch) + sizeof(length),
         (byte *)&message + sizeof(message_header), length);
-    network_distributed_handle_message(NONE, buffer, 19);
+    network_distributed_handle_message(NONE, buffer, 19, FALSE);
     assert(distributed_player_ping(7) == NONE); /* Truncated contained message. */
-    network_distributed_handle_message(NONE, buffer, 20);
+    network_distributed_handle_message(NONE, buffer, 20, FALSE);
     assert(distributed_player_ping(7) == 85);
 }
 int main(int argc, char **argv) {
@@ -241,11 +258,11 @@ def production_code():
     ):
         values.insert(0, ((ROOT / path).read_text(), name))
     declarations = "enum {\n" + "\n".join(constant(text, name) for text, name in values) + "\n};\n" + declarations
-    for name in ("distributed_player_ping", "distributed_pings_message"):
+    for name in ("distributed_player_ping", "distributed_pings_message", "distributed_structure_bsp"):
         declarations += block(source, f"struct {name}\n") + ";\n"
     functions = "\n".join(block(source, signature) for signature in (
         "long distributed_player_ping(", "static void distributed_send_pings(",
-        "static boolean distributed_message_stale("))
+        "static boolean distributed_accept_sender_time(", "static boolean distributed_message_stale("))
     dispatcher = block(source, "void network_distributed_handle_message(")
     # Keep all production pre-dispatch checks, including unpacking batch messages.
     preamble, cases = dispatcher.rsplit("\n\tswitch (header.type)", 1)
@@ -254,7 +271,7 @@ def production_code():
     ping_case = "case _distributed_message_pings:" + ping_case
     functions += preamble + "\nswitch (header.type) {\n" + ping_case + "\ndefault: assert(0);\n}\n}\n"
     # The real game uses ILP32; preserve its wire layout in the native LP64 probe.
-    return tuple(re.sub(r"\blong\b", "int32_t", part) for part in (declarations, functions))
+    return tuple(re.sub(r"\blong\b", "int32_t", part.replace("unsigned long", "uint32_t")) for part in (declarations, functions))
 
 
 class NetworkPings(unittest.TestCase):

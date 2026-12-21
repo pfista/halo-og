@@ -923,6 +923,8 @@ symbols in this file:
 #include "networking/network_game_manager.h"
 #include "networking/network_messages.h"
 #include "networking/network_server_manager.h"
+#include "online_coop_menu.h"
+#include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "saved games/game_state.h"
 #include "saved games/player_profile.h"
 #include "interface/ui_widget_definitions.h"
@@ -2026,6 +2028,9 @@ static boolean pause_game_restart_at_checkpoint(
 	struct event_record *event,
 	boolean *widget_deleted)
 {
+	/* port: in co-op this would revert only this machine */
+	if (network_coop_active())
+		return FALSE;
 	main_revert_map();
 	return TRUE;
 }
@@ -2035,6 +2040,9 @@ static boolean pause_game_restart_level(
 	struct event_record *event,
 	boolean *widget_deleted)
 {
+	/* port: in co-op this would restart only this machine */
+	if (network_coop_active())
+		return FALSE;
 	main_reset_map();
 	return TRUE;
 }
@@ -2044,6 +2052,17 @@ static boolean pause_game_quit_to_main_menu(
 	struct event_record *event,
 	boolean *widget_deleted)
 {
+	/* port: in co-op, take every player on this machine out of the network
+	game with one press (not one per split screen player). The solo save is
+	left alone. */
+	if (network_coop_active())
+	{
+		short controller_index;
+
+		for (controller_index = 0; controller_index < MAXIMUM_NUMBER_OF_LOCAL_PLAYERS; controller_index++)
+			network_game_client_local_player_quit(controller_index);
+		return TRUE;
+	}
 	game_state_save_to_persistent_storage();
 	main_goto_main_menu();
 	return TRUE;
@@ -3248,7 +3267,7 @@ static boolean difficulty_menu_initialize(
 
 	match_vassert("c:\\halo\\SOURCE\\interface\\ui_widget_event_handler_functions.c", 4860,
 		widget->type == 3, "expected column list for difficulty menu widget");
-	if (persistant_game_data_info.valid == TRUE &&
+	if (!ui_online_coop_browsing() && persistant_game_data_info.valid == TRUE &&
 		_stricmp(persistant_game_data_info.map_name, main_get_map_name()) == 0)
 	{
 		difficulty_widget = widget_instance_get_nth_child(widget,
@@ -5942,6 +5961,23 @@ static boolean solo_level_initialize_list_single_player(
 	struct ui_widget_definition *definition;
 	long profile_index;
 	long level_index;
+
+	if (ui_online_coop_browsing())
+	{
+		/* A standalone online mission can be hosted without loading or
+		   overwriting a solo checkpoint. Use the retail spinner and art. */
+		memset(single_player_level_data, 0, sizeof(single_player_level_data));
+		for (level_index = 0; level_index < 10; level_index++)
+		{
+			struct single_player_level_entry *entry = (struct single_player_level_entry *)single_player_level_data + level_index;
+			entry->map_name = (&event_handler_functions.map_name)[level_index];
+			entry->available = TRUE;
+		}
+		widget->generated_list = single_player_level_data;
+		widget->generated_count = 10;
+		widget->data3C.selected_index = ui_online_coop_level();
+		return TRUE;
+	}
 
 	if (player_spawn_count >= 2)
 	{

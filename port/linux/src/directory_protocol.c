@@ -197,9 +197,9 @@ static int directory_map(const char *map)
 }
 int halo_directory_engine(const char *mode)
 {
-    static const char *const modes[] = { "", "CTF", "Slayer", "Oddball", "King", "Race" };
+    static const char *const modes[] = { "", "CTF", "Slayer", "Oddball", "King", "Race", HALO_DIRECTORY_COOP_NAME };
     int i;
-    for (i = 1; i < 6; i++) if (!strcmp(mode, modes[i])) return i;
+    for (i = 1; i <= HALO_DIRECTORY_COOP; i++) if (!strcmp(mode, modes[i])) return i;
     return 0;
 }
 static int directory_game(struct directory_json *j, struct halo_directory_game *game,
@@ -263,7 +263,8 @@ int halo_directory_parse_games_filtered(const char *json, int size, struct halo_
                 struct directory_json element_start = j;
                 if (++scanned > 256) return -1;
                 if (directory_game(&j, &game, &expiry)) {
-                    int version_ok = primary_version <= 0 ||
+                    int version_ok = (game.network_version == HALO_COOP_ADVERTISED_VERSION &&
+                            !strcmp(game.gametype, HALO_DIRECTORY_COOP_NAME)) || primary_version <= 0 ||
                         game.network_version == primary_version ||
                         (alternate_version > 0 && game.network_version == alternate_version);
                     int live_ok = !(fields & 2) || expiry > server_time;
@@ -337,6 +338,9 @@ int halo_directory_encode(const struct halo_directory_game *game, char *out, int
 {
     char name[67], score[32] = {0}; int length;
     if (!game || !out || capacity < 1) return 0;
+    if (!strcmp(game->gametype, HALO_DIRECTORY_COOP_NAME) &&
+        (game->network_version != HALO_COOP_ADVERTISED_VERSION || game->max_players != HALO_COOP_PLAYERS ||
+         game->has_teams || game->score_limit < 0 || game->score_limit > 3)) return 0;
     if (!game->name[0] || strlen(game->name) > 32 || !directory_quote(game->name, name, sizeof(name)) ||
         !directory_map(game->map) || !directory_invite(game->invite) || !halo_directory_engine(game->gametype) ||
         game->network_version <= 0 || game->network_version > 65535 || game->player_count < 0 ||

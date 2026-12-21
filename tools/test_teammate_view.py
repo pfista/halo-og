@@ -63,6 +63,8 @@ static void *data_iterator_next(struct data_iterator *iterator) {
     return NULL;
 }
 static int teammate_view_player_index=NONE;
+static int network_coop_partner_view, coop_active;
+static int network_coop_active(void) { return coop_active; }
 '''
 
 CASES = r'''
@@ -171,6 +173,15 @@ int main(void) {
     assert(teammate_view_hud_player_count()==1);
     reset();variant.universal_variant.teams=FALSE;assert(main_get_window_count()==1);
     assert(teammate_view_hud_player_count()==1);
+    reset();running=0;coop_active=1;
+    assert(main_get_window_count()==1);
+    network_coop_partner_view=1;
+    assert(main_get_window_count()==2 && teammate_view_find_player()==1);
+    cinematic=1;assert(main_get_window_count()==1);cinematic=0;
+    units[1].object.parent_object_index=2;assert(main_get_window_count()==1);
+    units[1].object.parent_object_index=NONE;units[1].object.damage_flags=1u<<_object_dead_bit;
+    assert(main_get_window_count()==1);
+    coop_active=0;assert(main_get_window_count()==1);
     return 0;
 }
 '''
@@ -182,9 +193,10 @@ class TeammateViewTests(unittest.TestCase):
         self.assertIsNotNone(compiler, "A C compiler (clang or cc) is required")
         helper = (ROOT / "source/main/teammate_view.inc").read_text()
         functions = "\n".join(block(helper, signature) for signature in (
-            "static boolean teammate_view_available(", "boolean teammate_view_split_screen_active(",
+            "static boolean teammate_view_available(",
             "static boolean teammate_view_valid_player(",
-            "static long teammate_view_find_player(", "long teammate_view_get_player_index(",
+            "static long teammate_view_find_player(", "boolean teammate_view_split_screen_active(",
+            "long teammate_view_get_player_index(",
             "long teammate_view_get_first_person_unit_index(", "short teammate_view_hud_player_count("))
         window_count = block((ROOT / "source/main/main.c").read_text(), "short main_get_window_count(")
         with tempfile.TemporaryDirectory(prefix="halo-team-view-") as folder:

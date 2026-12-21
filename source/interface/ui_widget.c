@@ -662,6 +662,7 @@ struct widget_instance;
 #include "networking/network_connection.h"
 #include "networking/network_game_globals.h"
 #include "networking/network_server_manager.h"
+#include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "rasterizer/rasterizer.h"
 #include "saved games/player_profile.h"
 #include "saved games/playlist_profile.h"
@@ -1478,6 +1479,8 @@ static boolean ui_check_for_pause_game(
 #include "native_multiplayer_pause.inc"
 #include "performance_pause_menu.inc"
 #include "game_settings_menu.inc"
+#include "online_coop_menu.h"
+#include "online_coop_menu.inc"
 #include "ui_layout_check.inc"
 #endif
 
@@ -3394,7 +3397,8 @@ static void event_handler_dispatch(
 	short event_function;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	struct ui_widget_event_handler_reference settings_handler;
-	struct ui_widget_event_handler_reference create_handler;
+	struct ui_widget_event_handler_reference create_handler, coop_handler;
+	handler = online_coop_route_handler(widget, handler, &coop_handler);
 	handler = game_settings_route_handler(&widget, handler, &settings_handler);
 	handler = game_type_create_route_handler(widget, handler, &create_handler);
 #endif
@@ -3434,6 +3438,8 @@ static void event_handler_dispatch(
 		!widget_deleted &&
 		!(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+			handler->function >= _coop_find && handler->function <= _coop_host ?
+				online_coop_event(widget, event, handler->function, &widget_deleted) :
 			handler->function >= 31970 && handler->function <= 31999 ?
 				game_settings_event(widget, handler->function) :
 			handler->function >= 32000 && handler->function <= 32001 ?
@@ -3878,7 +3884,10 @@ static void widget_instance_initialize(
 	widget->visible = TRUE;
 	widget->render_regardless_of_controller_index =
 		TEST_FLAG(definition->flags, _widget_render_regardless_of_controller_index_bit);
-	widget->pause_game_time = TEST_FLAG(definition->flags, _widget_pause_game_time_bit);
+	/* port: a network game never pauses (co-op opens the campaign's pause
+	screen, which would) */
+	widget->pause_game_time = TEST_FLAG(definition->flags, _widget_pause_game_time_bit) &&
+		!network_game_is_active();
 	widget->creation_time = widget_globals.current_system_milliseconds;
 	widget->milliseconds_to_auto_close = MAX(definition->milliseconds_to_auto_close, 0);
 	widget->auto_close_fade_time = MAX(definition->auto_close_fade_time, 0);
@@ -3978,6 +3987,7 @@ struct widget_instance *ui_widget_load_by_name_or_tag(
 		tag_index = teammate_view_menu_remap_tag(tag_index);
 		tag_index = performance_pause_remap_tag(tag_index);
 		tag_index = game_settings_remap_tag(tag_index);
+		tag_index = online_coop_remap_tag(tag_index);
 #endif
 		definition = ui_widget_definition_get(tag_index);
 		widget = pool_new_pointer(
@@ -4797,7 +4807,7 @@ void network_game_reset_to_pregame_ui(
 	}
 	else
 	{
-		if (global_network_game_server_get())
+		if (global_network_game_server_get() && !network_coop_session(network_game_get_game()))
 		{
 			network_game_server_pause_countdown(global_network_game_server_get(), TRUE);
 			if (!ui_widget_load_by_name_or_tag(
@@ -6264,7 +6274,9 @@ static void widget_instance_render_recursive(
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		teammate_view_menu_update(widget);
-		if (input->function >= 32000 && input->function <= 32001)
+		if (input->function == _coop_lobby_update)
+			ui_online_coop_lobby_update(widget);
+		else if (input->function >= 32000 && input->function <= 32001)
 			performance_editor_input(widget, input->function);
 		else
 #endif
@@ -6362,6 +6374,8 @@ static void widget_instance_render_recursive(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		if (TEST_FLAG(definition->flags, _widget_native_pause_row_bit))
 			native_pause_box_render(bitmap, &bounds, clip, color);
+		else if (definition == &online_coop.emblem)
+			draw_bitmap_in_rect(bitmap, &bounds, &online_coop.emblem_source, clip, color, &multitexture_params, FALSE);
 		else
 #endif
 		draw_bitmap_in_rect(
@@ -7561,7 +7575,10 @@ static boolean ui_check_for_pause_game(
 						network_game_client_get_machine_index(client);
 					char const *widget_name;
 
-					switch (local_player_count)
+					/* port: a campaign map has only the campaign's pause screen */
+					if (network_coop_active())
+						widget_name = "ui\\shell\\solo_game\\pause_game\\pause_game";
+					else switch (local_player_count)
 					{
 					case 1:
 						widget_name =
@@ -7591,7 +7608,7 @@ static boolean ui_check_for_pause_game(
 					 * Controller ownership still follows the original local layout. */
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 					long native_pause_tag = NONE;
-					if (widget_name && performance_pause_build())
+					if (widget_name && !network_coop_active() && performance_pause_build())
 					{
 						short layout = local_player_count == 1 ? 0 :
 							(local_player_count == 2 || (local_player_count == 3 && pressed_by_first_local_player)) ? 1 : 2;

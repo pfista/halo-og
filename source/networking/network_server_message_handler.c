@@ -269,6 +269,7 @@ symbols in this file:
 #include "halo_expanded_cache.h"
 #include "networking/network_expanded_cache_protocol.h"
 #endif
+#include "network_coop.h"
 #include "networking/network_server_manager_internal.h"
 #include "networking/network_server_message_handler.h"
 #include "text/unicode.h"
@@ -1398,6 +1399,13 @@ boolean network_game_server_handle_client_message(
 				}
 #endif
 
+				if (!network_game_server_client_machine_is_joined_to_game(server, machine) &&
+					message_buffer_size == sizeof(NETWORK_COOP_HELLO) - 1 &&
+					!csmemcmp(message, NETWORK_COOP_HELLO, sizeof(NETWORK_COOP_HELLO) - 1))
+				{
+					network_game_server_coop_hello(machine);
+					break;
+				}
 				/* This handler reads the client's reliable connection only.
 				 * Capability is allowed before joining; no client may send
 				 * host settings or change its capability after admission. */
@@ -1750,7 +1758,7 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
 			advertisement.machine_count = game->machine_count;
 			advertisement.player_count = game->player_count;
 			advertisement.maximum_player_count = game->maximum_players;
-			advertisement.variant_setting = (short)game->variant.universal_variant.score_to_win;
+			advertisement.variant_setting = network_coop_session(game) ? game->difficulty : (short)game->variant.universal_variant.score_to_win;
 			advertisement.flags = 0;
 			if (game->variant.universal_variant.teams == TRUE)
 			{
@@ -1767,7 +1775,7 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
 			refuses a host of another version, or of the lockstep netcode
 			older builds had: network_client_manager.c) */
 			{
-				unsigned version = network_performance_advertised_version(
+				unsigned version = network_coop_session(game) ? HALO_COOP_ADVERTISED_VERSION : network_performance_advertised_version(
 					network_game_variant_required_capabilities(&game->variant), HALO_PORT_NETWORK_VERSION);
 				advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET] = (byte)(version & 0xFF);
 				advertisement.reserved[HALO_PORT_ADVERTISED_VERSION_OFFSET + 1] = (byte)(version >> 8);
@@ -1906,9 +1914,16 @@ static boolean network_game_server_handle_message_client_join_game_request(
 			boolean full = network_game_server_get_state(server, NULL) == _network_game_server_state_pregame &&
 				!network_game_has_free_player_slot(network_game_server_get_game(server));
 
+			boolean coop = network_coop_session(network_game_server_get_game(server));
+			if (coop && (network_game_server_get_game(server)->machine_count >= HALO_COOP_PLAYERS ||
+				network_game_server_game_is_loading(server)))
+				full = TRUE;
+
 			/* Discovery prevents stock clients joining an enabled session;
 			 * enforce it here too for stale advertisements and direct joins. */
-			if (!network_game_server_performance_supported(server_client_machine,
+			if ((coop && !network_game_server_client_machine_is_local(server, server_client_machine) &&
+					!network_game_server_supports_coop(server_client_machine)) ||
+				!network_game_server_performance_supported(server_client_machine,
 				network_game_variant_required_capabilities(&network_game_server_get_game(server)->variant)))
 			{
 				struct message_server_machine_rejected rejection = { _rejection_code_version_too_old };
@@ -2471,6 +2486,10 @@ static boolean network_game_server_handle_message_client_game_start_request(
 		{
 			/* (a short on the wire: the rest of the long is not written) */
 			short countdown_event = (short)game_start_request.countdown_time;
+
+			if (network_coop_session(network_game_server_get_game(server)) &&
+				!network_game_server_client_machine_is_local(server, client_machine))
+				return TRUE;
 
 			/* port: the pregame screen's faster and slower, from any machine;
 			to stop the countdown or start at once (a script's), the host's own

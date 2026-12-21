@@ -10,7 +10,8 @@ Automated system link sessions for testing the netcode without the menus
   screen's fast setup does, and starts it debug.network_test_start seconds
   later; with more variants, once a game is over (debug.network_test_score
   makes it short) the next, as the host's button on the scores does;
-- "join" searches for games and joins the first it finds, as picking it in
+- "host:a10:coop" hosts a two-machine campaign game (any stock mission).
+- "join:coop" looks only for campaign games. "join" searches for competitive games and joins the first it finds, as picking it in
   the system link list does.
 - debug.network_test_team selects Red (0) or Blue (1) through the normal
   lobby request; -1 retains the original host/opposite-client setup.
@@ -42,7 +43,9 @@ Called from the main loop every frame (main.c).
 #include "interface/ui_widget.h"
 #include "networking/network_game_globals.h"
 #include "networking/network_client_manager.h"
+#include "network_coop.h"
 #include "networking/network_server_manager.h"
+#include "cutscene/cinematics.h"
 #include "game/game.h"
 #include "game/game_engine.h"
 #include "game/teammate_view_variant.h"
@@ -114,6 +117,7 @@ static struct
 	boolean team_set;
 	short team_index;
 	boolean team_view;
+	boolean campaign_wipe;
 	real kill_interval;
 	real shoot_interval;
 	real vehicle_time;
@@ -174,9 +178,11 @@ static void network_test_read_settings(
 			snprintf(network_test.variant_name, sizeof(network_test.variant_name), "%s", colon + 1);
 		}
 	}
-	else if (!strcmp(setting, "join"))
+	else if (!strcmp(setting, "join") || !strcmp(setting, "join:coop"))
 	{
 		network_test.mode = _network_test_join;
+		if (!strcmp(setting, "join:coop"))
+			csstrncpy(network_test.variant_name, "coop", sizeof(network_test.variant_name));
 	}
 	network_test.start_delay = (real)config_real("debug.network_test_start");
 	network_test.kill_interval = (real)config_real("debug.network_test_kill");
@@ -343,15 +349,15 @@ static void network_test_log_players(
 			" | hits %ld dealt %ld rejected %ld replayed %ld | local %ld camera (%.1f %.1f %.1f) respawn %ld"
 			" | variant_flags 0x%08lx team_view %d windows %d local_count %d view_target %ld | drift %ld %ld %.6f %.6f",
 			game_time_get(), line, ground_items, creates, deletes, failures, removed,
-			game_engine_can_score() ? "playing" : "game over",
+			network_coop_active() ? "campaign" : game_engine_can_score() ? "playing" : "game over",
 			game_engine_running() ? (long)game_engine_get_variant()->universal_variant.score_to_win : 0L,
 			sent, received, corrections,
 			sent_reports, dealt_reports, rejected_reports, replayed_events,
 			local_player_index == NONE ? -1L : (long)DATUM_INDEX_TO_ABSOLUTE_INDEX(local_player_index),
 			camera ? camera->position.x : 0.0f, camera ? camera->position.y : 0.0f, camera ? camera->position.z : 0.0f,
 			local_player_index == NONE ? 0L : (long)player_get(local_player_index)->respawn_timer,
-			(unsigned long)game_engine_get_variant()->universal_variant.flags,
-			(int)teammate_view_variant_enabled(game_engine_get_variant()), (int)main_get_window_count(),
+			game_engine_running() ? (unsigned long)game_engine_get_variant()->universal_variant.flags : 0UL,
+			(int)(game_engine_running() && teammate_view_variant_enabled(game_engine_get_variant())), (int)main_get_window_count(),
 			(int)local_player_count(),
 			teammate_player_index == NONE ? -1L : (long)DATUM_INDEX_TO_ABSOLUTE_INDEX(teammate_player_index),
 			samples, apart, mean, largest);
@@ -800,6 +806,39 @@ void network_test_update(
 	{
 		network_test.logged_time = game_time_get();
 		network_test_log_players();
+		/* Use only the requested campaign exercise. Leave PvP teleports and pickups off. */
+		if (network_coop_active())
+		{
+			short votes, voters;
+			boolean voted;
+			network_coop_partner_view = network_test.team_view;
+			if (game_time_get() > 3 * TICKS_PER_SECOND && network_coop_skip_vote_status(&votes, &voters, &voted) && !voted)
+				network_coop_vote_skip();
+			if (network_test.mode == _network_test_host && network_test.kill_interval > 0 &&
+				!network_test.campaign_wipe && !cinematic_in_progress() &&
+				game_time_get() >= (long)(network_test.kill_interval * TICKS_PER_SECOND))
+			{
+				struct data_iterator it;
+				struct player_datum *player;
+				long victims[HALO_COOP_PLAYERS];
+				short count = 0;
+				data_iterator_new(&it, player_data);
+				while ((player = data_iterator_next(&it)) && count < HALO_COOP_PLAYERS)
+					if (player->unit_index != NONE)
+						victims[count++] = it.datum_index;
+				if (count == HALO_COOP_PLAYERS)
+				{
+					network_test.campaign_wipe = TRUE;
+					platform_log("network test: campaign wipe at %ld", game_time_get());
+					while (count > 0)
+					{
+						long victim = victims[--count];
+						unit_kill(player_get(victim)->unit_index);
+					}
+				}
+			}
+			return;
+		}
 		if (network_test.shoot_interval > 0.0f &&
 			game_time_get() % MAX(1, (long)(network_test.shoot_interval * TICKS_PER_SECOND)) < TICKS_PER_SECOND)
 		{
@@ -993,6 +1032,18 @@ void network_test_update(
 			network_test.set_up = TRUE;
 			main_set_multiplayer_map_name(network_test.map_name);
 			player_ui_fast_setup_network_server();
+			if (!csstrcmp(network_test.variant_name, "coop"))
+			{
+				network_test.map_set = network_game_server_set_coop(global_network_game_server_get(),
+					network_coop_level(network_test.map_name), _game_difficulty_level_normal);
+				if (!network_test.map_set)
+				{
+					platform_log("network test: cannot host campaign mission %s", network_test.map_name);
+					network_test.started = TRUE;
+					return;
+				}
+				platform_log("network test: game 1, coop");
+			}
 			platform_log("network test: hosting %s", network_test.map_name);
 		}
 		else if (!network_test.started)
@@ -1047,7 +1098,8 @@ void network_test_update(
 				network_test.player_added = network_game_client_add_player(global_network_game_client_get(), 0);
 			if (network_test.player_added && !network_test.team_set && network_test.team_index != NONE)
 				network_test.team_set = network_game_client_set_team((char)network_test.team_index);
-			if (network_test.setup_seconds >= network_test.start_delay)
+			if (network_test.setup_seconds >= network_test.start_delay &&
+				(csstrcmp(network_test.variant_name, "coop") || network_coop_roster_valid(network_game_get_game(), TRUE)))
 			{
 				network_test.started = TRUE;
 				network_game_client_request_immediate_start();
@@ -1071,7 +1123,7 @@ void network_test_update(
 				platform_log("network test: searching for games");
 			}
 		}
-		else if (!network_test.joined && network_game_client_join_first_available_game())
+		else if (!network_test.joined && network_game_client_join_first_available_game(!csstrcmp(network_test.variant_name, "coop")))
 		{
 			network_test.joined = TRUE;
 			ui_widgets_close_all();
@@ -1087,7 +1139,7 @@ void network_test_update(
 				network_test.player_added = TRUE;
 		}
 		/* (the other team from the host's player: a team game needs both) */
-		else if (network_test.player_added && !network_test.team_set)
+		else if (network_test.player_added && !network_test.team_set && !network_coop_session(network_game_get_game()))
 		{
 			network_test.joined_seconds += seconds;
 			if (network_test.joined_seconds >= 5.0f)

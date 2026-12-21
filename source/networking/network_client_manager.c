@@ -387,6 +387,7 @@ symbols in this file:
 #include "interface/ui_widget.h"
 #include "main/main.h"
 #include "memory/data.h"
+#include "network_coop.h"
 #include "networking/network_client_manager.h"
 #include "networking/network_client_message_handler.h"
 #include "networking/network_connection.h"
@@ -811,6 +812,7 @@ static struct
 
 /* Runtime support confirmed by the selected host's reliable connection. */
 static unsigned network_game_client_performance_host_capabilities;
+static boolean network_game_client_joining_coop;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 static struct network_expanded_cache_identity network_game_client_cache_offer;
 static boolean network_game_client_cache_offer_valid;
@@ -1027,7 +1029,8 @@ void network_game_client_switch_to_postgame(
 		0x48C,
 		client);
 
-	game_engine_switch_to_postgame();
+	if (!network_coop_session(&client->game))
+		game_engine_switch_to_postgame();
 	client->state = _network_game_client_state_postgame;
 	network_event("switching to postgame");
 
@@ -1422,6 +1425,14 @@ boolean network_game_client_game_settings_updated(
 		boolean cache_changed;
 		unsigned char const *expected_cache = NULL;
 #endif
+		/* A new competitive host can send the initial map before a game
+		   type is selected. Engine zero alone does not identify a campaign. */
+		if ((network_coop_level(message_packet->map.name) != NONE ||
+			(network_game_client_joining_coop && !global_network_game_server_get())) &&
+			(!network_coop_roster_valid(message_packet, FALSE) ||
+			(!global_network_game_server_get() && !network_game_client_joining_coop)))
+			return FALSE;
+
 		/* Refuse a gametype option this build does not implement before the
 		 * record can select a cache, precache a map or change client state. */
 		if (unsupported)
@@ -1879,6 +1890,8 @@ boolean network_game_client_game_has_started(
 		client && (client->state == _network_game_client_state_pregame));
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	if (network_coop_session(&client->game) && !network_coop_roster_valid(&client->game, TRUE))
+		return FALSE;
 	if (network_game_client_defer_cache_begin())
 	{
 		/* Late-join BEGIN follows settings before a missing cache can arrive.
@@ -2283,6 +2296,9 @@ boolean network_game_client_initiate_join_game(
 		network_game_client_original_rules_host = VALID_INDEX(index, MAXIMUM_NETWORK_ADVERTISED_GAMES) &&
 			(network_game_client_advertised_versions[index].flags & NETWORK_PERFORMANCE_ADVERTISED_FLAG) != 0;
 	}
+	network_game_client_joining_coop = global_network_game_server_get() ?
+		network_coop_session(network_game_get_game()) :
+		(!game->engine_type && network_coop_level(game->map.name) != NONE);
 	client->join_in_progress = TRUE;
 	client->connect_process = 0;
 	client->connection_attempt_time = system_milliseconds();
@@ -3208,6 +3224,13 @@ static boolean network_game_client_idle_joining(
 				if (!network_game_client_write(client->connection, capability, sizeof(capability), NULL, 1))
 					return FALSE;
 
+				if (network_game_client_joining_coop)
+				{
+					word hello[(sizeof(NETWORK_COOP_HELLO) - 1) / sizeof(word)];
+					csmemcpy(hello, NETWORK_COOP_HELLO, sizeof(hello));
+					if (!network_game_client_write(client->connection, hello, sizeof(hello), NULL, 1))
+						return FALSE;
+				}
 				csmemset(&join_game_request, 0, sizeof(join_game_request));
 				network_game_generate_local_machine_name(join_game_request.machine_name);
 				csmemcpy(
@@ -3521,6 +3544,14 @@ boolean network_game_client_advertised_game_compatible(
 	theirs = network_game_client_advertised_versions[game_index].version;
 	distributed = (network_game_client_advertised_versions[game_index].flags &
 		HALO_PORT_ADVERTISED_DISTRIBUTED_FLAG) != 0;
+	if (theirs == HALO_COOP_ADVERTISED_VERSION || !game->engine_type)
+	{
+		boolean campaign = !game->engine_type && network_coop_level(game->map.name) != NONE;
+		if (campaign || theirs == HALO_COOP_ADVERTISED_VERSION)
+			return campaign && theirs == HALO_COOP_ADVERTISED_VERSION && distributed &&
+				game->maximum_player_count == HALO_COOP_PLAYERS && !game->has_teams &&
+				VALID_INDEX(game->unknown100, NUMBER_OF_GAME_DIFFICULTY_LEVELS);
+	}
 	if (network_performance_version_compatible(theirs,
 		network_game_client_advertised_versions[game_index].flags, ours) && distributed)
 	{
@@ -3592,7 +3623,7 @@ boolean network_game_client_advertised_game_in_progress(
 }
 
 boolean network_game_client_join_first_available_game(
-	void)
+	boolean coop)
 {
 	struct network_game_client *client = global_network_game_client_get();
 	long game_index;
@@ -3607,7 +3638,8 @@ boolean network_game_client_join_first_available_game(
 		struct network_advertised_game *game = &client->available_games[game_index];
 
 		if (network_game_client_advertised_game_is_valid(game) &&
-			game->platform == network_game_get_local_platform() && game->open)
+			game->platform == network_game_get_local_platform() && game->open &&
+			coop == (network_game_client_advertised_versions[game_index].version == HALO_COOP_ADVERTISED_VERSION))
 		{
 			struct transport_address address = { { { 0 } } };
 			struct network_join_parameters join_parameters;
