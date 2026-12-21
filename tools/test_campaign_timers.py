@@ -33,6 +33,7 @@ static struct {
 } main_globals;
 static long tick,main_save_last_tick;
 static boolean paused,safe,debug_game_save;
+static boolean cinematic_port_holds_checkpoints(void) { return FALSE; }
 static int saves,looks;
 static long game_time_get(void) { return tick; }
 static boolean game_time_get_paused(void) { return paused; }

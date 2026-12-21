@@ -1014,7 +1014,19 @@ static boolean device_settings_campaign_build(void)
             4 * sizeof(struct ui_widget_child_reference));
         for (row = 0; row < 4; row++) device_settings_campaign.list_children[layout][row].vertical_offset = row * 24;
         performance_pause_child(&device_settings_campaign.list_children[layout][4], entry_tag, 0, 96);
-        performance_pause_block(&device_settings_campaign.list[layout].child_widgets, 5, device_settings_campaign.list_children[layout]);
+        /* A network player cannot restart the level or rewind just their
+         * machine. Keep Resume, Quit and Game Settings on the solo layout. */
+        if (!layout && network_coop_active())
+        {
+            struct ui_widget_child_reference *children = device_settings_campaign.list_children[layout];
+            children[1] = children[3];
+            children[2] = children[4];
+            children[1].vertical_offset = 24;
+            children[2].vertical_offset = 48;
+            performance_pause_block(&device_settings_campaign.list[layout].child_widgets, 3, children);
+        }
+        else
+            performance_pause_block(&device_settings_campaign.list[layout].child_widgets, 5, device_settings_campaign.list_children[layout]);
         cloned_list = device_settings_register(native_lists[layout], &device_settings_campaign.list[layout]);
         if (cloned_list == NONE) return FALSE;
         csmemcpy(device_settings_campaign.root_children[layout], device_settings_campaign.root[layout].child_widgets.address,

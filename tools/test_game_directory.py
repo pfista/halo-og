@@ -144,6 +144,23 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(count, 3)
         self.assertEqual([out[i].name for i in range(count)], [b"MatchStock", b"MatchPB", b"MatchStock2"])
 
+    def test_campaign_listing_round_trip(self):
+        out = ctypes.create_string_buffer(1024)
+        for difficulty in range(4):
+            listing = self.listing(gametype="Co-op", map="a30", network_version=0xC001,
+                                   max_players=2, score_limit=difficulty)
+            count, games = self.parse_filtered([listing], 20007, 0xCE27)
+            self.assertEqual(count, 1)
+            self.assertEqual(self.lib.halo_directory_encode(ctypes.byref(games[0]), out, len(out)), 1)
+            encoded = json.loads(out.value)
+            self.assertEqual((encoded["gametype"], encoded["map"], encoded["score_limit"]),
+                             ("Co-op", "a30", difficulty))
+        for field, value in (("max_players", 4), ("has_teams", 1), ("score_limit", 4), ("network_version", 20007)):
+            game = Game.from_buffer_copy(games[0])
+            setattr(game, field, value)
+            self.assertEqual(self.lib.halo_directory_encode(ctypes.byref(game), out, len(out)), 0)
+        self.assertEqual(self.parse_filtered([self.listing(network_version=0xC001)], 20007, 0xCE27)[0], 0)
+
     def test_host_encoding_escaping_bounds_and_lease(self):
         _, games = self.parse([self.listing()])
         game = games[0]; game.name = b'Test "host" \\'
@@ -275,6 +292,9 @@ typedef int boolean;
 #define FALSE 0
 #define NONE -1
 #define HALO_PORT_NETWORK_VERSION 20006
+#define VALID_INDEX(i,n) ((i)>=0 && (i)<(n))
+#define NUMBER_OF_GAME_DIFFICULTY_LEVELS 4
+static int network_coop_level(char const *name) { return !strcmp(name,"a30") ? 1 : NONE; }
 #define NETWORK_PERFORMANCE_ADVERTISED_VERSION 0xCE26
 #define MAXIMUM_NETWORK_ADVERTISED_GAMES 9
 #define NETWORK_GAME_NAME_LENGTH 16
@@ -344,7 +364,11 @@ int main(void) {
     a selected game was only joined on a second press. */
  memcpy(address.abEnet,identity,6); address.ina.S_un.S_addr=0xC0A8041D; memcpy(ad->xnaddr.data,&address,sizeof(address));
  connected=0; assert(!network_game_client_directory_should_post_join(&client)); /* not before the tunnel */
- connected=1; assert(network_game_client_directory_should_post_join(&client));
+ connected=1;
+ strcpy(ad->map.name,"a30"); /* same identity, but the host switched to a campaign */
+ assert(!network_game_client_directory_should_post_join(&client));
+ strcpy(ad->map.name,"downrush");ad->engine_type=2;
+ assert(network_game_client_directory_should_post_join(&client));
  assert(!network_game_client_directory_should_post_join(&client));
  assert(network_game_client_directory_take_join(&client)==ad);
  assert(!network_game_client_directory_take_join(&client));
@@ -407,6 +431,20 @@ int main(void) {
  cached[0].network_version=0x800B; network_game_client_get_directory_games(&client,&count); assert(count==0);
  cached[0].network_version=0xCE26; network_game_client_get_directory_games(&client,&count); assert(count==1);
  strcpy(cached[0].gametype,"Unknown"); network_game_client_get_directory_games(&client,&count); assert(count==0);
+ strcpy(cached[0].map,"a30"); strcpy(cached[0].gametype,HALO_DIRECTORY_COOP_NAME);
+ cached[0].max_players=2;cached[0].score_limit=3;cached[0].player_count=1;cached[0].open=1;
+ cached[0].has_teams=cached[0].in_progress=0;
+ network_game_client_get_directory_games(&client,&count); assert(count==0);
+ cached[0].network_version=HALO_COOP_ADVERTISED_VERSION;
+ network_game_client_get_directory_games(&client,&count);
+ assert(count==1 && !games[0].engine_type && games[0].unknown100==3 && games[0].maximum_player_count==2);
+ cached[0].open=0;network_game_client_get_directory_games(&client,&count);assert(count==0);
+ cached[0].open=1;cached[0].player_count=2;network_game_client_get_directory_games(&client,&count);assert(count==0);
+ cached[0].player_count=1;cached[0].max_players=4;network_game_client_get_directory_games(&client,&count);assert(count==0);
+ cached[0].max_players=2;cached[0].score_limit=4;
+ network_game_client_get_directory_games(&client,&count);assert(count==0);
+ cached[0].score_limit=0;strcpy(cached[0].map,"chillout");
+ network_game_client_get_directory_games(&client,&count);assert(count==0);
  puts("PASS directory System Link display, dedup, order, peer identity, real-ad join, silent host, timeout, cancellation");
 }
 '''

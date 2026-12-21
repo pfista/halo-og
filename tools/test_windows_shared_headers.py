@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHARED_HEADERS = (
     "performance_sound.h", "performance_audio.h", "native_audio.h",
     "native_video.h", "native_input_events.h", "halo_port_capacity.h",
-    "controller_settings.h",
+    "controller_settings.h", "network_coop.h",
     "halo_expanded_cache.h", "halo_expanded_cache_weapons.h", "halo_sha256.h",
 )
 
@@ -58,7 +58,8 @@ def generated_game_include_flags():
     for source in ("source/effects/effects.c", "port/linux/game/device_settings.c",
                    "source/input/input_xbox.c", "source/interface/event_manager.c",
                    "source/interface/ui_widget.c", "source/interface/virtual_keyboard.c",
-                   "port/linux/game/expanded_cache.c"):
+                   "port/linux/game/expanded_cache.c", "source/ai/actors.c",
+                   "port/linux/game/network_actors.c", "port/linux/game/network_coop.c"):
         tokens = shlex.split(writer.compile_flags[source].replace("\\", "/"))
         includes = []
         index = 0
@@ -86,6 +87,11 @@ PROBE = r'''
 #include "halo_expanded_cache_weapons.h"
 #include "halo_sha256.h"
 #include "port_config.h"
+
+/* Game code includes cseries.h before network_coop.h. */
+typedef unsigned char boolean;
+typedef float real;
+#include "network_coop.h"
 
 typedef char windows_pointer_is_32_bits[sizeof(void *) == 4 ? 1 : -1];
 typedef char windows_long_is_32_bits[sizeof(long) == 4 ? 1 : -1];
@@ -120,6 +126,7 @@ void native_bridge_declarations(void)
     halo_controller_deadzone_for_stick(0);
     halo_controller_look_active(0, 0, 0, 0, 0);
     halo_controller_physical_axes(0);
+    network_coop_active();
     config_write_boolean("audio.menu_music", 1);
     sha256_begin(&hash);
     sha256_add(&hash, native_expanded_cache_weapon_names[0], 1);

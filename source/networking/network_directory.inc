@@ -10,6 +10,7 @@ static long directory_game_count;
 static char directory_join_invite[P2P_LINK_SIZE];
 static unsigned long directory_join_started;
 static boolean directory_join_event_posted;
+static boolean directory_join_coop;
 static unsigned long directory_join_event_time;
 /* A host that closed without withdrawing its listing (an app that was quit
    or put in the background) stays in the directory until the listing lapses.
@@ -84,9 +85,16 @@ struct network_advertised_game *network_game_client_get_directory_games(
         unsigned char identity[6], previous_identity[6];
         long output_index = directory_game_count;
         boolean duplicate = FALSE;
-        if ((snapshot[i].network_version != HALO_PORT_NETWORK_VERSION &&
+        int engine = halo_directory_engine(snapshot[i].gametype);
+        boolean coop = engine == HALO_DIRECTORY_COOP;
+        if (coop && (snapshot[i].network_version != HALO_COOP_ADVERTISED_VERSION ||
+            !snapshot[i].open || snapshot[i].player_count != 1 ||
+            snapshot[i].max_players != HALO_COOP_PLAYERS || snapshot[i].has_teams || snapshot[i].in_progress ||
+            !VALID_INDEX(snapshot[i].score_limit, NUMBER_OF_GAME_DIFFICULTY_LEVELS) ||
+            network_coop_level(snapshot[i].map) == NONE)) continue;
+        if ((!coop && snapshot[i].network_version != HALO_PORT_NETWORK_VERSION &&
              snapshot[i].network_version != NETWORK_PERFORMANCE_ADVERTISED_VERSION) ||
-            !halo_directory_engine(snapshot[i].gametype) ||
+            !engine ||
             !p2p_invite_identity(snapshot[i].invite, identity) ||
             directory_host_is_silent(snapshot[i].invite)) continue;
         /* The same host reached over the LAN or a tunnel gets one row. */
@@ -114,7 +122,7 @@ struct network_advertised_game *network_game_client_get_directory_games(
         if (!csstrcmp(snapshot[i].invite, directory_join_invite))
             ustrncpy(game->game_name, L"Connecting...", NETWORK_GAME_NAME_LENGTH - 1);
         csstrncpy(game->map.name, snapshot[i].map, NETWORK_GAME_MAP_NAME_LENGTH - 1);
-        game->engine_type = (short)halo_directory_engine(snapshot[i].gametype);
+        game->engine_type = coop ? 0 : (short)engine;
         game->player_count = (word)snapshot[i].player_count;
         game->maximum_player_count = (short)snapshot[i].max_players;
         game->unknown100 = (short)snapshot[i].score_limit;
@@ -154,6 +162,7 @@ boolean network_game_client_directory_begin_join(struct network_advertised_game 
     if (!game->open) return TRUE;
     csstrncpy(directory_join_invite, directory_metadata[i].invite, sizeof(directory_join_invite) - 1);
     directory_join_invite[sizeof(directory_join_invite) - 1] = 0;
+    directory_join_coop = !game->engine_type;
     directory_join_started = system_milliseconds();
     directory_join_event_posted = FALSE;
     p2p_join_invite(directory_join_invite);
@@ -191,7 +200,11 @@ struct network_advertised_game *network_game_client_directory_join_ready(struct 
     for (i = 0; i < MAXIMUM_NETWORK_ADVERTISED_GAMES; i++) {
         struct network_advertised_game *game = &client->available_games[i];
         if (network_game_client_advertised_game_is_valid(game) &&
-            directory_game_matches_host(game, identity)) return game;
+            directory_game_matches_host(game, identity)) {
+            /* The host can open a different lobby before its listing expires. */
+            boolean campaign = !game->engine_type && network_coop_level(game->map.name) != NONE;
+            if (campaign == directory_join_coop) return game;
+        }
     }
     return NULL;
 }

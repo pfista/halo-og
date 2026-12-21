@@ -19,6 +19,11 @@ without Apple's multicast entitlement ([Apple multiplayer](apple-multiplayer.md#
    networks, such as home Wi-Fi and a phone hotspot. A same-LAN test also checks
    that one host appears only once.
 
+The experimental [Online Co-op](online-coop.md) entry uses the same directory,
+public-game preference and direct connection. The campaign browser shows
+compatible open lobbies waiting for a second player. The ordinary System Link
+list continues to show competitive games.
+
 The server lists games; it does not relay gameplay. Some NATs/firewalls still
 prevent the existing direct connection. A failed connection returns to the list
 after 30 seconds. Private invites and LAN discovery remain available. Compare

@@ -443,6 +443,9 @@ static void widget_instance_render_spinner_list(struct widget_instance *, struct
 static void widget_instance_render_column_list(struct widget_instance *, struct ui_widget_definition *, rectangle2d *, point2d, boolean);
 static void widget_instance_render_recursive(struct widget_instance *, rectangle2d *, point2d, boolean, boolean);
 
+enum { _coop_lobby_update = 32045 };
+static struct { struct ui_widget_definition emblem; rectangle2d emblem_source; } online_coop;
+static void ui_online_coop_lobby_update(struct widget_instance *w) { (void)w; CHECK(0, "unexpected lobby"); }
 #include "under_test.inc"
 
 static void init_def(long idx, short type, short x0, short y0, short x1, short y1) {
@@ -907,7 +910,7 @@ def _extract_server_list_parts(fault=None):
         "\n\n".join(ui_funcs),
         data_enums,
         data_structs,
-        dir_fn + "\n\n" + update_fn,
+        function(data_source, "campaign_server_visible") + "\n\n" + dir_fn + "\n\n" + update_fn,
         event_widget_struct,
     )
 
@@ -983,6 +986,7 @@ struct mock_game_spec {
 
 void mock_set_games(int lan_count, const struct mock_game_spec *lan_specs,
     int dir_count, const struct mock_game_spec *dir_specs);
+extern boolean campaign_browser;
 void run_server_list_menu_update(struct widget_instance *widget);
 void verify_data_tu_layout(size_t off_selected, size_t off_list_items, size_t off_count,
     size_t off_scroll, size_t off_ext_desc, size_t off_item_text, size_t total_size);
@@ -1094,6 +1098,14 @@ static int usnprintf(wchar_t *out, unsigned long count, wchar_t const *fmt, ...)
     return r;
 }
 
+#define VALID_INDEX(i, n) ((i) >= 0 && (i) < (n))
+boolean campaign_browser;
+static boolean ui_online_coop_browsing(void) { return campaign_browser; }
+static short network_coop_level(const char *name) { return !strcmp(name, "a30") ? 1 : NONE; }
+static void campaign_details(struct widget_instance *w, short level, short difficulty, short players) {
+    (void)w; (void)level; (void)difficulty; (void)players;
+    CHECK(campaign_browser && level == 1 && difficulty == 2 && players == 1, "campaign details");
+}
 #include "data_under_test.inc"
 
 void run_server_list_menu_update(struct widget_instance *widget) {
@@ -1411,6 +1423,30 @@ int main(int argc, char **argv)
 
     struct server_list_rig rig = build_rig();
 
+    if (!strcmp(argv[1], "campaign")) {
+        struct mock_game_spec games[5];
+        make_specs(games, 5, 0);
+        for (int i = 1; i < 5; ++i) {
+            games[i].engine_type = 0;
+            games[i].has_teams = FALSE;
+            strcpy(games[i].map, "a30");
+            games[i].score_limit = 2;
+            games[i].player_count = 1;
+        }
+        games[2].open = FALSE;
+        games[3].player_count = 2;
+        mock_set_games(3, games, 2, games + 3);
+        check_visible_state(&rig, 1, 0, 0);
+        campaign_browser = TRUE;
+        run_server_list_menu_update(rig.list);
+        CHECK(rig.list->parameters.list.number_of_items == 2, "only open campaign pairs");
+        assert_server_matches(server_list_item_ptr(rig.list, 0), L"Game_01", 1, 2);
+        assert_server_matches(server_list_item_ptr(rig.list, 1), L"Game_04", 1, 2);
+        campaign_browser = FALSE;
+        check_visible_state(&rig, 1, 0, 0);
+        return 0;
+    }
+
     if (!strcmp(argv[1], "zero-one-nine")) {
         /* 0 servers */
         load_count(0);
@@ -1589,6 +1625,10 @@ class SystemLinkServerListTests(unittest.TestCase):
             )
             self.assertEqual(comp.returncode, 0, comp.stderr)
             return subprocess.run([str(exe), case], capture_output=True, text=True)
+
+    def test_online_coop_filters_lan_and_directory_games(self):
+        res = self._run_case("campaign")
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_zero_one_and_nine_servers_stock_behavior(self):
         res = self._run_case("zero-one-nine")

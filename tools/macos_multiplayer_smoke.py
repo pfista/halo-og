@@ -25,7 +25,7 @@ BUILD = ROOT / "build/macos"
 
 
 def prepare(folder, role, mode, seconds, host_address, client_address, variants, score,
-            map_name="bloodgulch", map_source=None, reference_profile=False, screenshot_every=0):
+            map_name="bloodgulch", map_source=None, reference_profile=False, screenshot_every=0, coop_wipe=False):
     saves = folder / "saves"
     saves.mkdir(parents=True, exist_ok=True)
     if role == "host" and mode == "invite":
@@ -51,6 +51,7 @@ def prepare(folder, role, mode, seconds, host_address, client_address, variants,
 address = "{address}"
 broadcast = "{broadcast}"
 online = {str(mode == "invite").lower()}
+public_games = false
 allow_upnp = false
 join_from_clipboard = false
 
@@ -59,11 +60,12 @@ application_id = ""
 
 [debug]
 hidden_window = true
-network_test = "{'host:' + map_name + ':' + variants if role == 'host' else 'join'}"
-network_test_start = 20.0
+network_test = "{'host:' + map_name + ':' + variants if role == 'host' else 'join:coop' if variants == 'coop' else 'join'}"
+network_test_start = {10 if variants == "coop" else 20}.0
+network_test_team_view = {str(role == "client" and variants == "coop").lower()}
 network_test_score = {score}
 network_test_shoot = 3.0
-network_test_kill = 12.0
+network_test_kill = {12 if variants != "coop" or coop_wipe else 0}.0
 test_input = "bot:{17 if role == 'host' else 42}"
 exit_after = {seconds}.0
 '''
@@ -113,6 +115,7 @@ def main():
     parser.add_argument("--score", type=int, default=0,
                         help="Score to win; use a small score for consecutive matches (0 keeps the default)")
     parser.add_argument("--map", default="bloodgulch", help="Stock or custom cache name (without .map)")
+    parser.add_argument("--coop-wipe", action="store_true", help="Kill both campaign players once and require recovery")
     parser.add_argument("--map-source", type=Path, help="Converted v5 cache; linked into isolated test data")
     parser.add_argument("--reference-profile", action="store_true", help="Original HUD, camera and 30 FPS presentation")
     parser.add_argument("--screenshot-every", type=int, default=0, help="Capture a frame every N simulation ticks")
@@ -131,6 +134,8 @@ def main():
     parser.add_argument("--host-address", help="A configured local IPv4 address, other than 127.0.0.1")
     parser.add_argument("--client-address", help="Another configured local IPv4 address")
     args = parser.parse_args()
+    if args.coop_wipe and args.variants != "coop":
+        parser.error("--coop-wipe requires --variants coop")
     if not re.fullmatch(r"[A-Za-z0-9_ -]{1,31}", args.map) or args.screenshot_every < 0:
         parser.error("Use a safe cache name of at most 31 characters and a nonnegative screenshot interval")
     map_source = args.map_source.resolve(strict=True) if args.map_source else None
@@ -184,7 +189,7 @@ def main():
             environment = prepare(folder, role, args.mode, args.seconds, host_address, client_address,
                                   args.variants, args.score, args.map,
                                   None if args.download_client and role == "client" else map_source,
-                                  args.reference_profile, args.screenshot_every)
+                                  args.reference_profile, args.screenshot_every, args.coop_wipe)
             if args.download_client and role == "client":
                 (folder / "saves/macos-settings.json").write_text(json.dumps({"community_downloads": True}))
             executable, guest = args.executable, args.guest
@@ -230,6 +235,27 @@ def main():
             "no_assertion_or_fault": all(not re.search(r"ASSERTION FAILED|EXCEPTION halt in|guest abort|SIGSEGV|signal 11|signal 10",
                                                         log, re.I) for log in diagnostics.values()),
         }
+        if args.variants == "coop":
+            checks["campaign_on_both"] = all(any("| campaign " in t and "local_count 1 " in t and
+                len(re.findall(r"player [01]: \(", t)) == 2 for t in lines) for lines in ticks.values())
+            # LAN discovery may attach the guest before the host adds a player.
+            # Check ownership, not the order in which the player slots were filled.
+            locals_by_role = {role: set(re.findall(r"\| local ([01]) camera", "\n".join(lines)))
+                              for role, lines in ticks.items()}
+            checks["separate_local_players"] = (all(len(indices) == 1 for indices in locals_by_role.values())
+                                                  and locals_by_role["host"] != locals_by_role["client"])
+            checks["host_full_screen"] = bool(ticks["host"]) and all("windows 1 local_count 1" in t for t in ticks["host"])
+            checks["client_partner_camera"] = any(
+                f"windows 2 local_count 1 view_target {host}" in t for host in locals_by_role["host"] for t in ticks["client"])
+            if args.coop_wipe:
+                resumed = re.search(r"co-op: resumed campaign checkpoint at (\d+)", diagnostics["host"])
+                checks["both_died"] = all(any(len(re.findall(r"player [01]: dead", t)) == 2 for t in lines)
+                                          for lines in ticks.values())
+                checks["host_restored_after_wipe"] = "network test: campaign wipe at" in logs["host"] and bool(resumed)
+                checks["both_recovered"] = bool(resumed) and all(
+                    any(int(re.search(r"tick (\d+)", t)[1]) > int(resumed[1]) + 90 and
+                        len(re.findall(r"player [01]: \(", t)) == 2 for t in lines)
+                    for lines in ticks.values())
         if args.mode == "invite":
             checks["encrypted_peer_connected"] = all("Internet play: connected to" in log for log in logs.values())
         if args.download_client:

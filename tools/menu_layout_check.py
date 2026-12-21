@@ -64,9 +64,17 @@ def pause_tour(players):
 
 
 TOURS = {
+    # Create a private two-player lobby through the campaign pickers.
+    "online-coop": MULTIPLAYER + [
+        ("focus", 1), ("shot", "online-coop"), ("press", "a"), ("expect", "server_list_screen"), ("shot", "find"),
+        ("press", "y"), ("expect", "solo_level_select_screen"), ("press", "right"), ("shot", "halo"),
+        ("press", "a"), ("expect", "difficulty_select_list_screen"), ("press", "down"), ("shot", "heroic"),
+        ("press", "a"), ("expect", "connected_pregame_screen"), ("wait", 2), ("shot", "lobby"),
+        ("press", "x"), ("shot", "partner-view"),
+    ],
     # The game type list's legend and the locked game type's dialog.
     "gametypes": MULTIPLAYER + [
-        ("focus", 3), ("press", "a"), ("expect", "gametype_select_screen"), ("shot", "edit-gametypes"),
+        ("focus", 4), ("press", "a"), ("expect", "gametype_select_screen"), ("shot", "edit-gametypes"),
         ("press", "a"), ("expect", "error_modal"), ("shot", "locked-game-type"),
     ],
     # Settings, and every Game Settings page as the main menu shows it.

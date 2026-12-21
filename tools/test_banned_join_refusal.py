@@ -51,6 +51,7 @@ static boolean network_game_server_kick_pending[MAXIMUM_NETWORK_MACHINE_COUNT];
 static unsigned long network_game_server_client_machine_addresses[MAXIMUM_NETWORK_MACHINE_COUNT];
 static unsigned long network_game_server_client_machine_join_times[MAXIMUM_NETWORK_MACHINE_COUNT];
 static unsigned long banned_address;
+static void network_game_server_forget_datagram_endpoint(long machine) { (void)machine; }
 static char const *banned_hardware_id = "";
 static void network_event(char const *format, ...) { (void)format; }
 static char const *transport_address_to_string(struct transport_address const *address) { (void)address; return ""; }

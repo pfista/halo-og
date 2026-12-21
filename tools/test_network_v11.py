@@ -46,6 +46,9 @@ typedef float real;
 #define MAXIMUM_NETWORK_MACHINE_COUNT 128
 #define MAXIMUM_NUMBER_OF_PLAYERS 128
 #define NUMBER_OF_GAME_DIFFICULTY_LEVELS 4
+#define network_coop_level(map) (!strcmp((map), "a30") ? 1 : NONE)
+#define network_coop_roster_valid(game,complete) (network_coop_level((game)->map.name) != NONE && !(game)->variant.game_engine_index)
+static int network_game_client_joining_coop;
 #define HALO_PORT_MAXIMUM_NETWORK_PLAYERS 128
 #define _error_network_failed_to_join_game 7
 #define match_assert(file,line,condition) assert(condition)
@@ -359,6 +362,16 @@ static void admission(void) {
     assert(network_game_client_game_settings_updated(&client,&game));
     assert(precaches==1 && applied==1 && client.game.local_data.game_objects_loaded==1);
     struct network_game before=client.game;
+    /* A competitive lobby can start with an unset game type. Neither kind
+       of negotiated connection may then switch to the other kind of map. */
+    assert(!game.variant.game_engine_index);
+    strcpy(game.map.name,"a30");
+    assert(!network_game_client_game_settings_updated(&client,&game));
+    game=defaults();
+    network_game_client_joining_coop=TRUE;
+    assert(!network_game_client_game_settings_updated(&client,&game));
+    network_game_client_joining_coop=FALSE;
+    assert(precaches==1 && applied==1 && !memcmp(&before,&client.game,sizeof(before)));
     strcpy(game.map.name,"bloodgulch"); game.player_count=MAXIMUM_NUMBER_OF_PLAYERS+1;
     assert(!network_game_client_game_settings_updated(&client,&game));
     assert(precaches==1 && applied==1 && !dialogs);

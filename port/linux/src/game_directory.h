@@ -1,6 +1,7 @@
 #ifndef HALO_GAME_DIRECTORY_H
 #define HALO_GAME_DIRECTORY_H
 
+#include "../include/halo_coop_protocol.h"
 #include "p2p_invite.h"
 
 /* Shared desktop directory. Fixed-width character buffers and ints keep the
