@@ -77,7 +77,7 @@ static wchar_t performance_pause_text[][64] =
 	L"A little field intelligence.\r\nMark player spawn locations.",
 	L"A voice in your helmet.\r\nLocal volume and cues: Audio.",
 	L"Pro rules are set before play.\r\nHere, change timer and sounds.",
-	L"Team Slayer Pro is locked.\r\nUse another game type to edit.",
+	L"This game type is locked.\r\nUse another game type to edit.",
 	L"Spawn Odds\t< Off >", L"Spawn Odds\t< Allies >",
 	L"Spawn Odds\t< Enemies >", L"Spawn Odds\t< Both >",
 	L"Solo or 2v2 Team Slayer.\r\nSee likely spawns through walls.",
@@ -524,6 +524,13 @@ static void performance_pause_update(struct widget_instance *widget)
 		_performance_option_silent_weapon_ready, _performance_option_self_weapon_ready);
 	preset->disabled = timer->disabled = markers->disabled = audio->disabled = movement->disabled = weapon->disabled = odds->disabled = !editable;
 	apply->parameters.text_box.string_list_index = editable ? 1 : 2;
+	/* Guests and locked games can inspect the host's choices. Return is
+	 * the only enabled row, including when a host becomes a guest. */
+	if (!editable)
+	{
+		apply->parent->focused_child = apply;
+		apply->parent->parameters.list.selected_index = PERFORMANCE_PAUSE_ROWS - 1;
+	}
 	if (footer) footer->parameters.text_box.string_list_index = locked ? _pp_help_locked : editable ? 3 : 4;
 	if (footer && editable)
 		for (focus = widget; focus; focus = focus->focused_child)

@@ -162,7 +162,7 @@ boolean console_process_native_command(char const *command)
 	{
 		if (playlist_profile_variant_is_locked(game_engine_get_variant()))
 		{
-			console_printf(FALSE, "Team Slayer Pro is locked. Choose another game type to change the rules.");
+			console_printf(FALSE, "This game type is locked. Choose another game type to change the rules.");
 			return TRUE;
 		}
 		console_printf(FALSE, "performance options change refused: host and compatible peers required");

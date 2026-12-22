@@ -320,6 +320,7 @@ int main(void) {
  }
  set_calls=0;
  host_flags=2; struct widget_instance *root=open_options(0,0);
+ assert(control(root,_pp_column)->focused_child==control(root,_pp_preset));
  assert(control(root,_pp_preset)->parameters.list.selected_index==3);
  assert(control(root,_pp_markers)->parameters.list.selected_index==1);
  control(root,_pp_preset)->parameters.list.selected_index=1; performance_pause_update(root);
@@ -359,6 +360,8 @@ int main(void) {
  assert(performance_pause_drafts[0].flags==(7|4096|8192) && host_flags==7 && set_calls==2);
  assert(performance_pause_event(control(root,_pp_apply),_performance_pause_apply) && host_flags==(7|4096|8192) && set_calls==3);
  host=FALSE; performance_pause_update(other);
+ assert(control(other,_pp_column)->focused_child==control(other,_pp_apply));
+ assert(control(other,_pp_column)->parameters.list.selected_index==PERFORMANCE_PAUSE_ROWS-1);
  assert(control(other,_pp_preset)->disabled && performance_pause_drafts[1].flags==(7|4096|8192));
  assert(control(other,_pp_movement)->disabled && control(other,_pp_weapon)->disabled);
  assert(!widget_instance_find_by_tag_index_recursive(other,performance_pause_tags[_pp_footer]));
@@ -439,6 +442,9 @@ int main(void) {
  assert(control(root,_pp_preset)->parameters.list.selected_index==3);
  free_widget(root);
  host_flags=PERFORMANCE_PRO_FLAGS; locked=TRUE; root=open_options(0,0);
+ assert(control(root,_pp_column)->focused_child==control(root,_pp_apply));
+ assert(control(root,_pp_column)->parameters.list.selected_index==PERFORMANCE_PAUSE_ROWS-1);
+ assert(control(root,_pp_apply)->parameters.text_box.string_list_index==2);
  assert(control(root,_pp_movement)->disabled && control(root,_pp_weapon)->disabled);
  assert(control(root,_pp_footer)->parameters.text_box.string_list_index==_pp_help_locked);
  unsigned previous_set_calls=set_calls;

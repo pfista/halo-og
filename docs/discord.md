@@ -11,6 +11,55 @@ and invite. Leaving that game removes its party and join secret while keeping
 the Playing activity. Closing Halo OG closes its connection to Discord. An empty
 `discord.application_id` disables the integration.
 
+## Match stats
+
+Match sharing starts off and operates independently of Playing activity.
+On Mac, Windows and Linux, choose **Settings → Game Settings → Multiplayer →
+Link Discord**. On Mac, **Halo OG → Link Discord for Stats** and the helmet
+menu open the same link. You can also use **Match Stats** in Mac Settings.
+From the web, select **Open Halo OG** on the [Link game](https://stats.oghalo.com/#link)
+or [private test](https://stats.oghalo.com/#test) page. If the browser asks,
+allow it to open the game. The game opens the confirmation in your default browser.
+Check the six characters against Multiplayer settings and approve the displayed
+Discord account or sign in. Sharing requires a separate opt-in.
+Select **Return to Halo OG** or switch back yourself. The game picks up
+approval automatically. No code entry is needed. In the main menu, open
+**Settings → Game Settings → Multiplayer** to see the linked Discord
+`@username` and check which account will receive the results.
+
+The desktop launcher accepts exactly `halo-og://stats/link`,
+`halo-og://stats/test` and `halo-og://stats/return`. They start a link or
+bring the game forward. They carry no credentials and cannot disconnect
+or replace an existing session. Only the original game can claim approval.
+
+Choose **Disconnect Stats** to stop sharing. The session ends when you quit
+or after 24 hours, whichever comes first. If your game cannot open a browser,
+visit [Halo OG stats](https://stats.oghalo.com/#link) directly, open the
+console with F2 on Mac or backtick on Windows and Linux and enter
+`stats link CODE` within ten minutes. Keep this one-time code private.
+Type `stats` for status or `stats off` to disconnect. The menu and console
+share one session. The [privacy page](https://stats.oghalo.com/#privacy)
+lets you remove your public profile and revoke outstanding links.
+
+To try a link without sharing results, select **Test the connection privately**
+on the page the game opened. For up to one hour, the site validates reports
+and discards them without recording a profile or match. Choose **End Private
+Test** and link again to start sharing.
+
+Each participating machine links local player one. At the end of a network
+game, it sends the map, rules, round identifiers and numeric scoreboard over
+HTTPS. No player names, invites or hardware IDs come from the game. Only
+linked players appear by username. Other split-screen seats contribute to
+the team score. Sharing requires online play and a linked host with public
+games enabled. A client can send a comparison report even if the host has
+sharing off. The site discards unmatched client reports.
+
+Choose a [Pro game type with a blue check](performance-options.md) and play
+to the target. Weekly standings require matching results from the host
+and an opponent on another machine. The site records other shared games in
+history. Team Slayer Pro with two players per team has its own doubles board.
+The week begins Monday at 00:00 UTC.
+
 ## Developer application
 
 Discord gets the game title from the application's registered name. Setting
@@ -43,7 +92,7 @@ application's launch handlers separate.
 Run the production presence fixtures without Discord or game data:
 
 ```sh
-python3 -m unittest tools.test_discord_presence
+python3 -m unittest tools.test_discord_presence tools.test_match_stats tools.test_performance_cards
 ```
 
 After a Mac build, run the real game against a private mock Discord socket:

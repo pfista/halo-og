@@ -72,6 +72,8 @@ struct game_variant *build_game_variant_team_slayer(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 struct game_variant *build_game_variant_team_slayer_pro(
 	struct game_variant *variant);
+struct game_variant *build_game_variant_verified(
+	struct game_variant *variant, short profile_index);
 #endif
 
 #endif // __GAME_ENGINE_PLAYLIST_H

@@ -34,10 +34,22 @@ enum { UNICODE_STRING_LIST_TAG='ustr', _ui_widget_type_text_box=1,_ui_widget_typ
 #define __GAME_ENGINE_H
 #include "game/performance_variant.h"
 #include "game/weapon_sets.h"
+#include "game/starting_equipment.h"
+#include "game/teammate_view_variant.h"
+#define csmemcmp memcmp
+#define csmemset memset
+#define SET_FLAG(v,n,b) ((v) = ((v)&~(1u<<(n))) | ((!!(b))<<(n)))
+enum { _game_variant_is_system_default_bit=0, TICKS_PER_SECOND=30,
+       _game_variant_draw_object_in_motion_sensor_bit=0, _game_variant_allow_friendly_navpoints_bit,
+       _game_variant_infinite_grenades_bit, _game_variant_no_shields_bit, _game_variant_always_invisible_bit,
+       _game_variant_generic_starting_equipment_bit };
+enum { _radar_none, _radar_motion_tracker, _radar_nav_point, _game_engine_vehicles_warthog,
+       _game_engine_vehicles_none, _game_engine_weapons_normal };
+#include "game/game_variant_options.h"
 /* PLAYLIST DECLARATION */
 /* PROFILE CONSTANTS */
 struct widget_instance { long definition_tag_index; struct widget_instance *child,*next,*focused_child;
-    boolean visible; union { struct { wchar_t *text; } text_box; struct { void *list_items; long number_of_items; } list; } parameters;
+    boolean visible,show_competitive_badge; union { struct { wchar_t *text; } text_box; struct { void *list_items; long number_of_items; } list; } parameters;
     struct { short current_frame_index; } animation; };
 struct ui_widget_definition { short type; long child_count; };
 static struct ui_widget_definition definitions[16];
@@ -119,6 +131,52 @@ static void check_cards(void) {
     mutliplayer_settings_select_list_update_displayed_items(&list);
     assert(equal(labels[1].parameters.text_box.text,descriptions[10]));
 }
+static void verified(void) {
+    int engines[]={2,2,1,4,3}, limits[]={50,25,3,5,5};
+    struct game_variant v;
+    struct game_variant_options options;
+    struct playlist_profile *p=&cached_variant_profile[1].profile;
+    for(int i=0;i<5;i++) {
+        int id=26+i;
+        assert(build_game_variant_verified(&v,id)==&v && playlist_profile_variant_is_locked(&v));
+        assert(v.game_engine_index==engines[i] && v.universal_variant.teams==(i!=1));
+        assert(v.universal_variant.score_to_win==limits[i] && performance_variant_get_flags(&v)==PERFORMANCE_PRO_FLAGS);
+        assert(v.universal_variant.respawn_time==(i<2 ? 5 : 10)*TICKS_PER_SECOND);
+        assert(v.universal_variant.suicide_penalty==(i<2 ? 5 : 10)*TICKS_PER_SECOND);
+        assert(!TEST_FLAG(v.universal_variant.flags,_game_variant_draw_object_in_motion_sensor_bit));
+        if(i<2) assert(v.game_engine_variant.slayer.no_death_bonus && v.game_engine_variant.slayer.no_kill_penalty);
+        if(i==2) assert(v.game_engine_variant.ctf.flag_at_home_to_score);
+        if(i==3) assert(v.game_engine_variant.king.moving_hill);
+        if(i==4) assert(v.game_engine_variant.oddball.ball_spawn_count==1);
+        assert(starting_equipment_get(&v)==_starting_equipment_generic && !teammate_view_variant_enabled(&v));
+        memcpy(p,&v,sizeof(*p));
+        mutliplayer_settings_select_list_update_displayed_items(&list);
+        assert(locks[1].visible && equal(names[1].parameters.text_box.text,verified_profiles[i].title));
+        assert(icons[1].show_competitive_badge && !icons[0].show_competitive_badge);
+        assert(equal(labels[1].parameters.text_box.text,verified_profiles[i].description));
+        assert(ustrlen(verified_profiles[i].wire_name)<=11);
+        game_variant_options_default(&v,&options);
+        assert(game_engine_verified_profile(&v,&options)==id);
+        options.friendly_fire=1;
+        assert(!game_engine_verified_profile(&v,&options));
+        options.friendly_fire=0;
+        v.universal_variant.health=2.0f;
+        assert(!game_engine_verified_profile(&v,&options));
+        v.universal_variant.health=1.0f;
+        v.flags&=~1u;
+        assert(!playlist_profile_variant_is_locked(&v) && !game_engine_verified_profile(&v,&options));
+        v.flags|=1;
+        v.game_engine_variant.slayer.no_death_bonus^=1;
+        assert(!game_engine_verified_profile(&v,&options));
+    }
+    assert(!build_game_variant_verified(&v,25) && !build_game_variant_verified(&v,31));
+    p->flags=1;
+    mutliplayer_settings_select_list_update_displayed_items(&list);
+    assert(locks[1].visible && !icons[1].show_competitive_badge);
+    p->flags=0;
+    mutliplayer_settings_select_list_update_displayed_items(&list);
+    assert(!locks[1].visible && !icons[1].show_competitive_badge);
+}
 static void bounds(void) {
     struct { wchar_t text[256]; unsigned sentinel; } buffer;
     struct playlist_profile *p=&cached_variant_profile[0].profile;
@@ -139,7 +197,7 @@ static void bounds(void) {
     playlist_profile_append_performance_status(buffer.text,NULL);
 }
 int main(void) {
-    setup(); check_cards(); bounds();
+    setup(); check_cards(); bounds(); verified();
     for(int i=0;i<3;i++) { free(names[i].parameters.text_box.text); free(labels[i].parameters.text_box.text); }
     puts("performance card tests passed"); return 0;
 }
@@ -149,6 +207,7 @@ int main(void) {
 class PerformanceCardTests(unittest.TestCase):
     def test_production_card_callback(self):
         engine = (ROOT / "source/game/game_engine.h").read_text()
+        builders = (ROOT / "source/game/game_engine.c").read_text()
         source = (ROOT / "source/interface/ui_widget_game_data_input_functions.c").read_text()
         declarations = "\n".join(c_block(engine, signature) + ";" for signature in (
             "struct universal_variant\n", "struct ctf_variant\n", "struct slayer_variant\n",
@@ -157,13 +216,20 @@ class PerformanceCardTests(unittest.TestCase):
         playlist = (ROOT / "source/saved games/playlist_profile.c").read_text()
         profile_header = (ROOT / "source/saved games/playlist_profile.h").read_text()
         event_header = (ROOT / "source/interface/ui_widget_event_handler_functions.h").read_text()
-        functions = c_block(playlist, "wchar_t *playlist_profile_default_description(") + "\n"
+        functions = playlist[playlist.index("static struct\n{\n\twchar_t *name, *wire_name"):
+                             playlist.index("#endif\n\nwchar_t *playlist_profile_default_display_name")]
+        functions += c_block(playlist, "wchar_t *playlist_profile_default_description(") + "\n"
+        functions += c_block(playlist, "boolean playlist_profile_variant_is_locked(") + "\n"
+        for name in ("team_slayer", "team_king", "team_oddball", "ctf_pro", "verified"):
+            functions += c_block(builders, "struct game_variant *build_game_variant_" + name + "(") + "\n"
+        functions += c_block(builders, "static short game_engine_verified_profile(") + "\n"
         functions += "\n".join(c_block(source, signature) for signature in (
             "static void playlist_profile_append_performance_status(\n",
             "static void mutliplayer_settings_select_list_update_displayed_items(\n\tstruct widget_instance *list_widget)\n{"))
         fixture = PREFIX.replace("/* VARIANT DECLARATIONS */", declarations)
         fixture = fixture.replace("/* PLAYLIST DECLARATION */", c_block(source, "struct playlist_profile\n") + ";")
         constants = c_block(profile_header, "enum { PLAYLIST_PROFILE_TEAM_SLAYER_PRO") + ";\n"
+        constants += c_block(profile_header, "static inline boolean playlist_profile_is_verified_index(") + "\n"
         constants += c_block(event_header, "enum { UI_WIDGET_GAME_TYPE_CREATE") + ";\n"
         fixture = fixture.replace("/* PROFILE CONSTANTS */", constants)
         fixture = fixture.replace("/* PRODUCTION FUNCTIONS */", functions) + HARNESS

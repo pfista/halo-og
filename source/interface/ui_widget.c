@@ -664,6 +664,9 @@ struct widget_instance;
 #include "networking/network_server_manager.h"
 #include "network_coop.h" /* port: port/linux/game/network_coop.c */
 #include "rasterizer/rasterizer.h"
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "rasterizer/xbox/rasterizer_xbox_hardware_bitmaps.h"
+#endif
 #include "saved games/player_profile.h"
 #include "saved games/playlist_profile.h"
 #include "saved games/saved_game_files.h"
@@ -1256,7 +1259,7 @@ struct widget_instance
 	boolean delete_recursion_lock;
 	boolean widget_is_error_dialog;
 	boolean close_if_local_player_controller_present;
-	byte pad17;
+	boolean show_competitive_badge; /* native game-type icon, formerly padding */
 	long creation_time;
 	unsigned long milliseconds_to_auto_close;
 	unsigned long auto_close_fade_time;
@@ -1880,6 +1883,50 @@ void draw_bitmap_in_rect(
 }
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+/* One small, reusable UI texture. Keep the authored lock at the other corner
+ * and leave the map's bitmap sequence (including the retail variants) alone. */
+static struct bitmap_data *competitive_badge;
+
+static void draw_competitive_badge(rectangle2d const *icon, rectangle2d *clip, pixel32 color)
+{
+	enum { badge_size = 64, _bitmap_format_a8r8g8b8 = 11 };
+	rectangle2d bounds, source;
+	if (!competitive_badge)
+	{
+		short x, y;
+		struct bitmap_data *badge = bitmap_2d_new(badge_size, badge_size, 0, _bitmap_format_a8r8g8b8);
+		if (!badge || !badge->base_address || !rasterizer_bitmap_new(badge))
+		{
+			bitmap_delete(badge);
+			return;
+		}
+		for (y = 0; y < badge_size; ++y)
+			for (x = 0; x < badge_size; ++x)
+			{
+				real dx = x - 31.5f, dy = y - 31.5f;
+				real edge = 28.5f + 1.6f * cos(12.0f * atan2(dy, dx)) - sqrt(dx*dx + dy*dy);
+				/* Distances to the two round-ended strokes, joined at (-5, 10). */
+				real u = PIN((-dx - dy + 5.0f) * 0.5f, 0.0f, 10.0f);
+				real v = PIN((dx - dy + 15.0f) * 0.5f, 0.0f, 20.0f);
+				real ax = dx + 5 + u, ay = dy - 10 + u;
+				real bx = dx + 5 - v, by = dy - 10 + v;
+				real ink = PIN(4.2f - sqrt(MIN(ax*ax + ay*ay, bx*bx + by*by)), 0.0f, 1.0f);
+				unsigned a = (unsigned)(255 * PIN(edge + 0.5f, 0.0f, 1.0f));
+				unsigned r = 28 + (unsigned)(227 * ink), g = 143 + (unsigned)(112 * ink);
+				((pixel32 *)badge->base_address)[y * badge_size + x] = (a << 24) | (r << 16) | (g << 8) | 255;
+			}
+		rasterizer_bitmap_changed(badge);
+		competitive_badge = badge;
+	}
+	bounds.x1 = icon->x1 - 2;
+	bounds.y1 = icon->y1 - 2;
+	bounds.x0 = bounds.x1 - 20;
+	bounds.y0 = bounds.y1 - 20;
+	source.x0 = source.y0 = 0;
+	source.x1 = source.y1 = badge_size;
+	draw_bitmap_region_in_rect(competitive_badge, &bounds, &source, clip, color, NULL, TRUE, &source);
+}
+
 static void native_pause_frame_render(struct ui_widget_definition const *definition,
 	rectangle2d *clip, point2d origin, real alpha)
 {
@@ -2295,6 +2342,10 @@ void ui_widgets_dispose(
 	void)
 {
 	ui_widgets_close_all();
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	bitmap_delete(competitive_badge);
+	competitive_badge = NULL;
+#endif
 	if (widget_memory_pool->base_address)
 		pool_free(widget_memory_pool->base_address);
 	widget_memory_pool->base_address = NULL;
@@ -4690,7 +4741,7 @@ void display_error(
 					stock messages, this one is broken into lines that stay
 					inside (tools/menu_layout_check.py checks it). */
 					static wchar_t locked_text[] =
-						L"Team Slayer Pro\r\nis a locked game type.\r\nChoose another to edit.";
+						L"This game type\r\nis locked.\r\nChoose another to edit.";
 					static struct string_list_entry locked_entry;
 					static struct string_list locked_strings;
 					static struct ui_widget_definition locked_definition;
@@ -6448,6 +6499,10 @@ static void widget_instance_render_recursive(
 			color,
 			&multitexture_params,
 			FALSE);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (widget->show_competitive_badge)
+			draw_competitive_badge(&bounds, clip, color);
+#endif
 		if (use_nifty_plasma_fx)
 		{
 			ui_plasma_effect_color.alpha = 0.0f;

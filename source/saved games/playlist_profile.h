@@ -14,7 +14,19 @@ header included in hcex build.
 
 /* ---------- constants */
 
-enum { PLAYLIST_PROFILE_TEAM_SLAYER_PRO = 26 };
+/* Stable saved/wire IDs. The original Xbox profiles occupy 0 through 25. */
+enum { PLAYLIST_PROFILE_TEAM_SLAYER_PRO = 26,
+	PLAYLIST_PROFILE_FFA_PRO,
+	PLAYLIST_PROFILE_CTF_PRO,
+	PLAYLIST_PROFILE_KING_PRO,
+	PLAYLIST_PROFILE_ODDBALL_PRO,
+	PLAYLIST_PROFILE_VERIFIED_END
+};
+
+static inline boolean playlist_profile_is_verified_index(long index)
+{
+	return index >= PLAYLIST_PROFILE_TEAM_SLAYER_PRO && index < PLAYLIST_PROFILE_VERIFIED_END;
+}
 
 /* ---------- macros */
 
@@ -51,6 +63,9 @@ wchar_t *playlist_profile_default_display_name(
 	short default_profile_index);
 wchar_t *playlist_profile_default_description(
 	short default_profile_index);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+wchar_t const *playlist_profile_verified_title(short index);
+#endif
 boolean playlist_profile_variant_is_locked(
 	struct game_variant const *variant);
 void playlist_profiles_enumerate_available_to_local_player_index(

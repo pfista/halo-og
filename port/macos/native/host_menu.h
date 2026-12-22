@@ -8,6 +8,8 @@ void host_menu_finish_game(int exit_code);
 void host_menu_window_changed(void);
 void host_menu_style_window(void *window);
 int host_menu_set_fullscreen(int enabled);
+int host_menu_open_stats_url(const char *text);
+int host_halo_stats_menu(int state, const char *detail, const char *url);
 /* SDL operations stay on its real main thread. */
 int host_sdl_is_fullscreen(void);
 int host_sdl_set_fullscreen(int enabled);

@@ -269,6 +269,8 @@ void host_sdl_release_mouse(void) {
 }
 void host_sdl_show_game(void) {
     if (metal_window) {
+        if (SDL_GetWindowFlags(metal_window) & SDL_WINDOW_MINIMIZED)
+            SDL_RestoreWindow(metal_window);
         SDL_RaiseWindow(metal_window);
         host_sdl_release_mouse();
     }
@@ -481,6 +483,12 @@ int host_sdl_poll_event(void *event) {
     /* Cocoa sends opened URLs as drop-file events. Consume the native
        string here; the guest's 32-bit SDL event cannot hold that pointer. */
     if (host_event.type == SDL_EVENT_DROP_FILE || host_event.type == SDL_EVENT_DROP_TEXT) {
+#ifndef HALO_IOS
+        if (host_menu_open_stats_url(host_event.drop.data)) {
+            memset(event, 0, sizeof(host_event));
+            return 1;
+        }
+#endif
         if (host_is_discord_launch_url(host_event.drop.data))
             host_logf(HOST_LOG_INFO, "Internet play: Discord launch received; waiting for its invite");
         else if (host_invite_received(host_event.drop.data))

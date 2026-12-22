@@ -3,6 +3,7 @@
 #import "HaloPreferences.h"
 #import "HaloMapDownloads.h"
 #import "HaloReleaseUpdates.h"
+#include "../../linux/src/match_stats.h"
 #include "../../linux/include/halo_og_version.h"
 #include "../../linux/include/halo_contributors.h"
 #include "../../linux/include/halo_original_credits.h"
@@ -24,6 +25,11 @@
 @property(nonatomic, strong) NSButton *downloadUpdateButton;
 @property(nonatomic, strong) NSButton *communityDownloadsButton;
 @property(nonatomic, strong) NSTextField *downloadsLabel;
+@property(nonatomic, strong) NSTextField *statsLabel;
+@property(nonatomic, strong) NSButton *statsButton;
+@property(nonatomic) int statsState;
+@property(nonatomic, copy) NSString *statsDetail;
+@property(nonatomic) BOOL statsRequested;
 @property(nonatomic, strong) HaloMapDownloads *mapDownloads;
 @property(nonatomic, strong) SPUStandardUpdaterController *updater;
 @property(nonatomic, strong) HaloReleaseUpdates *releaseUpdates;
@@ -38,6 +44,7 @@
 @property(nonatomic, copy) NSString *launchDataPath;
 - (void)refreshSettings;
 - (void)refreshFullscreen;
+- (void)refreshStats;
 - (BOOL)chooseFolder;
 - (BOOL)chooseImage;
 - (void)showSettings:(id)sender;
@@ -236,6 +243,7 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     item(statusMenu, @"Show Game", @selector(showGame:), @"");
     item(statusMenu, @"Enter Full Screen", @selector(toggleFullscreen:), @"");
     item(statusMenu, @"Settings…", @selector(showSettings:), @",");
+    item(statusMenu, @"Link Discord for Stats…", @selector(toggleStats:), @"");
     [statusMenu addItem:NSMenuItem.separatorItem];
     item(statusMenu, @"Choose Disc Image…", @selector(selectImage:), @"");
     item(statusMenu, @"Choose Maps Folder…", @selector(selectFolder:), @"");
@@ -250,8 +258,10 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     NSMenu *main = [[NSMenu alloc] initWithTitle:@"Main"];
     NSMenuItem *app = [[NSMenuItem alloc] initWithTitle:@"Halo OG" action:nil keyEquivalent:@""];
     NSMenu *appMenu = [[NSMenu alloc] initWithTitle:@"Halo OG"];
+    appMenu.delegate = self;
     item(appMenu, @"About Halo OG", @selector(about:), @"");
     item(appMenu, @"Settings…", @selector(showSettings:), @",");
+    item(appMenu, @"Link Discord for Stats…", @selector(toggleStats:), @"");
     item(appMenu, @"Check for Updates…", @selector(checkUpdates:), @"");
     [appMenu addItem:NSMenuItem.separatorItem];
     NSMenuItem *appQuit = item(appMenu, @"Quit Halo OG", @selector(terminate:), @"q");
@@ -269,8 +279,44 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     NSApp.mainMenu = main;
 }
 - (void)menuWillOpen:(NSMenu *)sender { (void)sender; host_sdl_release_mouse(); }
+- (NSString *)statsActionTitle {
+    if (self.statsState == STATS_WAITING) return @"Cancel Discord Link";
+    if (self.statsState == STATS_TEST || self.statsState == STATS_PASSED) return @"End Private Test";
+    if (self.statsState == STATS_LINKED) return @"Disconnect Stats";
+    return @"Link Discord for Stats…";
+}
+- (void)refreshStats {
+    NSString *summary;
+    switch (self.statsState) {
+        case STATS_WAITING:
+            summary = self.statsDetail.length ? [@"Check the browser for " stringByAppendingString:self.statsDetail] : @"Opening your browser…";
+            break;
+        case STATS_LINKED:
+            summary = self.statsDetail.length ? [@"Linked as @" stringByAppendingString:self.statsDetail] : @"Player one is sharing match stats.";
+            break;
+        case STATS_TEST:
+            summary = self.statsDetail.length ? [@"Private test · @" stringByAppendingString:self.statsDetail] : @"Private test linked. Nothing is shared.";
+            break;
+        case STATS_PASSED:
+            summary = self.statsDetail.length ? [@"Test passed · @" stringByAppendingString:self.statsDetail] : @"Test passed. Match discarded.";
+            break;
+        case STATS_FAILED: summary = @"Link failed or expired. Try again."; break;
+        case STATS_OFFLINE: summary = @"Enable online play to link Discord."; break;
+        default: summary = @"Share player one’s results on oghalo.com.";
+    }
+    self.statsLabel.stringValue = summary;
+    self.statsButton.title = self.statsActionTitle;
+    self.statsButton.enabled = self.gameRunning && !self.statsRequested;
+}
+- (void)toggleStats:(id)sender {
+    if (!self.gameRunning || self.statsRequested) return;
+    [self showSettings:sender];
+    self.statsRequested = YES;
+    self.statsButton.enabled = NO;
+}
 - (void)menuNeedsUpdate:(NSMenu *)sender {
     for (NSMenuItem *entry in sender.itemArray) {
+        if (entry.action == @selector(toggleStats:)) entry.title = self.statsActionTitle;
         if (entry.action == @selector(toggleFullscreen:))
             entry.title = host_sdl_is_fullscreen() ? @"Exit Full Screen" : @"Enter Full Screen";
         if (entry.action == @selector(checkUpdates:))
@@ -282,6 +328,7 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
 - (BOOL)validateMenuItem:(NSMenuItem *)entry {
     if (self.importing) return NO;
     if (entry.action == @selector(showGame:)) return self.gameRunning;
+    if (entry.action == @selector(toggleStats:)) return self.gameRunning && !self.statsRequested;
     if (entry.action == @selector(toggleFullscreen:)) return self.gameRunning;
     if (entry.action == @selector(checkUpdates:)) return self.updater
         ? self.updater.updater.canCheckForUpdates && !self.pendingInstall : !self.releaseUpdates.checking;
@@ -363,7 +410,7 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     else [NSApp terminate:self];
 }
 - (void)buildSettings {
-    self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 540)
+    self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 520, 602)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     self.settingsWindow.title = @"Halo OG Settings";
     self.settingsWindow.releasedWhenClosed = NO;
@@ -412,12 +459,17 @@ static void migrationProgress(void *context, const char *file, unsigned long lon
     button(content, @"Cancel Downloads", @selector(cancelMaps:), NSMakeRect(190, 108, 151, 32));
     button(content, @"Open Library", @selector(openMapLibrary:), NSMakeRect(347, 108, 149, 32));
     for (NSView *view in content.subviews) {
-        NSRect frame = view.frame; frame.origin.y += 40; view.frame = frame;
+        NSRect frame = view.frame; frame.origin.y += 102; view.frame = frame;
     }
+    label(content, @"Match Stats", NSMakeRect(24, 87, 260, 22), NO).font = [NSFont boldSystemFontOfSize:13];
+    self.statsLabel = label(content, @"", NSMakeRect(24, 54, 472, 22), YES);
+    self.statsLabel.font = [NSFont systemFontOfSize:12];
+    self.statsButton = button(content, @"Link Discord for Stats…", @selector(toggleStats:), NSMakeRect(296, 79, 200, 32));
     done.frame = NSMakeRect(401, 14, 95, 32);
     button(content, @"About Halo OG…", @selector(about:), NSMakeRect(20, 14, 185, 32));
 }
 - (void)refreshSettings {
+    [self refreshStats];
     self.dataLabel.stringValue = self.preferences.dataPath ?: self.launchDataPath ?: @"No maps selected";
     self.dataLabel.toolTip = self.dataLabel.stringValue;
     self.sourceLabel.stringValue = self.preferences.isoPath ? [@"Disc image: " stringByAppendingString:self.preferences.isoPath] : @"Using an extracted maps folder";
@@ -847,7 +899,41 @@ int host_menu_prepare(const char *support, const char *fallback, char *data, siz
         return [valid.path getCString:data maxLength:capacity encoding:NSUTF8StringEncoding] ? 1 : 0;
     }
 }
-void host_menu_begin_game(void) { menu.gameRunning = YES; [menu refreshFullscreen]; }
+void host_menu_begin_game(void) { menu.gameRunning = YES; [menu refreshFullscreen]; [menu refreshStats]; }
+/* A cold launch can deliver the URL before the menu or guest exists.
+   Both URL delivery and the game loop run on the main thread. */
+static int statsLaunch;
+int host_menu_open_stats_url(const char *text) {
+    int action = stats_url_action(text);
+    if (!action) return 0;
+    if (!statsLaunch || statsLaunch == STATS_ACTION_RETURN) statsLaunch = action;
+    return 1;
+}
+/* The guest owns the session. Only the visible comparison or username
+   and the public browser URL cross into Cocoa. */
+int host_halo_stats_menu(int state, const char *detail, const char *url) {
+    if (menu && (menu.statsState != state || strcmp(menu.statsDetail.UTF8String ?: "", detail))) {
+        menu.statsState = state;
+        menu.statsDetail = @(detail);
+        [menu refreshStats];
+    }
+    if (menu.statsRequested) {
+        menu.statsRequested = NO;
+        statsLaunch = 0;
+        [menu refreshStats];
+        return STATS_ACTION_TOGGLE;
+    }
+    int action = statsLaunch;
+    statsLaunch = 0;
+    if (action) host_sdl_show_game();
+    if (url[0]) {
+        NSString *link = @(url);
+        if ((![link hasPrefix:@"https://stats.oghalo.com/#link/"] &&
+             ![link hasPrefix:@"https://stats.oghalo.com/#test/"]) ||
+            ![NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:link]]) return -1;
+    }
+    return action;
+}
 void host_menu_window_changed(void) { [menu refreshFullscreen]; }
 void host_menu_finish_game(int exit_code) {
     @autoreleasepool {

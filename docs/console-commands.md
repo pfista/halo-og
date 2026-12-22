@@ -18,6 +18,7 @@ An installed build from another revision may have a smaller command set.
 - [Opening and using the console](#opening-and-using-the-console)
 - [Syntax and parameter types](#syntax-and-parameter-types)
 - [Everyday commands](#everyday-commands)
+- [Desktop match stats](#desktop-match-stats)
 - [Native PB controls](#native-pb-controls)
 - [Map, campaign and practice examples](#map-campaign-and-practice-examples)
 - [Objects, players and cameras](#objects-players-and-cameras)
@@ -140,6 +141,18 @@ simulates network delay for testing.
 using it. It is not a general volume slider. Use the game's Audio settings for
 master, music, effects, dialogue and timer volumes.
 
+## Desktop match stats
+
+Start from **Settings → Game Settings → Multiplayer → Link Discord** to
+link automatically in the browser. The local keyboard console controls the
+same [stats session](discord.md#match-stats) and bypasses command history.
+
+| Command | Meaning |
+| --- | --- |
+| `stats` | Check sharing status and the latest upload |
+| `stats link CODE` | Enter the one-time code from the stats site to link local player one |
+| `stats off` | Stop sharing and clear this session from memory |
+
 ## Native PB controls
 
 These controls operate independently of HaloScript. Type exactly the following
@@ -164,8 +177,8 @@ raw lowercase forms; `(pb ...)` is not supported.
 
 Inspection works for joining players. Changes require an existing **multiplayer
 host** and compatible joined peers, so they may be refused in a solo campaign.
-The timer recordings are included on every platform. **Team Slayer Pro** is locked; choose another gametype to
-change its options. A refusal leaves the settings unchanged.
+The timer recordings are included on every platform. Game types with a blue check
+are locked. Choose an editable game type to change its options.
 
 The numeric interface is an advanced alternative. Add the values for options
 you want enabled; omitted bits are cleared:

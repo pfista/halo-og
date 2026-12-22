@@ -591,6 +591,11 @@ symbols in this file:
 #include "game/starting_equipment.h"
 #include "game/fiesta_weapon_pool.h"
 #include "game/teammate_view_variant.h"
+#include "../../port/linux/src/match_stats.h"
+#ifdef HALO_DESKTOP_STATS
+#include "networking/network_game_manager.h"
+#include "game/performance_variant.h"
+#endif
 #include "render/teammate_view.h"
 #include "saved games/playlist_profile.h"
 #endif
@@ -3744,6 +3749,70 @@ static void game_engine_update_teleporter(
 	return;
 }
 
+#ifdef HALO_DESKTOP_STATS
+static short game_engine_verified_profile(struct game_variant const *variant,
+	struct game_variant_options const *options)
+{
+	struct game_variant expected;
+	struct game_variant_options defaults;
+	short index = variant->flags >> 8;
+	if (!playlist_profile_variant_is_locked(variant) || !build_game_variant_verified(&expected, index))
+		return 0;
+	game_variant_options_default(&expected, &defaults);
+	/* Names are cosmetic. Require the built-in marker, complete rules (including
+	 * the performance extension) and the Xbox network options on each peer. */
+	if (variant->flags != expected.flags || variant->game_engine_index != expected.game_engine_index ||
+		csmemcmp(&variant->universal_variant, &expected.universal_variant, sizeof(expected.universal_variant)) ||
+		csmemcmp(&variant->game_engine_variant, &expected.game_engine_variant, sizeof(expected.game_engine_variant)) ||
+		csmemcmp(options, &defaults, sizeof(defaults)))
+		return 0;
+	return index;
+}
+
+static void game_engine_share_result(void)
+{
+	struct stats_report report = {0};
+	struct data_iterator iterator;
+	struct player_datum *player;
+	struct network_game *game = network_game_get_game();
+	if (!game || !game_engine->get_player_score || !match_stats_linked() ||
+		(game_connection() != _game_connection_network_server && !network_game_distributed_client()) ||
+		global_variant.game_engine_index < game_engine_ctf || global_variant.game_engine_index > game_engine_race)
+		return;
+
+	report.host = game_connection() == _game_connection_network_server;
+	report.seed = game->random_seed;
+	report.round = game->number_of_games_played;
+	report.mode = global_variant.game_engine_index;
+	report.teams = global_variant.universal_variant.teams;
+	report.flags = performance_variant_get_flags(&global_variant);
+	report.preset = game_engine_verified_profile(&global_variant, &game->variant_options);
+	report.limit = global_variant.universal_variant.score_to_win;
+	report.seconds = game_time_get() / TICKS_PER_SECOND - 5;
+	csstrncpy(report.map, game->map.name, sizeof(report.map) - 1);
+	report.local_slot = NONE;
+	data_iterator_new(&iterator, player_data);
+	while ((player = (struct player_datum *)data_iterator_next(&iterator)) != NULL)
+	{
+		struct stats_line *row;
+		if (report.count >= STATS_MAX_PLAYERS || player->team_index == NONE) return;
+		row = &report.players[report.count++];
+		row->slot = DATUM_INDEX_TO_ABSOLUTE_INDEX(iterator.datum_index);
+		row->machine = player->network_player_data.machine_index;
+		row->team = player->team_index;
+		row->score = game_engine->get_player_score(iterator.datum_index, _get_score_individual);
+		row->team_score = game_engine->get_player_score(iterator.datum_index, _get_score_team);
+		row->kills = player->statistics.kills[0];
+		row->assists = player->statistics.assists[0];
+		row->deaths = player->statistics.deaths;
+		if (player->local_player_index == 0 && !player->quit_out_of_game)
+			report.local_slot = row->slot;
+	}
+	if (report.local_slot != NONE && report.count >= 2)
+		match_stats_submit(&report);
+}
+#endif
+
 void game_engine_update(
 	void)
 {
@@ -3789,6 +3858,12 @@ void game_engine_update(
 			break;
 
 		case game_engine_mode_postgame_delay:
+#ifdef HALO_DESKTOP_STATS
+			/* One snapshot after the final statistics refresh, before teardown. */
+			if (game_engine_globals.postgame_timer > 2.0f &&
+				game_engine_globals.postgame_timer - 1.0f / TICKS_PER_SECOND <= 2.0f)
+				game_engine_share_result();
+#endif
 			if (game_engine_globals.postgame_timer <= 2.0f &&
 				!TEST_FLAG(game_engine_globals.flags, _game_engine_game_over_sound_disabled_bit))
 			{
@@ -5004,29 +5079,56 @@ struct game_variant *build_game_variant_team_slayer(
 struct game_variant *build_game_variant_team_slayer_pro(
 	struct game_variant *variant)
 {
-	build_game_variant_team_slayer(variant);
-	variant->flags = 1 | (PLAYLIST_PROFILE_TEAM_SLAYER_PRO << 8);
-	variant->game_engine_variant.slayer.no_death_bonus = TRUE;
-	variant->game_engine_variant.slayer.no_kill_penalty = TRUE;
-	variant->game_engine_variant.slayer.kill_in_order = FALSE;
-	variant->universal_variant.score_to_win = 50;
-	variant->universal_variant.teams = TRUE;
+	return build_game_variant_verified(variant, PLAYLIST_PROFILE_TEAM_SLAYER_PRO);
+}
+
+struct game_variant *build_game_variant_verified(struct game_variant *variant, short profile_index)
+{
+	/* Team Slayer follows the 50-kill LAN doubles format. Keep the Xbox
+	 * objective logic and nav points, with tournament-length holds. */
+	switch (profile_index)
+	{
+	case PLAYLIST_PROFILE_TEAM_SLAYER_PRO:
+	case PLAYLIST_PROFILE_FFA_PRO:
+		build_game_variant_team_slayer(variant);
+		variant->game_engine_variant.slayer.no_death_bonus = TRUE;
+		variant->game_engine_variant.slayer.no_kill_penalty = TRUE;
+		variant->universal_variant.teams = profile_index == PLAYLIST_PROFILE_TEAM_SLAYER_PRO;
+		variant->universal_variant.score_to_win = variant->universal_variant.teams ? 50 : 25;
+		variant->universal_variant.goal_radar = _radar_none;
+		variant->universal_variant.respawn_time = 5 * TICKS_PER_SECOND;
+		variant->universal_variant.suicide_penalty = 5 * TICKS_PER_SECOND;
+		break;
+	case PLAYLIST_PROFILE_CTF_PRO:
+		build_game_variant_ctf_pro(variant);
+		break;
+	case PLAYLIST_PROFILE_KING_PRO:
+		build_game_variant_team_king(variant);
+		variant->universal_variant.score_to_win = 5;
+		break;
+	case PLAYLIST_PROFILE_ODDBALL_PRO:
+		build_game_variant_team_oddball(variant);
+		variant->universal_variant.score_to_win = 5;
+		break;
+	default:
+		return NULL;
+	}
+	variant->flags = 1 | (profile_index << 8);
+	if (variant->game_engine_index != game_engine_slayer)
+		variant->universal_variant.suicide_penalty = 10 * TICKS_PER_SECOND;
 	teammate_view_variant_set_enabled(variant, FALSE);
 	variant->universal_variant.lives = 0;
 	variant->universal_variant.health = 1.0f;
 	SET_FLAG(variant->universal_variant.flags, _game_variant_no_shields_bit, FALSE);
-	variant->universal_variant.respawn_time = 0;
 	variant->universal_variant.respawn_time_growth = 0;
 	variant->universal_variant.odd_man_out = FALSE;
 	SET_FLAG(variant->universal_variant.flags, _game_variant_always_invisible_bit, FALSE);
-	variant->universal_variant.suicide_penalty = 10 * TICKS_PER_SECOND;
 	SET_FLAG(variant->universal_variant.flags, _game_variant_infinite_grenades_bit, FALSE);
 	variant->universal_variant.vehicle_set = _game_engine_vehicles_warthog;
 	variant->universal_variant.weapon_set = _game_engine_weapons_normal;
 	starting_equipment_set(variant, _starting_equipment_generic);
-	variant->universal_variant.goal_radar = _radar_none;
 	SET_FLAG(variant->universal_variant.flags, _game_variant_draw_object_in_motion_sensor_bit, FALSE);
-	SET_FLAG(variant->universal_variant.flags, _game_variant_allow_friendly_navpoints_bit, TRUE);
+	SET_FLAG(variant->universal_variant.flags, _game_variant_allow_friendly_navpoints_bit, variant->universal_variant.teams);
 	performance_variant_set_flags(variant, PERFORMANCE_PRO_FLAGS);
 	return variant;
 }

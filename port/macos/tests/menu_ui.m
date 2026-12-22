@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include "host_menu.h"
+#include "../../linux/src/match_stats.h"
 #include <assert.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -85,11 +86,23 @@ static void check_fullscreen_presentation(NSApplicationPresentationOptions previ
 }
 
 static void check_main_loop(const char *image, const char *data) {
+    assert(!host_menu_open_stats_url("halo-og://stats/link?code=123"));
+    assert(!host_menu_open_stats_url("halo-og://stats/off"));
+    assert(host_menu_open_stats_url("halo-og://stats/test"));
+    assert(host_halo_stats_menu(STATS_OFF, "", "") == STATS_ACTION_TEST);
+    assert(host_halo_stats_menu(STATS_WAITING, "ABC123", "") == STATS_ACTION_NONE);
+    assert(host_menu_open_stats_url("halo-og://stats/return"));
+    assert(host_halo_stats_menu(STATS_LINKED, "", "") == STATS_ACTION_RETURN);
+    assert(host_halo_stats_menu(STATS_OFF, "", "") == STATS_ACTION_NONE);
     assert([NSApp.mainMenu.itemArray[0].title isEqualToString:@"Halo OG"]);
     assert([NSApp.mainMenu.itemArray[0].submenu.itemArray[0].title isEqualToString:@"About Halo OG"]);
     assert([NSApp.mainMenu.itemArray[0].submenu.itemArray.lastObject.title isEqualToString:@"Quit Halo OG"]);
     NSMenuItem *settings = NSApp.mainMenu.itemArray[0].submenu.itemArray[1];
     id<MenuActions> target = settings.target;
+    NSMenuItem *stats = [NSApp.mainMenu.itemArray[0].submenu itemWithTitle:@"Link Discord for Stats…"];
+    assert(stats && stats.target == target);
+    NSStatusItem *helmet = [(id)target valueForKey:@"status"];
+    assert([helmet.menu itemWithTitle:stats.title].action == stats.action);
     int sender = socket(AF_INET, SOCK_DGRAM, 0), receiver = socket(AF_INET, SOCK_DGRAM, 0);
     assert(sender >= 0 && receiver >= 0);
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -112,6 +125,28 @@ static void check_main_loop(const char *image, const char *data) {
         } else if (step == 1 && elapsed > 400) {
             assert(window.visible);
             assert([window.title isEqualToString:@"Halo OG Settings"]);
+            NSButton *link = [(id)target valueForKey:@"statsButton"];
+            NSTextField *summary = [(id)target valueForKey:@"statsLabel"];
+            assert(link.enabled && [link.title isEqualToString:stats.title]);
+            [NSApp sendAction:stats.action to:stats.target from:stats];
+            assert(!link.enabled && host_halo_stats_menu(STATS_OFF, "", "") == 1);
+            assert(host_halo_stats_menu(STATS_WAITING, "ABC123", "") == 0);
+            assert([summary.stringValue containsString:@"ABC123"]);
+            assert(host_halo_stats_menu(STATS_LINKED, "pilot.1", "") == 0);
+            assert([summary.stringValue isEqualToString:@"Linked as @pilot.1"]);
+            assert(!NSIntersectsRect(summary.frame, link.frame));
+            for (int state = STATS_LINKED; state <= STATS_PASSED; state++) {
+                assert(host_halo_stats_menu(state, "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "") == 0);
+                assert([summary.stringValue hasSuffix:@"@WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"]);
+                assert(summary.intrinsicContentSize.width <= summary.frame.size.width);
+            }
+            assert(host_halo_stats_menu(STATS_LINKED, "pilot.1", "") == 0);
+            assert([link.title isEqualToString:@"Disconnect Stats"]);
+            [NSApp sendAction:link.action to:link.target from:link];
+            assert(host_halo_stats_menu(STATS_LINKED, "pilot.1", "") == 1);
+            assert(host_halo_stats_menu(STATS_OFF, "", "") == 0);
+            assert(![summary.stringValue containsString:@"@pilot.1"]);
+            assert([link.title isEqualToString:stats.title]);
             for (NSView *view in window.contentView.subviews) {
                 assert(NSContainsRect(window.contentView.bounds, view.frame));
                 if ([view isKindOfClass:NSButton.class])

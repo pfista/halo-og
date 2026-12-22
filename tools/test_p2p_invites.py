@@ -28,6 +28,7 @@ HARNESS = r'''
 #include <string.h>
 #include "posix.h"
 #include "p2p_internal.h"
+#include "match_stats.h"
 
 typedef int BOOL;
 enum { FALSE = 0, TRUE = 1 };
@@ -294,6 +295,13 @@ class SharedInviteTests(unittest.TestCase):
         for automated in (0, 1):
             with self.subTest(automated=automated):
                 self.run_fixture("copy", automated)
+
+    def test_stats_links_are_launch_actions_only(self):
+        for action in ("link", "test", "return"):
+            url = "halo-og://stats/" + action
+            self.run_fixture("command-line", "--option", url, url)
+            self.run_fixture("clipboard", url, 0, 1)
+            self.run_fixture("command-line", url + "?code=123", url + "/more", "")
 
     def test_command_line_scans_for_new_legacy_or_bare_invites(self):
         for text in (PREFIX + CODE, LEGACY_PREFIX + CODE, CODE, LEGACY_PREFIX + CODE[:44]):

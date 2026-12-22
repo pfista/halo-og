@@ -69,6 +69,7 @@ symbols in this file:
 #include "saved games/playlist_profile.h"
 #include "../../port/linux/game/performance_sound.h"
 #include "performance_audio.h"
+#include "../../port/linux/src/match_stats.h"
 #endif
 
 /* ---------- constants */
@@ -275,6 +276,16 @@ static boolean console_process_command(
 	short previous_command_count;
 	short newest_previous_command_index = (console_globals.newest_previous_command_index + 1) % MAXIMUM_NUMBER_OF_PREVIOUS_COMMANDS;
 
+#ifdef HALO_DESKTOP_STATS
+	/* Local keyboard only, before command history and HaloScript. */
+	char message[160];
+	if (match_stats_command(command, message, sizeof(message)))
+	{
+		console_printf(FALSE, "%s", message);
+		csmemset(console_globals.input_state.result, 0, sizeof(console_globals.input_state.result));
+		return TRUE;
+	}
+#endif
 	console_globals.newest_previous_command_index = newest_previous_command_index;
 	/* port: no longer than the slot (a command can come from the telnet
 	console) */
@@ -494,6 +505,11 @@ boolean console_update(
 
 	if (console_globals.active)
 	{
+#ifdef HALO_DESKTOP_STATS
+		char message[160];
+		if (match_stats_notice(message, sizeof(message)))
+			console_printf(FALSE, "%s", message);
+#endif
 		for (i = 0; i < console_globals.input_state.key_count; i++)
 		{
 			struct key_stroke *key = &console_globals.input_state.keys[i];

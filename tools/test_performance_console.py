@@ -182,7 +182,7 @@ int main(void) {
     assert(strstr(output,"movement sounds JUST ME | weapon sounds JUST ME"));
     locked=TRUE;
     unsigned long before_locked=flags;
-    run("pb movement normal"); assert(flags==before_locked && strstr(output,"Team Slayer Pro is locked"));
+    run("pb movement normal"); assert(flags==before_locked && strstr(output,"This game type is locked"));
     locked=FALSE;
     flags=0;peer_support=4095;
     run("pb movement self"); assert(flags==0 && strstr(output,"change refused"));

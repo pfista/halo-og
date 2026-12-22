@@ -499,7 +499,7 @@ struct widget_instance
 	boolean delete_recursion_lock;
 	boolean error_dialog;
 	boolean close_if_local_player_controller_present;
-	byte padding17;
+	boolean show_competitive_badge; /* native game-type icon, formerly padding */
 	unsigned long creation_time;
 	unsigned long milliseconds_to_auto_close;
 	unsigned long auto_close_fade_time;
@@ -3656,8 +3656,8 @@ static void playlist_profile_append_performance_status(
 
 	if (!description || !profile)
 		return;
-	/* This card already names Pro above its compact two-line description. */
-	if (TEST_FLAG(profile->flags, 0) && (profile->flags >> 8) == PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
+	/* Verified cards already describe the Pro rules. */
+	if (TEST_FLAG(profile->flags, 0) && playlist_profile_is_verified_index(profile->flags >> 8))
 		return;
 	flags = performance_variant_get_flags((struct game_variant const *)profile);
 	if (!flags)
@@ -3802,8 +3802,11 @@ static void mutliplayer_settings_select_list_update_displayed_items(
 
 		description_container->visible = FALSE;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		/* Spinner widgets are reused as different game types scroll into view. */
+		icon->show_competitive_badge = profile && TEST_FLAG(profile->flags, 0) &&
+			playlist_profile_is_verified_index(profile->flags >> 8);
 		playlist_profile_card_title_layout(description_box, profile_index == UI_WIDGET_GAME_TYPE_CREATE ||
-			(profile && TEST_FLAG(profile->flags, 0) && (profile->flags >> 8) == PLAYLIST_PROFILE_TEAM_SLAYER_PRO));
+			icon->show_competitive_badge);
 		if (profile_index == UI_WIDGET_GAME_TYPE_CREATE)
 		{
 			description_box->parameters.text_box.text = ui_widget_realloc(
@@ -3830,9 +3833,9 @@ static void mutliplayer_settings_select_list_update_displayed_items(
 				ustrncpy(description_box->parameters.text_box.text, profile->name, 0x7F);
 				description_box->parameters.text_box.text[0x7F] = 0;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-				if (TEST_FLAG(profile->flags, 0) && (profile->flags >> 8) == PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
+				if (icon->show_competitive_badge)
 					ustrncpy(description_box->parameters.text_box.text,
-						L"Team Slayer\r\nPro", 0x7F);
+						playlist_profile_verified_title(profile->flags >> 8), 0x7F);
 #endif
 			}
 

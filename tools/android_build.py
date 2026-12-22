@@ -416,6 +416,8 @@ def generate_android_build(n: Writer, sln: Any) -> None:
     platform_imports = []
     if macos or ios:
         platform_imports = [Path("port/macos/host_imports.list"), Path("port/macos/metal_imports.list")]
+    if macos and not ios:
+        platform_imports.append(Path("port/macos/menu_imports.list"))
     n.rule(
         name="android_imports",
         command=f"{python} tools/android_imports.py {'--ios ' if ios else ''}--host-table {host_table_c} {imports_s} $in",

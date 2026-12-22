@@ -457,7 +457,7 @@ static long build_saved_game_file_index(
 static boolean enumerate_saved_game_files_end(
 	word memory_unit);
 static short enumerate_default_playlist_profiles(
-	boolean team_slayer_pro_only);
+	boolean verified_only);
 static short enumerate_default_player_profiles(
 	void);
 static boolean get_nth_entry_in_mapfile(
@@ -1653,6 +1653,20 @@ void saved_game_file_get_useable_untitled_profile_name(
 	return;
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+static boolean verified_playlist_path(char const *path)
+{
+	char expected[MAXIMUM_FILENAME_LENGTH + 1];
+	short index;
+	for (index = PLAYLIST_PROFILE_TEAM_SLAYER_PRO; index < PLAYLIST_PROFILE_VERIFIED_END; index++)
+	{
+		csprintf(expected, "z:\\saved\\playlists\\default_playlist\\%02d\\blam.lst", index);
+		if (!_stricmp(path, expected)) return TRUE;
+	}
+	return FALSE;
+}
+#endif
+
 void saved_game_files_enumerate_available_to_local_player_index(
 	short player_index,
 	word saved_game_file_type,
@@ -1663,13 +1677,6 @@ void saved_game_files_enumerate_available_to_local_player_index(
 	struct enumerated_saved_game_file file;
 	long number_of_available_profiles = 0;
 	word memory_unit_index = _memory_unit_hard_drive;
-#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	char team_slayer_pro_path[MAXIMUM_FILENAME_LENGTH + 1];
-
-	csprintf(team_slayer_pro_path,
-		"z:\\saved\\playlists\\default_playlist\\%02d\\blam.lst",
-		PLAYLIST_PROFILE_TEAM_SLAYER_PRO);
-#endif
 
 	match_assert(
 		"c:\\halo\\SOURCE\\saved games\\saved_game_files.c",
@@ -1704,10 +1711,10 @@ void saved_game_files_enumerate_available_to_local_player_index(
 					if (file.type == saved_game_file_type &&
 						((include_default_profiles == TRUE) || !file.read_only
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-						/* Our locked preset remains visible when retail presets are
+						/* Verified presets remain visible when retail presets are
 						 * hidden. Filter before the caller's capacity is exhausted. */
 						|| (saved_game_file_type == _saved_game_file_type_game_variant &&
-						!_stricmp(file.path, team_slayer_pro_path))
+						verified_playlist_path(file.path))
 #endif
 						))
 					{
@@ -1882,7 +1889,7 @@ static void enumerate_memory_units(
 				{
 					char root_path[MEMORY_UNIT_ROOT_PATH_SIZE] = {0};
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-					/* Reserve our always-visible preset before custom saves and
+					/* Reserve the verified presets before custom saves and
 					 * retail defaults can fill the shared 100-entry mapfile. */
 					number_of_enumerated_files += enumerate_default_playlist_profiles(TRUE);
 #endif
@@ -2264,7 +2271,7 @@ static long build_saved_game_file_index(
 }
 
 static short enumerate_default_playlist_profiles(
-	boolean team_slayer_pro_only)
+	boolean verified_only)
 {
 	byte block[SAVED_GAME_FILE_BLOCK_SIZE];
 	char path[MAXIMUM_FILENAME_LENGTH+1];
@@ -2276,16 +2283,16 @@ static short enumerate_default_playlist_profiles(
 	short first_profile_index;
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	if (team_slayer_pro_only)
+	if (verified_only)
 	{
 		profile_index = PLAYLIST_PROFILE_TEAM_SLAYER_PRO;
-		if (number_of_profiles > PLAYLIST_PROFILE_TEAM_SLAYER_PRO + 1)
-			number_of_profiles = PLAYLIST_PROFILE_TEAM_SLAYER_PRO + 1;
+		if (number_of_profiles > PLAYLIST_PROFILE_VERIFIED_END)
+			number_of_profiles = PLAYLIST_PROFILE_VERIFIED_END;
 	}
 	else if (number_of_profiles > PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
 		number_of_profiles = PLAYLIST_PROFILE_TEAM_SLAYER_PRO;
 #else
-	(void)team_slayer_pro_only;
+	(void)verified_only;
 #endif
 	first_profile_index = profile_index;
 

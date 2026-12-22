@@ -18,6 +18,7 @@ and the debug keyboard that the game's console reads.
 #include "input_bindings.h"
 #include "p2p.h"
 #include "game_directory.h"
+#include "match_stats.h"
 #include "xiso.h"
 #include "posix.h"
 #include "community_maps_download.h"
@@ -41,6 +42,15 @@ extern unsigned char console_is_active(void);
 #endif
 
 static SDL_Window *platform_window;
+#if defined(HALO_DESKTOP_STATS) && !defined(HALO_MACOS)
+void platform_show_stats_window(void)
+{
+	if (!platform_window) return;
+	if (SDL_GetWindowFlags(platform_window) & SDL_WINDOW_MINIMIZED)
+		SDL_RestoreWindow(platform_window);
+	SDL_RaiseWindow(platform_window);
+}
+#endif
 #if !defined(HALO_MACOS_NATIVE_METAL)
 static SDL_GLContext platform_gl_context;
 #endif

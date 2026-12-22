@@ -59,6 +59,7 @@ only look up and create stand-ins.
 #include "log_address.h"
 #include "p2p_internal.h"
 #include "game_directory.h"
+#include "match_stats.h"
 #include "ikcp.h"
 
 #include <stddef.h>
@@ -3290,8 +3291,8 @@ const char *p2p_take_clipboard_text(void)
 
 /* ---------- invites from elsewhere */
 
-/* the first command line argument holding an invite (or an older
-version's, which the copy that takes it says it cannot join) */
+/* The OS uses one scheme for invites and desktop stats actions. Stats
+links are accepted only on launch or local handoff, never from invites. */
 static int command_line_invite(char *text, int size)
 {
 	int index;
@@ -3300,6 +3301,9 @@ static int command_line_invite(char *text, int size)
 	{
 		unsigned char hash[P2P_KEY_HASH_SIZE], token[P2P_TOKEN_SIZE];
 
+#if defined(HALO_DESKTOP_STATS) && !defined(HALO_MACOS)
+		if (stats_url_action(text)) return 1;
+#endif
 		if (parse_invite(text, hash, token))
 			return 1;
 	}
@@ -3372,7 +3376,7 @@ int p2p_hand_off_invite(void)
 	}
 	posix_socket_close(socket);
 	if (result)
-		platform_log("Internet play: passed the invite to the copy of the game already running");
+		platform_log("Passed the link to the copy of the game already running");
 	return result;
 #endif
 }
@@ -3395,6 +3399,9 @@ static void handoff_readable(void)
 	invite[size] = 0;
 	handoff_answer(p2p.handoff_key, message, answer);
 	posix_socket_sendto(p2p.handoff_socket, answer, sizeof(answer), 0, &from, sizeof(from));
+#if defined(HALO_DESKTOP_STATS) && !defined(HALO_MACOS)
+	if (match_stats_receive_url(invite)) return;
+#endif
 	p2p_invite_received(invite);
 }
 
@@ -3794,5 +3801,10 @@ void p2p_initialize(unsigned long local_address)
 	p2p.running = 1;
 	pthread_mutex_unlock(&p2p_lock);
 	if (command_line_invite(invite, sizeof(invite)))
+	{
+#if defined(HALO_DESKTOP_STATS) && !defined(HALO_MACOS)
+		if (match_stats_receive_url(invite)) return;
+#endif
 		p2p_join_invite(invite);
+	}
 }

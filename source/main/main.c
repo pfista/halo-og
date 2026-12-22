@@ -674,6 +674,9 @@ typedef char screenshot_and_framerate_globals_size_assert[
 	sizeof(struct _screenshot_and_framerate_globals) == 0x38B ? 1 : -1];
 
 void network_test_update(boolean main_menu_loaded, real seconds);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "../../port/linux/src/match_stats.h"
+#endif
 
 #if defined(HALO_PORT_MAXIMUM_NETWORK_PLAYERS) && !defined(HALO_MACOS) && !defined(HALO_IOS) && !defined(HALO_ANDROID)
 /* The native desktop update notice may prompt only at the local main menu.
@@ -3466,6 +3469,10 @@ void main_loop(
 		input_abstraction_update();
 		shell_idle();
 		event_manager_update();
+#ifdef HALO_DESKTOP_STATS
+		/* Browser handoff and native menu actions must also work while paused. */
+		match_stats_update();
+#endif
 		telnet_console_process();
 
 		if (!shell_application_is_paused())

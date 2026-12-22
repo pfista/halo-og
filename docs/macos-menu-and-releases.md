@@ -10,6 +10,11 @@ Opening native settings or leaving fullscreen restores normal system controls.
 The existing Dock icon is retained; `port/macos/Helmet.svg` generates a vector
 template PDF.
 
+Choose **Link Discord for Stats** in the Halo OG menu, the helmet menu or
+**Settings → Match Stats**. The app shows the same check characters as the
+browser and picks up approval automatically. The Mac controls use the same
+[stats session](discord.md#match-stats) as the in-game Multiplayer page.
+
 ## GitHub Actions DMG
 
 The [macOS DMG workflow](https://github.com/pfista/halo-og/actions/workflows/macos-dmg.yml)

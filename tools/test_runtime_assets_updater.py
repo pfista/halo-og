@@ -392,6 +392,7 @@ static Uint16 stub_SDL_GetGamepadProduct(SDL_Gamepad *gp) { (void)gp; return 0x0
 void host_logf(int priority, const char *format, ...) { (void)priority; (void)format; }
 void host_fatal(const char *format, ...) { fprintf(stderr, "%s\n", format); exit(1); }
 void host_menu_initialize_application(void) {}
+int host_menu_open_stats_url(const char *url) { (void)url; return 0; }
 void host_menu_window_changed(void) {}
 void host_menu_style_window(void *window) { (void)window; }
 int host_menu_set_fullscreen(int enabled) { (void)enabled; return 0; }

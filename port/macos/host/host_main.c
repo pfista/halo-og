@@ -90,7 +90,7 @@ extern void macos_enter_guest_stack(void *top, uint32_t boot) __attribute__((nor
 int main(int argc, char **argv) {
     const char *image_argument = NULL;
     for (int i = 1; i < argc; i++) {
-        if (p2p_invite_prefix_length(argv[i]) || host_is_discord_launch_url(argv[i]))
+        if (p2p_invite_prefix_length(argv[i]) || host_is_discord_launch_url(argv[i]) || host_menu_open_stats_url(argv[i]))
             continue;
         if (image_argument || argv[i][0] == '-') {
             fprintf(stderr, "Usage: %s [halo_guest.elf] [" P2P_INVITE_PREFIX "invite]\n", argv[0]);

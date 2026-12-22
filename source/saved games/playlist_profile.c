@@ -295,7 +295,10 @@ void playlist_profiles_enumerate_available_to_local_player_index(
 	/* Keep the familiar standards together at the front of the Xbox cards.
 	 * IDs, stock definitions and the ordering of other saved types stay intact. */
 	{
-		static short const standard_profiles[] = {25, PLAYLIST_PROFILE_TEAM_SLAYER_PRO, 17, 12};
+		static short const standard_profiles[] = {
+			PLAYLIST_PROFILE_TEAM_SLAYER_PRO, PLAYLIST_PROFILE_FFA_PRO, PLAYLIST_PROFILE_CTF_PRO,
+			PLAYLIST_PROFILE_KING_PRO, PLAYLIST_PROFILE_ODDBALL_PRO, 25, 17, 12
+		};
 		word front = 0;
 		short standard;
 		for (standard = 0; standard < (short)NUMBEROF(standard_profiles); standard++)
@@ -465,13 +468,35 @@ boolean playlist_profile_get_display_name(
 	return FALSE;
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+/* Network names are limited to eleven characters. The selection cards have
+ * room for a two-line title and a separate description. */
+static struct
+{
+	wchar_t *name, *wire_name, *title, *description;
+} const verified_profiles[] = {
+	{L"Team Slayer Pro", L"TeamSlayPro", L"Team Slayer\r\nPro", L"50 kills to win.\r\nRespawn in 5 sec."},
+	{L"FFA Pro", L"FFA Pro", L"Free-for-All\r\nPro", L"25 kills to win.\r\nRespawn in 5 sec."},
+	{L"Team CTF Pro", L"TeamCTFPro", L"Team CTF\r\nPro", L"Keep your flag home.\r\n3 captures to win."},
+	{L"Team King Pro", L"TeamKingPro", L"Team King\r\nPro", L"Moving hill.\r\nHold for 5 minutes."},
+	{L"Team Oddball Pro", L"TeamBallPro", L"Team Oddball\r\nPro", L"One ball.\r\nHold for 5 minutes."},
+};
+typedef char verify_verified_count[
+	NUMBEROF(verified_profiles) == PLAYLIST_PROFILE_VERIFIED_END - PLAYLIST_PROFILE_TEAM_SLAYER_PRO ? 1 : -1];
+
+wchar_t const *playlist_profile_verified_title(short index)
+{
+	return playlist_profile_is_verified_index(index) ?
+		verified_profiles[index - PLAYLIST_PROFILE_TEAM_SLAYER_PRO].title : NULL;
+}
+#endif
+
 wchar_t *playlist_profile_default_display_name(short default_profile_index)
 {
 	long string_list_index;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	static wchar_t team_slayer_pro[] = L"Team Slayer Pro";
-	if (default_profile_index == PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
-		return team_slayer_pro;
+	if (playlist_profile_is_verified_index(default_profile_index))
+		return verified_profiles[default_profile_index - PLAYLIST_PROFILE_TEAM_SLAYER_PRO].name;
 #endif
 	if (default_profile_index < 0 || default_profile_index >= NUMBER_OF_DEFAULT_PLAYLIST_PROFILES)
 		return NULL;
@@ -483,10 +508,8 @@ wchar_t *playlist_profile_default_display_name(short default_profile_index)
 wchar_t *playlist_profile_default_description(short default_profile_index)
 {
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	static wchar_t team_slayer_pro[] =
-		L"Two teams. 50 kills.\r\nKeep your ears open.";
-	if (default_profile_index == PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
-		return team_slayer_pro;
+	if (playlist_profile_is_verified_index(default_profile_index))
+		return verified_profiles[default_profile_index - PLAYLIST_PROFILE_TEAM_SLAYER_PRO].description;
 #endif
 	return NULL;
 }
@@ -496,7 +519,7 @@ boolean playlist_profile_variant_is_locked(struct game_variant const *variant)
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	return variant &&
 		TEST_FLAG(variant->flags, _game_variant_is_system_default_bit) &&
-		(variant->flags >> 8) == PLAYLIST_PROFILE_TEAM_SLAYER_PRO;
+		playlist_profile_is_verified_index(variant->flags >> 8);
 #else
 	return FALSE;
 #endif
@@ -561,26 +584,28 @@ static void playlist_profile_create_default_profiles_on_disk(
 	{
 		long profile_index;
 
-		for (profile_index = 0;
-			profile_index < NUMBER_OF_DEFAULT_PLAYLIST_PROFILES
+		long count = NUMBER_OF_DEFAULT_PLAYLIST_PROFILES;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-				+ 1
+		count = PLAYLIST_PROFILE_VERIFIED_END;
 #endif
-				;
-			profile_index++)
+		for (profile_index = 0; profile_index < count; profile_index++)
 		{
 			wchar_t *display_name;
 			boolean file_written = FALSE;
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-			if (profile_index == PLAYLIST_PROFILE_TEAM_SLAYER_PRO)
+			if (playlist_profile_is_verified_index(profile_index))
 			{
-				variant = *build_game_variant_team_slayer_pro(&temporary);
+				variant = *build_game_variant_verified(&temporary, (short)profile_index);
+				display_name = verified_profiles[profile_index - PLAYLIST_PROFILE_TEAM_SLAYER_PRO].wire_name;
 			}
 			else
 #endif
+			{
 				variant = *playlist_profile_default_data.default_variant_building_functions[
 					profile_index](&temporary);
+				display_name = playlist_profile_default_display_name((short)profile_index);
+			}
 
 			_snprintf(path, MAXIMUM_FILENAME_LENGTH, "z:\\saved\\playlists\\default_playlist\\%02d", profile_index);
 			path[MAXIMUM_FILENAME_LENGTH] = 0;
@@ -588,15 +613,13 @@ static void playlist_profile_create_default_profiles_on_disk(
 			csstrncat(path, "\\blam.lst", MAXIMUM_FILENAME_LENGTH);
 			path[MAXIMUM_FILENAME_LENGTH] = 0;
 
-			display_name = playlist_profile_default_display_name((short)profile_index);
-
 			csmemcpy(
 				block,
 				&variant,
 				sizeof(struct game_variant));
 			ustrncpy(
 				(wchar_t *)block,
-				profile_index == PLAYLIST_PROFILE_TEAM_SLAYER_PRO ? L"TeamSlayPro" : display_name,
+				display_name,
 				MAXIMUM_GAME_VARIANT_NAME_LENGTH - 1);
 			((struct game_variant *)block)->human_readable_game_description[MAXIMUM_GAME_VARIANT_NAME_LENGTH - 1] = 0;
 			((struct game_variant *)block)->flags |= (short)(profile_index << 8);

@@ -155,6 +155,7 @@ class AppleServiceImportDependencyTests(unittest.TestCase):
                 for name in services:
                     self.assertIn(f"\t.globl {name}\n", assembly.read_text())
                     self.assertIn(f'{{ "{name}", (void *){name} }}', table.read_text())
+                self.assertEqual("host_halo_stats_menu" in table.read_text(), platform == "macos")
 
     def test_android_keeps_its_existing_host_import_abi(self):
         writer = emitted_guest_rules()

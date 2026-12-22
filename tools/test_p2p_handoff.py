@@ -18,13 +18,14 @@ HARNESS = r'''
 #include <string.h>
 #include "posix.h"
 #include "p2p_internal.h"
+#include "match_stats.h"
 
 enum { HANDOFF_PORT = @HANDOFF_PORT@, LEGACY_PORT = 47315, SOCK_DGRAM = 2 };
 /* Socket calls are in memory; these are the only address members they use. */
 struct sockaddr_in { unsigned short sin_port; struct { unsigned long s_addr; } sin_addr; };
 static struct { int handoff_socket, has_handoff_key; unsigned char handoff_key[32]; } p2p;
 static unsigned char incoming[512], reply[32];
-static int incoming_size, reply_size, sent, delivered, secret_available = 1;
+static int incoming_size, reply_size, sent, delivered, stats_action, secret_available = 1;
 static unsigned short listener_port;
 static const char *invite = "halo-og://join/0123456789abcdef0123456789abcdeffedcba9876543210fedcba9876543210";
 static void handoff_readable(void);
@@ -42,6 +43,7 @@ static int command_line_invite(char *text, int size)
 { assert(size > (int)strlen(invite)); strcpy(text, invite); return 1; }
 static void platform_log(const char *format, ...) { (void)format; }
 void p2p_invite_received(const char *text) { assert(!strcmp(text, invite)); delivered++; }
+int match_stats_receive_url(const char *text) { return (stats_action = stats_url_action(text)); }
 int posix_socket_close(int socket) { assert(socket == 7); return 0; }
 int posix_socket_recvfrom(int socket, void *bytes, int size, int flags, void *address, int *length)
 {
@@ -108,6 +110,12 @@ int main(int argc, char **argv)
     assert(p2p_hand_off_invite() == same_fork);
     assert(delivered == same_fork);
     assert(sent == (!secret_available ? 0 : same_fork ? 1 : 3));
+    if (same_fork) {
+        invite = "halo-og://stats/link";
+        assert(p2p_hand_off_invite() && delivered == 1 && stats_action == STATS_ACTION_LINK);
+        invite = "halo-og://stats/return";
+        assert(p2p_hand_off_invite() && delivered == 1 && stats_action == STATS_ACTION_RETURN);
+    }
     return 0;
 }
 '''

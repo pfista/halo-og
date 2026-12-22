@@ -37,17 +37,40 @@ with no extra saved identifier. A complete Pro selection shows Pro; other aid
 combinations show Default, Practice or Custom. Each option has a short field-note
 description in the original help widget.
 
-The original built-in game types are hidden by default. **Team Slayer Pro** and
-custom types remain visible; enable **Default Game Types** in Game Settings to
-show the originals. The standard types appear first when visible.
-Team Slayer Pro uses teams, 50 kills, normal weapons, generic starting equipment,
-Warthogs, instant respawns and a ten-second suicide penalty. Radar is disabled
-and friendly indicators remain on. It applies the Pro options above and disables
-Team Split Screen. This dedicated preset is locked against editing, renaming,
-saving changes and live rule changes. Existing retail Slayer Pro, CTF Pro and
-King Pro retain their original definitions. Use a custom game type to change the
-rules. The variant format limits its network name to eleven characters
-(`TeamSlayPro`); the selection card displays **Team Slayer** above **Pro**.
+The five **Pro** cards appear first and stay visible alongside custom game
+types. A blue check at the bottom right of the picture marks a leaderboard
+preset. The lock at the bottom left means read-only.
+Turn on **Default Game Types** in Game Settings to show the
+original Xbox variants, including the unchanged retail Slayer Pro, CTF Pro and
+King Pro. Those variants and editable copies stay outside the standings.
+
+| Pro card | Goal | Respawn | Added suicide penalty |
+| --- | --- | --- | --- |
+| Team Slayer | 50 kills. Play two per side for the doubles board | 5 s | 5 s |
+| Free-for-All | 25 kills | 5 s | 5 s |
+| Team CTF | 3 captures with your own flag home | 10 s | 10 s |
+| Team King | 5 minutes on a moving hill | 10 s | 10 s |
+| Team Oddball | 5 minutes holding a single ball | 10 s | 10 s |
+
+All five use the Halo OG Pro options above, normal weapons, generic starting
+equipment, Warthogs, no player radar and no Team Split Screen. Team games
+keep friendly indicators. Objective games keep their nav points. Slayer
+disables the speed bonus on death and speed penalty on kills.
+
+These are Halo OG community rules. The doubles timing and target follow
+[Beach LAN](https://beach-lan.com/tournament-details/) and
+[Slayer’s Ball](https://slayersball.com/rules/), whose FFA final also uses
+25 kills. An [Xbox-era event](https://forums.bungie.org/halo/archive23.pl?read=671821)
+used five-minute Team King and Team Ball in 4v4. Halo OG uses one CTF target
+on every map and keeps its own hosting, map selection and Pro options.
+There are no tournament veto, host rotation or sudden-death procedures.
+
+Pro game types with a blue check are locked against editing, renaming, saving and live
+rule changes. A custom game with Pro selected remains editable. For
+[opt-in stats](discord.md#match-stats), the game checks the exact built-in
+ID and rules, including network options. The eleven-character network names
+are only labels. The original Team Slayer Pro slot and `TeamSlayPro` name
+remain in use.
 
 For editable game types, changes on this page are staged. **Accept** puts them into the game type being
 edited; finish the existing **Save Changes** flow to persist that variant.
@@ -65,7 +88,9 @@ Input Delay, Precision Spread, Camo and Player Turning are available only in Edi
 a match. The pause page omits their controls; Apply and every preset preserve
 the match's existing rules, including Fiesta starting equipment. Other
 practice aids remain adjustable during play.
-Team Slayer Pro keeps these controls read-only for hosts and clients.
+The five locked Pro game types keep these controls read-only for hosts and clients.
+When the page is read-only, **Return** starts selected so you can review
+the host's choices and leave with one press.
 Choosing Pro during play applies its timer and sound choices; if the fixed
 match rules differ from Pro, the page shows Custom. Choose the full preset
 before starting a match.
@@ -249,7 +274,7 @@ Interactive gameplay and listening validation remain pending.
 Host Team Slayer alone or with two players on each team. Choose **Performance
 Options → Spawn Odds** in Pause, then **Apply**, or save the choice in the
 game type's Performance menu. Off is the default. Selecting any preset resets
-it to Off. Team Slayer Pro remains locked.
+it to Off. The five Pro game types with a blue check remain locked.
 
 - **Allies** shows where your teammate would spawn now. Solo practice assumes
   a teammate is waiting to respawn. **Nearby** totals the chance of a start
