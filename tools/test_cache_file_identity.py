@@ -100,6 +100,16 @@ static uint32_t GetFileSize(HANDLE handle, uint32_t *high) {
     else if (high) *high = 0;
     return file->size;
 }
+/* halo_ogmap.h: the map's own size, and the file at its start. 0 for a plain .map. */
+static uint32_t fixture_map_size;
+void fixture_set_map_size(uint32_t size) { fixture_map_size = size; }
+static unsigned long ogmap_map_size(void *handle, char const *path) {
+    struct fixture_file *file = handle;
+    (void)path;
+    file->offset = 0;
+    if (fixture_faults & SOURCE_OVERSIZE) return HALO_PORT_MULTIPLAYER_CACHE_SIZE + 1;
+    return fixture_map_size ? fixture_map_size : file->size;
+}
 static boolean GetFileTime(HANDLE handle, FILETIME *created, FILETIME *accessed, FILETIME *written) {
     (void)handle; (void)accessed;
     fixture_time_calls++;
@@ -331,6 +341,19 @@ class CacheFileIdentityTests(unittest.TestCase):
         for small in (None, b"", b"x" * 2047):
             with self.subTest(size=None if small is None else len(small)):
                 self.assertFalse(self.hash_source(small)[0])
+
+    def test_an_ogmap_is_known_by_the_map_in_it(self):
+        map_bytes = self.source_bytes()
+        self.native.fixture_set_map_size(len(map_bytes))
+        self.addCleanup(self.native.fixture_set_map_size, 0)
+        for rest in (b"title=One\n", b"title=Two\n" + bytes(41088)):
+            for faults in (0, 1024):
+                with self.subTest(rest=len(rest), partial_reads=bool(faults)):
+                    self.assertEqual(self.hash_source(map_bytes + rest, faults),
+                                     (True, hashlib.sha256(map_bytes).digest()))
+            for fault in (2, 4, 16, 131072):
+                with self.subTest(rest=len(rest), fault=fault):
+                    self.assertFalse(self.hash_source(map_bytes + rest, fault)[0])
 
     def read_certificate(self, certificate, faults=0):
         buffer = None if certificate is None else ctypes.create_string_buffer(certificate)

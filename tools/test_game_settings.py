@@ -2105,10 +2105,9 @@ class ConfigBooleanPersistenceTests(unittest.TestCase):
             original = f'# player preferences\n[{table}]\n{key} = true # retain\n'
             self.run_save(original, original.replace('= true # retain', '= false # retain'), setting=setting)
 
-    def test_digsite_is_opt_in_and_can_be_enabled_independently(self):
-        source = '[maps]\nshow_og = false\nshow_community = false\nshow_digsite = false # retain\n'
-        self.run_save(source, source.replace('false # retain', 'true # retain'),
-                      setting='maps.show_digsite', value=1, original_value=0)
+    def test_digsite_is_shown_by_default_and_can_be_hidden_independently(self):
+        source = '[maps]\nshow_og = true\nshow_community = true\nshow_digsite = true # retain\n'
+        self.run_save(source, source.replace('true # retain', 'false # retain'), setting='maps.show_digsite')
 
     def test_deadzone_raw_integers_save_reload_and_failure(self):
         for setting in ("input.left_stick_deadzone", "input.right_stick_deadzone"):

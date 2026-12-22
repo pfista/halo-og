@@ -38,6 +38,7 @@ enum { game_engine_ctf=1, game_engine_slayer, game_engine_oddball, game_engine_k
 #include "game/starting_equipment.h"
 #include "game/weapon_sets.h"
 #include "halo_expanded_cache.h"
+#include "halo_custom_maps.h"
 struct widget_instance {
     long definition_tag_index;
     short type;
@@ -78,6 +79,10 @@ static boolean game_engine_get_current_stage(struct game_variant *variant,char *
 static char *main_get_multiplayer_map_name(void) { return current_map; }
 static boolean expanded(struct game_variant const *variant) {
     return starting_equipment_get(variant)==_starting_equipment_fiesta && game_variant_uses_expanded_weapon_set(variant);
+}
+struct native_map_layout const *native_map_list_layout(char const *entry) {(void)entry;return NULL;}
+static void forge_choose(char const *map,unsigned char const *base,int slot) {
+    assert(!strcmp(map,current_map) && !base && slot==NONE);
 }
 int native_map_cache_prepare(char const *map,struct game_variant const *variant,
     struct native_map_cache_selection *selection,int show_error) {

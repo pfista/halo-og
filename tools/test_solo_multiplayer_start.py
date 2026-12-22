@@ -141,6 +141,7 @@ static boolean game_engine_get_current_stage(struct game_variant *v,char *map) {
 }
 static void network_game_generate_local_machine_name(wchar_t *name) { wcscpy(name,L"fixture"); }
 static void game_variant_options_default(struct game_variant *v,void *options) { (void)v; (void)options; }
+static void network_game_server_offer_forge(struct network_game_server *s) {(void)s;}
 static void network_game_server_open_game(struct network_game_server *s) { assert(s==&server); opened++; }
 static boolean network_game_server_send_game_settings_to_all_machines(struct network_game_server *s,void *g,unsigned size) {
     assert(s==&server && g==&s->game && size==sizeof(s->game)); settings_sends++; return TRUE;
