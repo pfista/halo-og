@@ -32,7 +32,9 @@ static int valid_piece(struct forge_piece const *p)
 	return p->x >= -limit && p->x <= limit && p->y >= -limit && p->y <= limit &&
 		p->z >= -limit && p->z <= limit && p->yaw < FORGE_TURN &&
 		p->pitch < FORGE_TURN && p->roll < FORGE_TURN && p->mode <= FORGE_LAST_MODE &&
-		p->seconds <= FORGE_MAX_SECONDS && !(p->seconds % FORGE_TIMER_STEP);
+		p->seconds <= FORGE_MAX_SECONDS && !(p->seconds % FORGE_TIMER_STEP) &&
+		(!p->value || (p->value <= FORGE_MAX_VALUE &&
+			(p->asset == FORGE_HILL || p->asset == FORGE_ENTRANCE || p->asset == FORGE_EXIT)));
 }
 
 int forge_encode(unsigned char *bytes, struct forge_layout const *layout)
@@ -58,7 +60,7 @@ int forge_encode(unsigned char *bytes, struct forge_layout const *layout)
 		record[16] = p->yaw;
 		record[17] = p->pitch;
 		record[18] = p->roll;
-		record[19] = 0;
+		record[19] = p->value;
 	}
 	digest(bytes, size - 32, bytes + size - 32);
 	return size;
@@ -89,7 +91,8 @@ static int decode(struct forge_layout *layout, unsigned char const *bytes, unsig
 		p->yaw = record[16];
 		p->pitch = record[17];
 		p->roll = record[18];
-		if ((legacy && (p->mode || p->seconds)) || record[19] || !valid_piece(p)) return 0;
+		p->value = record[19];
+		if ((legacy && (p->mode || p->seconds || p->value)) || !valid_piece(p)) return 0;
 	}
 	*layout = candidate;
 	return 1;
@@ -108,6 +111,50 @@ static void path_for(char path[96], unsigned char const *base, int slot)
 	memcpy(path, "u:\\forge-", 9);
 	for (i = 0; i < 32; i++) snprintf(path + 9 + 2*i, 3, "%02x", (unsigned)base[i]);
 	snprintf(path + 73, 96 - 73, "-%d.ogmap", slot + 1);
+}
+
+int forge_name_map(unsigned char const *base, char const *map)
+{
+	char path[96], known[64];
+	unsigned char check[32];
+	FILE *file;
+	int ok;
+	path_for(path, base, 0);
+	strcpy(path + 73, ".name");
+	if (forge_named_map(path + 3, check, known, sizeof(known)) && !strcmp(known, map)) return 1;
+	file = fopen(path, "wb");
+	if (!file) return 0;
+	ok = fprintf(file, "%s\n", map) > 0;
+	return !fclose(file) && ok;
+}
+
+static int nibble(char c)
+{
+	return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+int forge_named_map(char const *file, unsigned char *base, char *map, int size)
+{
+	char path[96];
+	FILE *stream;
+	int i, length;
+	if (strlen(file) != FORGE_NAME_FILE || strncmp(file, "forge-", 6) || strcmp(file + 70, ".name")) return 0;
+	for (i = 0; i < 32; i++)
+	{
+		int high = nibble(file[6 + 2*i]), low = nibble(file[7 + 2*i]);
+		if (high < 0 || low < 0) return 0;
+		base[i] = (unsigned char)(high << 4 | low);
+	}
+	snprintf(path, sizeof(path), "u:\\%s", file);
+	stream = fopen(path, "rb");
+	if (!stream) return 0;
+	length = (int)fread(map, 1, size - 1, stream);
+	fclose(stream);
+	map[length] = 0;
+	for (i = 0; map[i] >= ' ' && map[i] <= '~' && map[i] != '\\' && map[i] != '/'; i++) {}
+	if (!i || map[i] != '\n' || map[i + 1]) return 0;
+	map[i] = 0;
+	return 1;
 }
 
 static int load_file(struct forge_layout *out, unsigned char const *base, char const *path, int legacy)

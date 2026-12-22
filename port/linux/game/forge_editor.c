@@ -8,6 +8,7 @@
 #include "networking/network_game_globals.h"
 #include "physics/collisions.h"
 #include "forge_editor.h"
+#include "forge_goals.h"
 #include "../src/game_directory.h"
 
 extern int halo_linux_mouse_look(short gamepad_index, real *yaw, real *pitch);
@@ -145,6 +146,7 @@ void forge_enter(void)
 	{
 		edit.grid = 1;
 		history[0] = *forge_current();
+		forge_name_saves();
 		palette(0);
 	}
 	else
@@ -179,6 +181,21 @@ static void play(void)
 	forge_begin_play();
 }
 
+/* The first link with the other end placed and this one free, or a new one. */
+static int free_link(unsigned asset)
+{
+	unsigned ends[2] = {0, 0};
+	int i;
+	for (i = 0; i < forge_current()->count; i++)
+	{
+		struct forge_piece const *p = &forge_current()->pieces[i];
+		if (p->asset == FORGE_ENTRANCE || p->asset == FORGE_EXIT) ends[p->asset != asset] |= 1u << p->value;
+	}
+	for (i = 0; i <= FORGE_MAX_VALUE; i++) if (ends[1] & ~ends[0] & (1u << i)) return i;
+	for (i = 0; i <= FORGE_MAX_VALUE; i++) if (!((ends[0] | ends[1]) & (1u << i))) return i;
+	return 0;
+}
+
 static void hold(int target, int copy)
 {
 	struct forge_asset const *asset;
@@ -192,7 +209,13 @@ static void hold(int target, int copy)
 		asset = forge_asset_at(edit.asset);
 		memset(&edit.piece, 0, sizeof(edit.piece));
 		edit.piece.asset = asset->id;
-		if (asset->category != FORGE_SCENERY) edit.piece.mode = edit.filter;
+		if (asset->category == FORGE_GOAL)
+		{
+			edit.piece.mode = forge_goal_mode(asset->id);
+			if (asset->id == FORGE_ENTRANCE || asset->id == FORGE_EXIT) edit.piece.value = free_link(asset->id);
+		}
+		else if (asset->category != FORGE_SCENERY) edit.piece.mode = edit.filter;
+		edit.order = forge_goal_count(forge_current(), asset->id);
 		if (asset->id == FORGE_POWER_BLAST || asset->id == FORGE_POWER_RANGE) edit.piece.seconds = 120;
 		edit.reach = MAX(2.f, 2.3f * asset->radius);
 	}
@@ -203,6 +226,8 @@ static void hold(int target, int copy)
 		pos = forge_position(&edit.piece);
 		edit.reach = distance3d(&edit.eye, &pos);
 		edit.asset = (int)(forge_lookup(edit.piece.asset) - forge_asset_at(0));
+		/* A copy follows the one it was made from. */
+		edit.order = forge_goal_order(forge_current(), target) + !!copy;
 	}
 	edit.page = FLY;
 	edit.holding = TRUE;
@@ -253,7 +278,7 @@ static void perform(int action)
 		else edit.page = CONFIRM;
 		break;
 	case ACTION_COUNT + SAVE:
-		if (!forge_save(forge_current(), edit.slot)) notice("Save failed");
+		if (!forge_save_slot(forge_current(), edit.slot)) notice("Save failed");
 		else if (edit.sharing)
 		{
 			unsigned char bytes[FORGE_BYTES];
@@ -285,33 +310,69 @@ int forge_menu_rows(void)
 	case PALETTE: return forge_category_count(edit.category);
 	case TOOLS: return ACTION_COUNT - edit.private_game;
 	case CONFIRM: return 1;
-	case PROPERTIES: return forge_is_pickup(forge_lookup(edit.piece.asset)) ? 2 : 1;
+	case PROPERTIES:
+	{
+		int rows = 0;
+		while (forge_property_at(edit.piece.asset, rows) != NONE) rows++;
+		return rows;
+	}
 	case MODES: return FORGE_LAST_MODE + 1;
 	default: return FORGE_SLOT_COUNT;
 	}
 }
 
+int forge_property_at(unsigned asset, int row)
+{
+	static signed char const rows[][3] = {
+		{GAME_TYPE, RESPAWN, NONE}, {GAME_TYPE, NONE, NONE}, {SIZE, ORDER, NONE}, {ORDER, NONE, NONE},
+		{LINK, GAME_TYPE, NONE}, {NONE, NONE, NONE}
+	};
+	struct forge_asset const *entry = forge_lookup(asset);
+	int kind = forge_is_pickup(entry) ? 0 : entry->category == FORGE_SPAWN ? 1 : asset == FORGE_HILL ? 2 :
+		asset == FORGE_GATE ? 3 : asset == FORGE_ENTRANCE || asset == FORGE_EXIT ? 4 : 5;
+	return VALID_INDEX(row, 3) ? rows[kind][row] : NONE;
+}
+
+static int around(int value, int count)
+{
+	return (value + count) % count;
+}
+
 static void properties(unsigned pressed)
 {
-	int direction = !!(pressed & RIGHT) - !!(pressed & LEFT);
+	int direction = !!(pressed & RIGHT) - !!(pressed & LEFT), seconds, places;
+	struct forge_piece *p = &edit.piece;
 	if (pressed & (BACK | ACCEPT | PLACE))
 	{
-		if (pressed & BACK) edit.piece = edit.before_properties;
-		else if (edit.filter && edit.piece.mode && edit.filter != edit.piece.mode)
-			edit.filter = edit.piece.mode;
+		if (pressed & BACK)
+		{
+			edit.piece = edit.before_properties;
+			edit.order = edit.order_before;
+		}
+		else if (edit.filter && p->mode && edit.filter != p->mode)
+			edit.filter = p->mode;
 		edit.page = FLY;
 		return;
 	}
 	if (!direction) return;
-	if (!edit.row)
-		edit.piece.mode = (edit.piece.mode + direction + FORGE_LAST_MODE + 1) % (FORGE_LAST_MODE + 1);
-	else
+	switch (forge_property_at(p->asset, edit.row))
 	{
-		int seconds = edit.piece.seconds ? edit.piece.seconds : FORGE_DEFAULT_SECONDS;
-		seconds += direction * FORGE_TIMER_STEP;
+	case GAME_TYPE: p->mode = around(p->mode + direction, FORGE_LAST_MODE + 1); break;
+	case LINK: p->value = around(p->value + direction, FORGE_MAX_VALUE + 1); break;
+	case SIZE:
+		p->value = around((p->value ? p->value : FORGE_DEFAULT_SIZE) - 1 + direction, FORGE_MAX_VALUE) + 1;
+		if (p->value == FORGE_DEFAULT_SIZE) p->value = 0;
+		break;
+	case ORDER:
+		places = forge_goal_count(forge_current(), p->asset) + (edit.source == NONE);
+		edit.order = around(edit.order + direction, places);
+		break;
+	case RESPAWN:
+		seconds = (p->seconds ? p->seconds : FORGE_DEFAULT_SECONDS) + direction * FORGE_TIMER_STEP;
 		if (seconds < FORGE_TIMER_STEP) seconds = FORGE_MAX_SECONDS;
 		if (seconds > FORGE_MAX_SECONDS) seconds = FORGE_TIMER_STEP;
-		edit.piece.seconds = seconds == FORGE_DEFAULT_SECONDS ? 0 : seconds;
+		p->seconds = seconds == FORGE_DEFAULT_SECONDS ? 0 : seconds;
+		break;
 	}
 }
 
@@ -451,18 +512,52 @@ static void rotate(unsigned char *angle, int amount)
 	*angle = (*angle + amount + FORGE_TURN) % FORGE_TURN;
 }
 
+static int stands(struct forge_piece const *p)
+{
+	int category = forge_lookup(p->asset)->category;
+	return category == FORGE_SPAWN || category == FORGE_GOAL;
+}
+
+static void take_out(struct forge_layout *draft, int piece)
+{
+	int i;
+	for (i = piece; i + 1 < draft->count; i++) draft->pieces[i] = draft->pieces[i + 1];
+	draft->count--;
+}
+
+/* The held piece goes back where it was, or at the end. A team has one flag;
+   checkpoints and hills go in their order, which is the layout's. */
+static int put(struct forge_layout *draft)
+{
+	unsigned asset = edit.piece.asset;
+	int i, at = edit.source;
+	if (at != NONE) take_out(draft, at);
+	if (asset == FORGE_RED_FLAG || asset == FORGE_BLUE_FLAG)
+		for (i = draft->count - 1; i >= 0; i--) if (draft->pieces[i].asset == asset) take_out(draft, i);
+	if (forge_property_at(asset, 0) == ORDER || forge_property_at(asset, 1) == ORDER)
+	{
+		int order = edit.order;
+		at = NONE;
+		for (i = 0; i < draft->count && at == NONE; i++)
+			if (draft->pieces[i].asset == asset && !order--) at = i;
+	}
+	if (at == NONE || at > draft->count) at = draft->count;
+	for (i = draft->count++; i > at; i--) draft->pieces[i] = draft->pieces[i - 1];
+	draft->pieces[at] = edit.piece;
+	return at;
+}
+
 static void holding(unsigned pressed, unsigned held)
 {
 	struct forge_layout draft;
+	int placed;
 	if (pressed & BACK) { release(); return; }
 	if (pressed & PICK)
 	{
 		if (edit.source != NONE)
 		{
-			int i;
 			draft = *forge_current();
-			for (i = edit.source; i + 1 < draft.count; i++) draft.pieces[i] = draft.pieces[i + 1];
-			draft.count--;
+			take_out(&draft, edit.source);
 			if (apply(&draft)) notice("Deleted");
 		}
 		release();
@@ -472,7 +567,7 @@ static void holding(unsigned pressed, unsigned held)
 	if (edit.rotating)
 	{
 		rotate(&edit.piece.yaw, !!(pressed & LEFT) - !!(pressed & RIGHT));
-		if (forge_lookup(edit.piece.asset)->category != FORGE_SPAWN)
+		if (!stands(&edit.piece))
 		{
 			rotate(&edit.piece.pitch, !!(pressed & UP) - !!(pressed & DOWN));
 			rotate(&edit.piece.roll, !!(pressed & RIGHT_BUMPER) - !!(pressed & LEFT_BUMPER));
@@ -485,26 +580,27 @@ static void holding(unsigned pressed, unsigned held)
 		rotate(&edit.piece.yaw, !!(pressed & LEFT_BUMPER) - !!(pressed & RIGHT_BUMPER));
 		if (pressed & DOWN)
 		{
-			if (forge_lookup(edit.piece.asset)->category == FORGE_SCENERY)
+			if (forge_property_at(edit.piece.asset, 0) == NONE)
 				edit.grid = (edit.grid + 1) % 3;
 			else
 			{
 				edit.before_properties = edit.piece;
+				edit.order_before = edit.order;
 				edit.page = PROPERTIES;
 				edit.row = 0;
 				return;
 			}
 		}
 	}
-	place(!edit.rotating && (held & UP));
+	/* Players start and objectives sit on the floor below. */
+	place(stands(&edit.piece) || (!edit.rotating && (held & UP)));
 	if (!(pressed & (PLACE | COPY))) return;
 	if (!edit.valid) { notice("Move inside the map"); return; }
 	draft = *forge_current();
-	if (edit.source != NONE) draft.pieces[edit.source] = edit.piece;
-	else draft.pieces[draft.count++] = edit.piece;
+	placed = put(&draft);
 	if (apply(&draft))
 	{
-		int again = pressed & COPY, placed = edit.source == NONE ? draft.count - 1 : edit.source;
+		int again = pressed & COPY;
 		platform_log("Forge: placed %s (%d placements)", forge_lookup(edit.piece.asset)->label, draft.count);
 		release();
 		if (again) hold(placed, TRUE);

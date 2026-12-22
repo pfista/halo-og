@@ -632,6 +632,9 @@ void game_initialize_for_new_map(
 	game_sound_initialize_for_new_map();
 	weather_particle_systems_initialize_for_new_map();
 	point_physics_initialize_for_new_map();
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	forge_prepare_map(game_globals->options.map_name);
+#endif
 	game_engine_initialize_for_new_map();
 	game_statistics_start();
 	update_server_new();

@@ -457,6 +457,7 @@ symbols in this file:
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
 #include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/forge_layout.h"
 #include "saved games/playlist_profile.h"
 #include "performance_audio.h"
 #include "port_config.h"
@@ -1732,7 +1733,7 @@ boolean network_game_server_idle(
 			name[index] = server->game.name[index] >= 32 && server->game.name[index] <= 126
 				? (char)server->game.name[index] : '?';
 		name[index] = 0;
-		if (forge_host_layout())
+		if (forge_host_layout() || forge_choice(server->game.map.name, NULL))
 		{
 			char original[33];
 			memcpy(original, name, sizeof(name));
@@ -2002,6 +2003,44 @@ void network_game_server_open_game(
 	return;
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+/* The layout picked with the map, ahead of the settings that start the load.
+One machine that cannot read it leaves everyone on the map as it is. */
+static void network_game_server_offer_forge(
+	struct network_game_server *server)
+{
+	struct forge_layout layout;
+	word packet[FORGE_PACKET / sizeof(word)];
+	long pass, index;
+
+	forge_skip_choice(FALSE);
+	if (network_coop_session(&server->game) || !forge_choice(server->game.map.name, &layout) ||
+		!forge_offer((byte *)packet, &layout))
+		return;
+	for (pass = 0; pass < 2; pass++)
+	{
+		for (index = 0; index < HALO_PORT_MAXIMUM_NETWORK_MACHINES; index++)
+		{
+			struct network_game_server_client_machine *machine =
+				network_game_server_get_client_machine_at_index(server, index);
+
+			if (!network_game_server_client_machine_is_joined_to_game(server, machine) ||
+				network_game_server_client_machine_is_local(server, machine))
+				continue;
+			if (pass)
+				network_game_server_send_message_to_client_machine(server, machine, packet);
+			else if (!network_game_server_forge_supported(machine))
+			{
+				forge_skip_choice(TRUE);
+				platform_show_message("Playing without the Forge layout",
+					"A player's version of the game cannot load it. This match uses the map as it is.");
+				return;
+			}
+		}
+	}
+}
+#endif
+
 boolean network_game_server_start_network_game(
 	struct network_game_server *server)
 {
@@ -2035,6 +2074,9 @@ boolean network_game_server_start_network_game(
 		struct message_server_begin_game begin_game = { 0 };
 		void *message;
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		network_game_server_offer_forge(server);
+#endif
 		/* the settings record goes out in pieces */
 		/* port: once the settings are out, the start is sent once: a machine
 		that missed it (its connection failed, and is closed) is dropped, and

@@ -15,6 +15,10 @@ from macos_multiplayer_smoke import BUILD, ROOT, prepare, read_host_invite, read
 from menu_layout_check import Console, run_tour
 
 
+# In the palette's order.
+OBJECTIVES = ("Red Flag", "Blue Flag", "Ball Start", "Hill", "Checkpoint", "Teleporter In", "Teleporter Out")
+
+
 def wait_for(process, folder, pattern, timeout=45):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and process.poll() is None:
@@ -22,6 +26,21 @@ def wait_for(process, folder, pattern, timeout=45):
             return
         time.sleep(0.15)
     raise RuntimeError(f"{folder.name} did not reach {pattern!r}, see {folder / 'game.log'}")
+
+
+def open_pause(console, folder):
+    """A game's first moments ignore Start, longer on a busy Mac."""
+    for _ in range(6):
+        console.press("start")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if "pause_1p" in console.screen():
+                run_tour(console, folder, [("expect", "pause_1p"), ("focus", "3")])
+                return
+            time.sleep(0.2)
+    if (folder / "screens").is_dir():
+        run_tour(console, folder, [("shot", "no-pause")])
+    raise RuntimeError(f"{folder.name} did not open Pause: {console.state()}")
 
 
 def stop(process):
@@ -39,18 +58,24 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--port", type=int, default=24981)
     parser.add_argument("--pictures", action="store_true")
+    parser.add_argument("--seconds", type=int, default=240, help="When both games end by themselves")
+    parser.add_argument("--host-address", help="A configured local IPv4 address; default the main one")
+    parser.add_argument("--client-address", default="127.0.0.1", help="Another one, for the joining game")
+    parser.add_argument("--build", type=Path, default=BUILD, help="Folder with halo and halo_guest.elf")
     parser.add_argument("--full-budget", action="store_true", help="Also transfer a maximum-size test layout")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True)
     host, client = output / "host", output / "client"
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
-        route.connect(("192.0.2.1", 9))
-        address = route.getsockname()[0]
+    address = args.host_address
+    if not address:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            route.connect(("192.0.2.1", 9))
+            address = route.getsockname()[0]
     with ExitStack() as stack:
         def launch(folder, invite=None):
             pictures = args.pictures and folder == host
-            env = prepare(folder, folder.name, "invite", 180, address, "127.0.0.1", "slayer", 0,
+            env = prepare(folder, folder.name, "invite", args.seconds, address, args.client_address, "slayer", 0,
                           screenshot_every=10 if pictures else 0)
             config = folder / "saves/config.toml"
             settings = [line for line in config.read_text().replace("[network]",
@@ -69,7 +94,7 @@ def main():
                                                       "defaults_revision = 1", "fullscreen = false", ""]))
             (folder / "data/init.txt").write_text("")
             stream = stack.enter_context((folder / "game.log").open("w"))
-            command = [str(BUILD / "halo"), str(BUILD / "halo_guest.elf")]
+            command = [str(args.build / "halo"), str(args.build / "halo_guest.elf")]
             if invite:
                 command.append(invite)
             process = subprocess.Popen(command, env=env, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
@@ -88,8 +113,7 @@ def main():
             if args.pictures:
                 run_tour(console, host, [("shot", name)])
 
-        press("start")
-        run_tour(console, host, [("expect", "pause_1p"), ("focus", "3")])
+        open_pause(console, host)
         if not console.state()[2].endswith("\\forge"):
             raise RuntimeError("Forge row missing")
         shot("pause")
@@ -109,25 +133,43 @@ def main():
         press("x right a right down right right down right a rt x right a right right rt")
         wait_for(server, host, r"Forge: placed Red Spawn \(3 placements\)", 4)
         shot("placed")
+        # One of each objective. The palette opens on the last thing placed.
+        press("x right")
+        shot("objectives")
+        press("b")
+        count = 3
+        for number, name in enumerate(OBJECTIVES):
+            press("x " + ("down " if number else "right ") + "a " + ("right rt" if number % 2 else "left rt"))
+            count += 1
+            wait_for(server, host, rf"Forge: placed {name} \({count} placements\)", 6)
+        shot("all-objectives")
+        press("x up up up a down")
+        shot("hill-properties")
+        press("right right a rt")
+        count += 1
+        wait_for(server, host, rf"Forge: placed Hill \({count} placements\)", 6)
         press("down")
         shot("tools")
         press("up up up a a")
         wait_for(server, host, "Forge: Layout saved", 4)
         files = list((host / "saves/u").glob("*.ogmap"))
-        if len(files) != 1 or files[0].stat().st_size != 132:
-            raise RuntimeError("Expected three saved placement records")
+        if len(files) != 1 or files[0].stat().st_size != 72 + 20 * count:
+            raise RuntimeError(f"Expected {count} saved placement records")
+        named = files[0].with_name(files[0].name[:70] + ".name")
+        if not named.is_file() or named.read_text() != "bloodgulch\n":
+            raise RuntimeError("The save does not name its map for the map list")
         data = files[0].read_bytes()
         if data[:6] != b"OGMP\x01\x00" or data[74:76] != bytes([2, 45]):
             raise RuntimeError("Expected an OG Map V1 Slayer pickup with a 45-second respawn")
         press("down up a a")
         wait_for(server, host, r"Forge: Layout cleared \(0 placements\)", 4)
-        count = 3
         if args.full_budget:
+            placed = count
             # Grow only this isolated save. The real client must reconstruct
             # 128 placements from one reliable packet, including static props.
             data = bytearray(files[0].read_bytes()[:-32])
             count = data[6] = 128
-            for i in range(count - 3):
+            for i in range(count - placed):
                 prop = bytearray(data[40:60])
                 z = struct.unpack_from("<i", prop, 8)[0]
                 struct.pack_into("<i", prop, 8, z + i + 1)
@@ -148,13 +190,11 @@ def main():
             wait_for(process, folder, r"network test: tick [^\n]*player 0:[^\n]*player 1:[^\n]*received [1-9]")
             if re.search(r"ASSERTION FAILED|Halo fault|guest abort|ui layout: ", read_log(folder), re.I):
                 raise RuntimeError(f"See diagnostics in {folder}")
-        press("start")
-        run_tour(console, host, [("expect", "pause_1p"), ("focus", "3")])
+        open_pause(console, host)
         if not console.state()[2].endswith("\\leave_game"):
             raise RuntimeError("Host should lose edit access with another machine connected")
         guest_console = Console(args.port + 1)
-        guest_console.press("start")
-        run_tour(guest_console, client, [("expect", "pause_1p"), ("focus", "3")])
+        open_pause(guest_console, client)
         if not guest_console.state()[2].endswith("\\forge"):
             raise RuntimeError("Guest save action missing")
         guest_console.press("a")

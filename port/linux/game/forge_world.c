@@ -14,9 +14,12 @@
 #include "scenario/scenario.h"
 #include "scenario/scenario_definitions.h"
 #include "forge_world.h"
+#include "forge_goals.h"
+#include "halo_custom_maps.h"
 #include "../src/game_directory.h"
 
 void platform_log(char const *format, ...);
+void platform_show_message(char const *title, char const *message);
 
 enum { MAX_ASSETS = 256, ALL_MODES = 12 };
 static struct forge_asset assets[MAX_ASSETS];
@@ -26,9 +29,27 @@ static long instances[FORGE_LIMIT];
 static long pickup_due[FORGE_LIMIT];
 static long preview = NONE;
 static int preview_source = NONE;
-static struct tag_block original_starts;
+static struct tag_block original_starts, original_flags;
 static struct player_starting_location starts[MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK];
+/* The map's markers, those the match is played on, and those in the form the
+   rules read. The rules keep pointers to the last. */
+static struct forge_marker map_markers[FORGE_MARKERS], live_markers[FORGE_MARKERS];
+static struct scenario_netgame_flag goals[FORGE_MARKERS];
+static char opened_map[HALO_CUSTOM_MAP_NAME_SIZE];
+static int map_marker_count, live_marker_count, goals_known, map_is_community;
 static int playing;
+/* A layout on its way into the next map: the host's pick, or the one the
+   host sent. It decides the markers before the rules start. */
+static struct forge_layout chosen, received;
+static int chosen_ready;
+static struct { char map[HALO_CUSTOM_MAP_NAME_SIZE]; unsigned char base[32]; int slot, skip; } choice = {"", {0}, NONE, 0};
+
+typedef char forge_marker_types_assert[(int)MARKER_FLAG == _netgame_flag_ctf_flag &&
+	(int)MARKER_BALL == _netgame_flag_oddball_ball_spawn && (int)MARKER_GATE == _netgame_flag_race_track &&
+	(int)MARKER_ENTRANCE == _netgame_flag_teleporter_source && (int)MARKER_EXIT == _netgame_flag_teleporter_target &&
+	(int)MARKER_HILL == _netgame_flag_hill && (int)PLAY_CTF == game_engine_ctf &&
+	(int)PLAY_ODDBALL == game_engine_oddball && (int)PLAY_KING == game_engine_king &&
+	(int)PLAY_RACE == game_engine_race ? 1 : -1];
 
 int forge_is_pickup(struct forge_asset const *asset)
 {
@@ -80,6 +101,9 @@ static void catalog(void)
 		"needler", "plasma pistol", "plasma rifle"
 	};
 	static char const *const equipment[] = {"health pack", "active camouflage", "over shield"};
+	static char const *const objectives[] = {
+		"Red Flag", "Blue Flag", "Ball Start", "Hill", "Checkpoint", "Teleporter In", "Teleporter Out"
+	};
 	/* V1 role IDs are stable across maps. Resolve a role only from the
 	   approved definitions above. Never substitute a different power tier. */
 	static struct { unsigned short id; int first, second; char const *label; } const roles[] = {
@@ -94,7 +118,8 @@ static void catalog(void)
 	int i;
 	asset_count = 0;
 	tag_iterator_new(&it, 'scen');
-	while (asset_count < (int)(MAX_ASSETS - NUMBEROF(weapons) - NUMBEROF(equipment) - NUMBEROF(roles) - 2)
+	while (asset_count < (int)(MAX_ASSETS - NUMBEROF(weapons) - NUMBEROF(equipment) - NUMBEROF(roles) -
+		NUMBEROF(objectives) - 2)
 		&& (index = tag_iterator_next(&it)) != NONE)
 	{
 		struct _object_definition const *d = &object_definition_get(index)->object;
@@ -128,6 +153,8 @@ static void catalog(void)
 	}
 	add_asset(FORGE_SPAWN, NONE, FORGE_RED_START, "Red Spawn", 0.25f);
 	add_asset(FORGE_SPAWN, NONE, FORGE_BLUE_START, "Blue Spawn", 0.25f);
+	for (i = 0; i < (int)NUMBEROF(objectives); i++)
+		add_asset(FORGE_GOAL, NONE, (unsigned short)(FORGE_RED_FLAG + i), objectives[i], 0.25f);
 	for (i = 0; i < (int)NUMBEROF(roles); i++)
 	{
 		index = available[roles[i].first];
@@ -147,28 +174,122 @@ struct forge_asset const *forge_lookup(unsigned id)
 
 struct forge_layout const *forge_current(void) { return &world; }
 
-int forge_objective_type(int mode)
+/* The map's own markers, once, before anything of ours stands in for them. */
+static void goals_open(void)
 {
-	switch (mode)
+	struct tag_block const *block = &global_scenario_get()->netgame_flags;
+	struct scenario_netgame_flag const *flags = block->address;
+	int i;
+	if (goals_known) return;
+	goals_known = TRUE;
+	original_flags = *block;
+	original_starts = global_scenario_get()->players;
+	/* No map comes near the limit. One that did would keep its markers and
+	   take no layout with objectives. */
+	map_marker_count = block->count > FORGE_MARKERS ? NONE : block->count;
+	for (i = 0; i < map_marker_count; i++)
 	{
-	case game_engine_ctf: return _netgame_flag_ctf_flag;
-	case game_engine_oddball: return _netgame_flag_oddball_ball_spawn;
-	case game_engine_king: return _netgame_flag_hill;
-	case game_engine_race: return _netgame_flag_race_track;
-	default: return NONE;
+		map_markers[i].x = flags[i].position.x;
+		map_markers[i].y = flags[i].position.y;
+		map_markers[i].z = flags[i].position.z;
+		map_markers[i].facing = flags[i].facing;
+		map_markers[i].type = flags[i].type;
+		map_markers[i].id = flags[i].team_index;
 	}
+	live_marker_count = MAX(0, map_marker_count);
+	memcpy(live_markers, map_markers, sizeof(live_markers));
+}
+
+/* What a match of this kind is played on with this layout. A converted map
+   gets what it lacks from its starts; the Xbox's own are left as they are. */
+static int markers_for(struct forge_marker *out, struct forge_layout const *layout, int mode, int *made)
+{
+	static struct forge_start points[MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK];
+	struct player_starting_location const *base = original_starts.address;
+	int i, pass, authored, count, start_count = 0;
+	if (map_marker_count == NONE) return NONE;
+	authored = count = forge_goals_merge(out, map_markers, map_marker_count, layout, mode);
+	if (count < 0 || !map_is_community) return count;
+	/* Every start, if the map marks none for this game type. */
+	for (pass = 0; pass < 2 && !start_count; pass++)
+		for (i = 0; i < original_starts.count && start_count < (int)NUMBEROF(points); i++)
+			if (pass || match_game_type(mode, 4, base[i].game_types))
+			{
+				points[start_count].x = base[i].position.x;
+				points[start_count].y = base[i].position.y;
+				points[start_count].z = base[i].position.z;
+				points[start_count++].team = base[i].team_index;
+			}
+	count = forge_goals_complete(out, count, points, start_count, mode);
+	if (made) *made = count != authored;
+	return count;
+}
+
+struct forge_marker const *forge_markers(int mode, int *count)
+{
+	static struct forge_marker markers[FORGE_MARKERS];
+	*count = MAX(0, markers_for(markers, &world, mode, NULL));
+	return markers;
+}
+
+/* TRUE if the match is now played on other markers than before. */
+static int publish_goals(struct forge_layout const *layout)
+{
+	static struct forge_marker next[FORGE_MARKERS];
+	struct tag_block *block = &global_scenario_get()->netgame_flags;
+	int i, count = markers_for(next, layout, game_engine_get_variant()->game_engine_index, NULL);
+	if (count < 0 || (count == live_marker_count && !memcmp(next, live_markers, count * sizeof(*next)))) return FALSE;
+	memset(goals, 0, sizeof(goals));
+	for (i = 0; i < count; i++)
+	{
+		goals[i].position.x = next[i].x;
+		goals[i].position.y = next[i].y;
+		goals[i].position.z = next[i].z;
+		goals[i].facing = next[i].facing;
+		goals[i].type = next[i].type;
+		goals[i].team_index = next[i].id;
+	}
+	memcpy(live_markers, next, sizeof(live_markers));
+	live_marker_count = count;
+	block->address = goals;
+	block->count = count;
+	return TRUE;
+}
+
+static void publish_starts(struct forge_layout const *layout)
+{
+	struct tag_block *block = &global_scenario_get()->players;
+	int i, count = original_starts.count;
+	for (i = 0; layout && i < layout->count; i++)
+	{
+		struct forge_piece const *p = &layout->pieces[i];
+		struct player_starting_location *start = &starts[count];
+		if (p->asset != FORGE_RED_START && p->asset != FORGE_BLUE_START) continue;
+		memset(start, 0, sizeof(*start));
+		start->position = forge_position(p);
+		start->facing = p->yaw * DEGREES_TO_RADIANS(360.f / FORGE_TURN);
+		start->team_index = p->asset == FORGE_BLUE_START;
+		start->structure_bsp_reference_index = global_structure_bsp_index_get();
+		start->game_types[0] = p->mode ? p->mode : ALL_MODES;
+		count++;
+	}
+	if (count == original_starts.count) return;
+	if (original_starts.count)
+		memcpy(starts, original_starts.address, original_starts.count * sizeof(*starts));
+	block->address = starts;
+	block->count = count;
 }
 
 /* Check the draft, including its extra starts, without replacing the live
    scenario or promising that every variant will play well. */
 char const *forge_mode_check(int mode)
 {
-	struct tag_block const *flags = &global_scenario_get()->netgame_flags;
 	struct player_starting_location const *base = original_starts.address;
-	struct scenario_netgame_flag const *markers = flags->address;
-	int i, count = 0, red = 0, blue = 0, points = 0;
+	static struct forge_marker found[FORGE_MARKERS];
+	int i, count = 0, red = 0, blue = 0, points = 0, made = FALSE, markers;
 	unsigned seen = 0;
-	int type = forge_objective_type(mode);
+	int type = mode == game_engine_ctf ? MARKER_FLAG : mode == game_engine_oddball ? MARKER_BALL :
+		mode == game_engine_king ? MARKER_HILL : mode == game_engine_race ? MARKER_GATE : NONE;
 	for (i = 0; i < original_starts.count; i++)
 		if (match_game_type(mode, 4, base[i].game_types))
 		{
@@ -185,23 +306,44 @@ char const *forge_mode_check(int mode)
 	}
 	if (!count) return "No starts";
 	if (mode == game_engine_ctf && (!red || !blue)) return red ? "No blue starts" : "No red starts";
-	for (i = 0; type != NONE && i < flags->count; i++)
+	markers = markers_for(found, &world, mode, &made);
+	if (markers < 0) return "Too many markers";
+	for (i = 0; type != NONE && i < markers; i++)
 	{
-		int id = markers[i].team_index;
-		if (markers[i].type != type) continue;
+		int id = found[i].id;
+		if (found[i].type != type) continue;
 		points++;
-		if (mode == game_engine_ctf || mode == game_engine_race)
+		if (type == MARKER_FLAG || type == MARKER_GATE)
 		{
-			if (!VALID_INDEX(id, (mode == game_engine_ctf ? 2 : 32))) return "Invalid goal ID";
+			if (!VALID_INDEX(id, (type == MARKER_FLAG ? 2 : FORGE_MAXIMUM_GATES))) return "Invalid goal ID";
 			if (seen & (1u << id)) return "Duplicate ID";
 			seen |= 1u << id;
 		}
 	}
-	if (mode == game_engine_ctf && seen != 3) return "Missing base";
-	if (mode == game_engine_race && (seen & 3) != 3) return "Missing gates";
-	if (mode == game_engine_oddball && !points) return "No ball starts";
-	if (mode == game_engine_king && points < 3) return "Check hill";
+	if (type == MARKER_FLAG && seen != 3) return "Missing base";
+	if (type == MARKER_GATE && points < 2) return "Missing gates";
+	if (type == MARKER_BALL && !points) return "No ball starts";
+	if (type == MARKER_HILL && !points) return "No hill";
+	if (made) return "Automatic goals";
 	return count < 4 ? "Few starts" : NULL;
+}
+
+/* The save, and the map's name for the list of maps to host. */
+int forge_save_slot(struct forge_layout const *layout, int slot)
+{
+	return forge_save(layout, slot) && (!opened_map[0] || forge_name_map(layout->base, opened_map));
+}
+
+/* Saves from before the map list offered them have no name yet. */
+void forge_name_saves(void)
+{
+	int slot;
+	for (slot = 0; opened_map[0] && slot < FORGE_SLOT_COUNT; slot++)
+		if (forge_slot_used(world.base, slot))
+		{
+			forge_name_map(world.base, opened_map);
+			return;
+		}
 }
 
 int forge_can_copy(void)
@@ -229,12 +371,13 @@ int forge_copy_guest(void)
 		else if (empty == NONE && !forge_slot_used(world.base, slot)) empty = slot;
 	}
 	if (empty == NONE) return -1;
-	return forge_save(&world, empty) ? empty + 1 : 0;
+	return forge_save_slot(&world, empty) ? empty + 1 : 0;
 }
 
 struct forge_layout const *forge_host_layout(void)
 {
-	return playing && world.count && global_network_game_server_get() ? &world : NULL;
+	if (!global_network_game_server_get()) return NULL;
+	return chosen_ready ? &chosen : playing && world.count ? &world : NULL;
 }
 
 int forge_world_open(void)
@@ -244,7 +387,7 @@ int forge_world_open(void)
 		global_scenario_get()->structure_bsp_references.count != 1) return FALSE;
 	if (asset_count) return !memcmp(world.base, base, 32);
 	memcpy(world.base, base, 32);
-	original_starts = global_scenario_get()->players;
+	goals_open();
 	memset(instances, 0xff, sizeof(instances));
 	catalog();
 	return TRUE;
@@ -253,10 +396,12 @@ int forge_world_open(void)
 void forge_world_close(void)
 {
 	if (playing) game_directory_share_forge(NULL, 0);
-	if (asset_count && global_scenario_get()->players.address == starts)
+	if (goals_known && global_scenario_get()->players.address == starts)
 		global_scenario_get()->players = original_starts;
+	if (goals_known && global_scenario_get()->netgame_flags.address == goals)
+		global_scenario_get()->netgame_flags = original_flags;
 	memset(&world, 0, sizeof(world));
-	asset_count = playing = 0;
+	asset_count = playing = goals_known = chosen_ready = 0;
 	preview = preview_source = NONE;
 }
 
@@ -351,26 +496,49 @@ int forge_preview(struct forge_piece const *piece, int source)
 	return TRUE;
 }
 
-/* Reserve missing objects before releasing old ones. A broken save, unknown
-   tag or exhausted pool must leave the draft intact. */
-int forge_replace(struct forge_layout const *next)
+/* Whether this map has everything the layout names, and room for it. */
+static int refuse(int piece, char const *why)
 {
-	long staged[FORGE_LIMIT];
-	int i, j, extra = 0, pickups = 0;
-	boolean keep[FORGE_LIMIT] = {0}, added[FORGE_LIMIT] = {0};
+	platform_log("Forge: layout refused, object %d %s", piece + 1, why);
+	return FALSE;
+}
+
+static int layout_fits(struct forge_layout const *next)
+{
+	static struct forge_marker markers[FORGE_MARKERS];
+	int i, extra = 0, pickups = 0, objectives = 0;
 	if (next->count < 0 || next->count > FORGE_LIMIT || memcmp(next->base, world.base, 32)) return FALSE;
 	for (i = 0; i < next->count; i++)
 	{
 		struct forge_piece const *piece = &next->pieces[i];
 		struct forge_asset const *asset = forge_lookup(piece->asset);
 		real_point3d pos = forge_position(piece);
-		if (!asset || !forge_point_valid(&pos) || (piece->seconds && !forge_is_pickup(asset)) ||
-			(piece->mode && asset->category == FORGE_SCENERY)) return FALSE;
+		if (!asset) return refuse(i, "is not in this map");
+		if (!forge_point_valid(&pos)) return refuse(i, "is outside the map");
+		if ((piece->seconds && !forge_is_pickup(asset)) || (piece->mode && asset->category == FORGE_SCENERY) ||
+			(forge_goal_mode(piece->asset) && piece->mode != forge_goal_mode(piece->asset)))
+			return refuse(i, "has settings of another kind");
 		if (asset->category == FORGE_SPAWN) extra++;
+		if (asset->category == FORGE_GOAL) objectives++;
 		if (forge_is_pickup(asset)) pickups++;
 	}
-	if (pickups > 32 || original_starts.count + extra > MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK)
-		return FALSE;
+	if (objectives)
+	{
+		if (!forge_goals_fit(next)) return FALSE;
+		for (i = game_engine_ctf; i <= FORGE_LAST_MODE; i++)
+			if (markers_for(markers, next, i, NULL) < 0) return FALSE;
+	}
+	return pickups <= 32 && original_starts.count + extra <= MAXIMUM_SCENARIO_PLAYERS_PER_BLOCK;
+}
+
+/* Reserve missing objects before releasing old ones. A broken save, unknown
+   tag or exhausted pool must leave the draft intact. */
+int forge_replace(struct forge_layout const *next)
+{
+	long staged[FORGE_LIMIT];
+	int i, j;
+	boolean keep[FORGE_LIMIT] = {0}, added[FORGE_LIMIT] = {0};
+	if (!layout_fits(next)) return FALSE;
 	memset(staged, 0xff, sizeof(staged));
 	for (i = 0; i < next->count; i++)
 	{
@@ -422,40 +590,80 @@ void forge_begin_building(void)
 
 void forge_begin_play(void)
 {
-	struct tag_block *block = &global_scenario_get()->players;
-	int i, count = original_starts.count;
 	playing = TRUE;
-	for (i = 0; i < world.count; i++)
+	memset(pickup_due, 0, sizeof(pickup_due));
+	publish_starts(&world);
+	/* The rules hold on to the markers they started with. A layout that was
+	   ready before the map loaded has not changed them since. */
+	if (publish_goals(&world))
 	{
-		struct forge_piece const *p = &world.pieces[i];
-		struct forge_asset const *asset = forge_lookup(p->asset);
-		if (asset->category == FORGE_SPAWN)
-		{
-			struct player_starting_location *start = &starts[count++];
-			memset(start, 0, sizeof(*start));
-			start->position = forge_position(p);
-			start->facing = p->yaw * DEGREES_TO_RADIANS(360.f / FORGE_TURN);
-			start->team_index = p->asset == FORGE_BLUE_START;
-			start->structure_bsp_reference_index = global_structure_bsp_index_get();
-			start->game_types[0] = p->mode ? p->mode : ALL_MODES;
-		}
-		pickup_due[i] = 0;
-	}
-	if (count > original_starts.count)
-	{
-		if (original_starts.count)
-			memcpy(starts, original_starts.address, original_starts.count * sizeof(*starts));
-		block->address = starts;
-		block->count = count;
+		platform_log("Forge: the match starts over on the layout's objectives");
+		game_engine_restart_objectives();
 	}
 	platform_log("Forge: playing %d placements", world.count);
 }
+
+/* Before the rules look at the map: they place flags and lay out the hill or
+   the track as they start, on every machine. */
+void forge_prepare_map(char const *map)
+{
+	struct forge_layout const *layout = NULL;
+	if (!game_engine_running() || global_scenario_get()->type != _scenario_type_multiplayer) return;
+	map_is_community = native_map_is_community(map);
+	snprintf(opened_map, sizeof(opened_map), "%s", native_map_basename(map));
+	goals_open();
+	if (global_network_game_server_get())
+	{
+		if (!choice.skip && forge_choice(map, NULL))
+		{
+			chosen_ready = forge_world_open() && forge_load(&chosen, world.base, choice.slot) && layout_fits(&chosen);
+			if (chosen_ready) layout = &chosen;
+			else platform_show_message("Forge layout unavailable",
+				"It does not fit this version of the map. The match uses the map as it is.");
+		}
+	}
+	else if (received.count && forge_world_open() && layout_fits(&received)) layout = &received;
+	publish_starts(layout);
+	if (publish_goals(layout))
+		platform_log("Forge: %d markers for this match, the map has %d", live_marker_count, map_marker_count);
+}
+
+/* The map list's pick. Another map, or the same one without a layout, ends it. */
+void forge_choose(char const *map, unsigned char const *base, int slot)
+{
+	choice.slot = slot;
+	choice.skip = FALSE;
+	snprintf(choice.map, sizeof(choice.map), "%s", native_map_basename(map));
+	if (slot != NONE) memcpy(choice.base, base, sizeof(choice.base));
+}
+
+int forge_choice(char const *map, struct forge_layout *layout)
+{
+	if (choice.slot == NONE || _stricmp(native_map_basename(map), choice.map)) return 0;
+	if (layout && !forge_load(layout, choice.base, choice.slot)) return 0;
+	return choice.slot + 1;
+}
+
+void forge_skip_choice(int skip) { choice.skip = skip; }
+
+void forge_receive(struct forge_layout const *layout)
+{
+	if (layout) received = *layout;
+	else received.count = 0;
+}
+
+int forge_received(void) { return received.count != 0; }
 
 /* The host replicates pickups normally. Never reclaim a carried item. */
 void forge_update(void)
 {
 	int i;
 	long now;
+	if (chosen_ready && global_network_game_server_get())
+	{
+		chosen_ready = FALSE;
+		if (forge_replace(&chosen)) forge_begin_play();
+	}
 	if (!playing || !global_network_game_server_get() || !world.count) return;
 	now = game_time_get();
 	for (i = 0; i < world.count; i++)
@@ -479,9 +687,10 @@ void forge_update(void)
 	}
 }
 
-int forge_install_guest(struct forge_layout const *layout)
+int forge_install_guest(void)
 {
-	if (global_network_game_server_get() || !forge_world_open() || !forge_replace(layout)) return FALSE;
+	if (global_network_game_server_get() || !forge_world_open() || !forge_replace(&received)) return FALSE;
 	forge_begin_play();
+	received.count = 0;
 	return TRUE;
 }

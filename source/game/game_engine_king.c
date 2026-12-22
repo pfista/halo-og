@@ -1048,7 +1048,7 @@ static void king_calculate_hill_state(
 static long find_next_hill(
 	long hill_id)
 {
-	long next_hill_id;
+	long next_hill_id = hill_id;
 	short start_index = random_range(0, king_engine_num_hills);
 	short i;
 
@@ -1060,8 +1060,9 @@ static long find_next_hill(
 			return king_engine_hills[hill_index];
 	}
 
-	/* January and the later Xbox build both leave the no-candidate result
-	 * undefined. The caller expects maps to provide at least two hill ids. */
+	/* (port) January and the later Xbox build both leave the no-candidate
+	 * result undefined: their maps have at least two hills. A map or a Forge
+	 * layout with one keeps it where it is. */
 	return next_hill_id;
 }
 

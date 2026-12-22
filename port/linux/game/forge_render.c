@@ -12,6 +12,7 @@
 #include "scenario/scenario_definitions.h"
 #include "text/draw_string.h"
 #include "forge_editor.h"
+#include "forge_goals.h"
 
 static real_argb_color const white = {1.f, 0.95f, 1.f, 1.f};
 static real_argb_color const blue = {1.f, 0.51f, 0.83f, 1.f};
@@ -64,29 +65,109 @@ static void marker(struct forge_piece const *piece, real_argb_color const *color
 	draw_marker(forge_position(piece), piece->yaw * DEGREES_TO_RADIANS(360.f / FORGE_TURN), color);
 }
 
-/* Only Forge placements are selectable. The camera can inspect the
-   base's objective markers without moving them or changing a running game. */
+static void line(real_point3d const *a, real_point3d const *b, real rise, real_argb_color const *color)
+{
+	real_point3d from = *a, to = *b;
+	from.z += rise;
+	to.z += rise;
+	rasterizer_debug_line(&from, &to, color);
+}
+
+static real_point3d marker_point(struct forge_marker const *m)
+{
+	real_point3d point;
+	point.x = m->x;
+	point.y = m->y;
+	point.z = m->z;
+	return point;
+}
+
+/* Everything the match would be played on, the map's own and the layout's.
+   Only the layout's can be picked up. A track runs from gate to gate, a hill
+   and a teleporter show how they join up. */
 static void objectives(int mode)
 {
-	struct tag_block const *flags = &global_scenario_get()->netgame_flags;
-	struct scenario_netgame_flag const *markers = flags->address;
-	int i, type = forge_objective_type(mode);
-	if (type == NONE) return;
-	for (i = 0; i < flags->count; i++)
+	int count, i, k;
+	struct forge_marker const *markers = forge_markers(mode, &count);
+	int type = mode == PLAY_CTF ? MARKER_FLAG : mode == PLAY_ODDBALL ? MARKER_BALL :
+		mode == PLAY_KING ? MARKER_HILL : mode == PLAY_RACE ? MARKER_GATE : NONE;
+	for (i = 0; i < count; i++)
 	{
-		struct scenario_netgame_flag const *f = markers + i;
-		real_argb_color const *color = type == _netgame_flag_ctf_flag ? (f->team_index ? &blue : &red) : &white;
-		real_point3d top = f->position;
-		if (f->type != type) continue;
+		struct forge_marker const *m = markers + i, *next = NULL, *first = NULL;
+		real_argb_color const *color = m->type == MARKER_FLAG ? (m->id ? &blue : &red) :
+			m->type == MARKER_ENTRANCE || m->type == MARKER_EXIT ? &blue : &white;
+		real_point3d base = marker_point(m), top = base;
+		if (m->type != type && m->type != MARKER_ENTRANCE && m->type != MARKER_EXIT) continue;
 		top.z += 1.25f;
-		rasterizer_debug_line(&f->position, &top, color);
-		draw_marker(top, f->facing, color);
+		if (m->type == MARKER_HILL)
+		{
+			/* The rules stretch the hill around its points; those of one
+			   hill are listed together. */
+			top.z = base.z + 0.8f;
+			rasterizer_debug_line(&base, &top, color);
+			for (k = 0; k < count; k++)
+				if (markers[k].type == type && markers[k].id == m->id)
+				{
+					if (!first) first = markers + k;
+					if (k > i && !next) next = markers + k;
+				}
+			if (!next) next = first;
+		}
+		else
+		{
+			rasterizer_debug_line(&base, &top, color);
+			if (m->type != MARKER_EXIT) draw_marker(top, m->facing, color);
+			for (k = 0; k < count && !next; k++)
+				if (m->type == MARKER_ENTRANCE && markers[k].type == MARKER_EXIT && markers[k].id == m->id)
+					next = markers + k;
+				else if (m->type == MARKER_GATE && markers[k].type == type && markers[k].id == m->id + 1)
+					next = markers + k;
+			for (k = 0; k < count && !next && m->type == MARKER_GATE; k++)
+				if (markers[k].type == type && (!first || markers[k].id < first->id)) first = markers + k;
+			if (!next) next = first;
+		}
+		if (next && next != m)
+		{
+			real_point3d end = marker_point(next);
+			line(&base, &end, m->type == MARKER_HILL ? 0.8f : 0.6f, color);
+		}
 	}
+}
+
+/* A layout's own hill, at the size it will have. */
+static void ring(struct forge_piece const *p, real_argb_color const *color)
+{
+	real_point3d centre = forge_position(p), a, b;
+	real radius = forge_hill_radius(p->value);
+	int i;
+	for (i = 0; i < FORGE_HILL_CORNERS; i++)
+	{
+		real from = i * DEGREES_TO_RADIANS(360.f / FORGE_HILL_CORNERS);
+		real to = (i + 1) * DEGREES_TO_RADIANS(360.f / FORGE_HILL_CORNERS);
+		a = b = centre;
+		a.x += radius * cosine(from); a.y += radius * sine(from);
+		b.x += radius * cosine(to); b.y += radius * sine(to);
+		line(&a, &b, 0.02f, color);
+		line(&a, &b, 0.8f, color);
+		b = a;
+		b.z += 0.8f;
+		rasterizer_debug_line(&a, &b, color);
+	}
+}
+
+/* "Checkpoint 3" or "Teleporter In B": what tells one from another. */
+static void describe(char *text, int size, struct forge_piece const *p, int order)
+{
+	char const *name = forge_lookup(p->asset)->label;
+	if (p->asset == FORGE_ENTRANCE || p->asset == FORGE_EXIT) snprintf(text, size, "%s %c", name, 'A' + p->value);
+	else if (forge_property_at(p->asset, 0) == ORDER || forge_property_at(p->asset, 1) == ORDER)
+		snprintf(text, size, "%s %d", name, order + 1);
+	else snprintf(text, size, "%s", name);
 }
 
 static void panel(struct forge_editor const *e, int right, int mid)
 {
-	static char const *const categories[] = {"SCENERY", "PICKUPS", "SPAWNS", "WEAPON ROLES"};
+	static char const *const categories[] = {"SCENERY", "PICKUPS", "SPAWNS", "OBJECTIVES", "WEAPON ROLES"};
 	static char const *const actions[] = {
 		"Play layout", "Game types", "Save & share", "Grid", "Undo", "Redo", "Save layout", "Load layout", "Clear layout"
 	};
@@ -104,7 +185,7 @@ static void panel(struct forge_editor const *e, int right, int mid)
 	if (e->page == PALETTE)
 		snprintf(text, sizeof(text), "<  %s  >     %d / %d", categories[e->category], e->row + 1, count);
 	else if (e->page == PROPERTIES)
-		snprintf(text, sizeof(text), "%s", forge_lookup(e->piece.asset)->label);
+		describe(text, sizeof(text), &e->piece, e->order);
 	else if (e->page == MODES) snprintf(text, sizeof(text), "GAME TYPES");
 	else snprintf(text, sizeof(text), "%s", e->page == TOOLS ? "FORGE TOOLS" :
 		e->page == SAVE ? (e->sharing ? "SAVE & SHARE" : "SAVE LAYOUT") : e->page == LOAD ? "LOAD LAYOUT" : "CONFIRM");
@@ -118,9 +199,18 @@ static void panel(struct forge_editor const *e, int right, int mid)
 		char const *problem = NULL;
 		if (e->page == PROPERTIES)
 		{
-			if (!i) snprintf(text, sizeof(text), "Game      < %s >", modes[e->piece.mode]);
-			else snprintf(text, sizeof(text), "Respawn      < %d s >",
-				e->piece.seconds ? e->piece.seconds : FORGE_DEFAULT_SECONDS);
+			int half = e->piece.value ? e->piece.value : FORGE_DEFAULT_SIZE;
+			switch (forge_property_at(e->piece.asset, i))
+			{
+			case GAME_TYPE: snprintf(text, sizeof(text), "Game      < %s >", modes[e->piece.mode]); break;
+			case RESPAWN:
+				snprintf(text, sizeof(text), "Respawn      < %d s >",
+					e->piece.seconds ? e->piece.seconds : FORGE_DEFAULT_SECONDS);
+				break;
+			case SIZE: snprintf(text, sizeof(text), "Size      < %d.%d >", half / 2, half % 2 * 5); break;
+			case LINK: snprintf(text, sizeof(text), "Link      < %c >", 'A' + e->piece.value); break;
+			case ORDER: snprintf(text, sizeof(text), "Number      < %d >", e->order + 1); break;
+			}
 		}
 		else if (e->page == MODES)
 		{
@@ -168,6 +258,7 @@ void forge_draw(void)
 			line1 = "Start play and share a public copy for this match.";
 		if (e->page == MODES) line1 = "Filter placements and show the map's objectives.";
 		if (e->page == PROPERTIES) line1 = "Left / Right   Change       Up / Down   Select";
+		if (e->page == PALETTE && e->category == FORGE_GOAL) line1 = "The first of a kind replaces the map's own.";
 		if (e->page == PALETTE && e->category == FORGE_ROLE) line1 = "Weapon roles follow the host's weapon settings.";
 		line2 = e->page == PALETTE ? "Enter  Choose      Backspace  Fly      Down in flight  Tools" :
 			e->page == PROPERTIES ? "Enter  Apply       Backspace  Cancel" :
@@ -184,14 +275,19 @@ void forge_draw(void)
 			struct forge_piece const *p = &forge_current()->pieces[i];
 			if (e->filter && p->mode && e->filter != p->mode) continue;
 			if (i == e->source || i == e->target || forge_lookup(p->asset)->category == FORGE_SCENERY) continue;
-			marker(p, forge_is_pickup(forge_lookup(p->asset)) ? &gold : p->asset == FORGE_RED_START ? &red : &blue);
+			marker(p, p->asset == FORGE_RED_START || p->asset == FORGE_RED_FLAG ? &red :
+				p->asset == FORGE_BLUE_START || p->asset == FORGE_BLUE_FLAG ? &blue : &gold);
+			if (p->asset == FORGE_HILL) ring(p, &gold);
 		}
 		if (focus)
 		{
+			char name[48];
 			marker(focus, e->holding && !e->valid ? &red : &gold);
+			if (focus->asset == FORGE_HILL) ring(focus, e->holding && !e->valid ? &red : &gold);
 			box(18, 51, 278, 28, 0xcd061c34);
-			if (e->holding) snprintf(text, sizeof(text), "%s    %d deg", forge_lookup(focus->asset)->label, focus->yaw * 15);
-			else snprintf(text, sizeof(text), "%s", forge_lookup(focus->asset)->label);
+			describe(name, sizeof(name), focus, e->holding ? e->order : forge_goal_order(forge_current(), e->target));
+			if (e->holding) snprintf(text, sizeof(text), "%s    %d deg", name, focus->yaw * 15);
+			else snprintf(text, sizeof(text), "%s", name);
 			label(29, 54, 262, e->holding && !e->valid ? &red : &gold, text);
 		}
 		box(x - 7, y - 1, 4, 2, 0xffa6e9ff);
@@ -200,13 +296,15 @@ void forge_draw(void)
 		box(x - 1, y + 3, 2, 4, 0xffa6e9ff);
 		if (e->rotating)
 		{
-			line1 = "Left / Right   Turn        Up / Down   Tilt        LB / RB   Roll";
+			int category = forge_lookup(e->piece.asset)->category;
+			line1 = category == FORGE_SPAWN || category == FORGE_GOAL ? "Left / Right   Turn" :
+				"Left / Right   Turn        Up / Down   Tilt        LB / RB   Roll";
 			line2 = "Release LT / Right mouse to fly";
 		}
 		else if (e->holding)
 		{
 			line1 = "RT/Click  Place    Y/Tab  Stamp    LT/R-click  Rotate";
-			line2 = forge_lookup(e->piece.asset)->category != FORGE_SCENERY ?
+			line2 = forge_property_at(e->piece.asset, 0) != NONE ?
 				"Down  Properties     Up  Ground     X  Delete     B  Cancel" :
 				e->source == NONE ? "Left/Right  Reach    Up  Ground    Down  Grid    B  Cancel" :
 				"X/E  Delete    B/Backspace  Cancel    Hold Up  Ground";

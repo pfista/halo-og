@@ -13,6 +13,7 @@ struct forge_editor
 	int page, row, category, asset, slot, grid, confirm, rotating;
 	int sharing, wait_for_rise_release, filter, private_game;
 	int slots[FORGE_SLOT_COUNT];
+	int order, order_before; /* the held checkpoint's or hill's place among its kind */
 	unsigned held;
 	real reach, notice_seconds, repeat;
 	char notice[80];
@@ -27,5 +28,9 @@ int forge_category_asset(int category, int row);
 int forge_category_count(int category);
 int forge_menu_rows(void);
 int forge_tool_action(int row);
+
+/* What a held piece lets the player change, one row each, or NONE. */
+enum forge_property { GAME_TYPE, RESPAWN, SIZE, LINK, ORDER };
+int forge_property_at(unsigned asset, int row);
 
 #endif

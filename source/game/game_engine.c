@@ -2850,6 +2850,46 @@ void game_engine_flag_reset(
 	return;
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+/* port: Forge moved this match's objectives while its host was alone in it.
+The rules keep the places they started with: their flags and balls go, and
+they start over on the new ones. */
+void game_engine_restart_objectives(
+	void)
+{
+	long objectives[MAXIMUM_ODDBALLS + 2];
+	long count = 0;
+	long index;
+	struct object_iterator iterator;
+	struct data_iterator players;
+	struct player_datum *player;
+
+	if (!game_engine || !game_engine->initialize_for_new_map || network_game_distributed_client())
+		return;
+	object_iterator_new(&iterator, _object_mask_weapon, 0);
+	while (count < NUMBEROF(objectives) && object_iterator_next(&iterator))
+	{
+		if (weapon_is_flag(iterator.index))
+			objectives[count++] = iterator.index;
+	}
+	for (index = 0; index < count; index++)
+	{
+		long unit_index = object_get(objectives[index])->object.parent_object_index;
+
+		if (unit_index != NONE)
+			unit_drop_current_weapon(unit_index, TRUE);
+		object_delete(objectives[index]);
+	}
+	data_iterator_new(&players, player_data);
+	while ((player = data_iterator_next(&players)))
+		player->teleporter_index = NONE;
+	csmemset(global_goal, 0, sizeof(global_goal));
+	game_engine->initialize_for_new_map();
+
+	return;
+}
+#endif
+
 void ticks_to_unicode_time_string(
 	long ticks,
 	unsigned long character_count,

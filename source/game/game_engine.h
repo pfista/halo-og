@@ -359,6 +359,9 @@ boolean match_game_type(
 	long game_type,
 	long count,
 	short const *game_types);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+void game_engine_restart_objectives(void);
+#endif
 void game_engine_flag_reset(
 	long weapon_index,
 	union real_point3d const *position);
