@@ -28,9 +28,7 @@ Conventions carried over from the Xbox:
 #include "halo_ui_pointer.h"
 #include "halo_frame_pacing.h"
 #include "port_config.h"
-#ifndef HALO_ANDROID
 #include "desktop_render_scale.h"
-#endif
 #ifdef HALO_MACOS
 #include "../../macos/renderer_config.h"
 #endif
@@ -118,9 +116,7 @@ frames, after one is presented (halo_screen_commit). */
 render target the size of the screen has per unit of it */
 static long screen_width;
 static float screen_scale[2] = { 1.0f, 1.0f };
-#ifndef HALO_ANDROID
 static long screen_render_maximum = 4096;
-#endif
 static long ui_offset;
 #define UI_OFFSET ((GLint)ui_offset)
 
@@ -157,6 +153,9 @@ static void screen_mode_choose(long *width, float scale[2])
 		if (*width != wanted && *width != (wanted & ~1L))
 			scale[0] = scale[1] = scale[0] < scale[1] ? scale[0] : scale[1];
 	}
+#endif
+	/* Android's logical width also stays in 480-line game coordinates.
+	 * Only render targets follow the physical drawable and GPU limit. */
 	{
 		int drawable_width = 0, drawable_height = 0;
 		long requested = config_integer("display.render_height");
@@ -172,7 +171,6 @@ static void screen_mode_choose(long *width, float scale[2])
 		halo_desktop_render_scale(requested, *width, drawable_width, drawable_height,
 			screen_render_maximum, scale);
 	}
-#endif
 }
 
 long halo_screen_width(void)
@@ -599,37 +597,9 @@ static void frame_pacing_wait(void)
 }
 #endif
 
-/* Optional presentation frame rate cap (display.frame_limit on macOS, or
-HALO_FRAME_LIMIT on platforms where port_config.c does not register it; 0 is
-uncapped). Only paces completed frames while Smooth Motion interpolation is on,
+/* Only pace completed frames while Smooth Motion interpolation is on,
 leaving the original 30 Hz simulation and 60 Hz vblank untouched. */
 static struct halo_frame_pacing gl_frame_limit_pacing;
-
-static long gl_frame_limit_setting(void)
-{
-#if defined(HALO_MACOS)
-	return config_integer("display.frame_limit");
-#else
-	static int initialized;
-	static long env_limit;
-
-	if (!initialized)
-	{
-		const char *value = getenv("HALO_FRAME_LIMIT");
-
-		if (value && *value)
-		{
-			char *end = NULL;
-			long parsed = strtol(value, &end, 10);
-
-			if (end && *end == '\0' && parsed > 0)
-				env_limit = parsed;
-		}
-		initialized = 1;
-	}
-	return env_limit;
-#endif
-}
 
 static void gl_frame_limit_wait(void)
 {
@@ -645,7 +615,7 @@ static void gl_frame_limit_wait(void)
 	}
 	deadline = halo_frame_pacing_deadline(&gl_frame_limit_pacing,
 		(uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec,
-		gl_frame_limit_setting(), halo_interpolation_enabled());
+		config_integer("display.frame_limit"), halo_interpolation_enabled());
 	if (!deadline)
 		return;
 	until.tv_sec = (time_t)(deadline / UINT64_C(1000000000));
@@ -1421,13 +1391,11 @@ static void gl_initialize(void)
 
 	glGetIntegerv(GL_MAJOR_VERSION, &major);
 	glGetIntegerv(GL_MINOR_VERSION, &minor);
-#ifndef HALO_ANDROID
 	{
 		GLint maximum = 0;
 		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
 		if (maximum > 0) screen_render_maximum = maximum;
 	}
-#endif
 #ifdef HALO_ANDROID
 	{
 		BOOL es32 = major > 3 || (major == 3 && minor >= 2);
@@ -1569,10 +1537,8 @@ static void gl_initialize(void)
 	xgpu_gl_state_invalidate();
 	device.gl_ready = TRUE;
 	stats_log_set_renderer((const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER));
-#ifndef HALO_ANDROID
 	/* Native window pixels are available now; startup selection preceded SDL. */
 	halo_screen_commit();
-#endif
 }
 
 Direct3D *WINAPI Direct3DCreate8(UINT sdk_version)
@@ -5396,11 +5362,9 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 	}
 	platform_pump_events();
 
-#ifndef HALO_ANDROID
 	/* Accept and window changes take effect after this frame is presented,
 	   so its targets and logical layout agree for the whole frame. */
 	if (device.gl_ready) halo_screen_commit();
-#endif
 
 	pthread_mutex_lock(&vertical_blank_lock);
 	/* the Xbox keeps at most two frames queued behind its 60 Hz display;

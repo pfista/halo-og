@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Config entries that must preserve stock Xbox defaults unless explicitly
 # revised in docs/xbox-fidelity.md.
 STOCK_DEFAULT_EXPECTATIONS = {
-    "display.anti_aliasing": '"off"',
     "display.anisotropic_filtering": "0",
     "display.stats_log": "false",
     "audio.channels": '"stereo"',
@@ -103,6 +102,30 @@ class VisionGuardrailTests(unittest.TestCase):
                     "non-OG departures must default to original Xbox behavior",
                 )
 
+    def test_enhanced_picture_defaults(self):
+        entries = parse_port_config_defaults()
+        for key, expected in {
+            "fullscreen": "false",
+            "vsync": "true",
+            "interpolation": "true",
+            "high_res_hud": "true",
+            "frame_limit": "NATIVE_FRAME_LIMIT_DEFAULT",
+            "render_height": "NATIVE_RENDER_HEIGHT_DEFAULT",
+            "anti_aliasing": "NATIVE_ANTI_ALIASING_DEFAULT",
+        }.items():
+            with self.subTest(setting=key):
+                self.assertEqual(entries[f"display.{key}"][1], expected)
+        source = (ROOT / "port/linux/src/port_config.c").read_text()
+        self.assertIn('#define NATIVE_FRAME_LIMIT_DEFAULT "60"', source)
+        self.assertIn('#define NATIVE_RENDER_HEIGHT_DEFAULT "0"', source)
+        self.assertRegex(
+            source,
+            r'#if defined\(HALO_IOS\)\s+#define NATIVE_ANTI_ALIASING_DEFAULT "\\"off\\""\s+'
+            r'#define METAL_ASYNC_SUBMIT_DEFAULT "true"\s+#else\s+'
+            r'#define NATIVE_ANTI_ALIASING_DEFAULT "\\"fxaa\\""\s+'
+            r'#define METAL_ASYNC_SUBMIT_DEFAULT "false"\s+#endif',
+        )
+
     def test_debug_boolean_flags_default_off_unless_allowlisted(self):
         entries = parse_port_config_defaults()
         debug_booleans = {
@@ -115,14 +138,6 @@ class VisionGuardrailTests(unittest.TestCase):
             with self.subTest(setting=name):
                 if name == "debug.metal_async_submit":
                     self.assertEqual(val, "METAL_ASYNC_SUBMIT_DEFAULT")
-                    source = (ROOT / "port/linux/src/port_config.c").read_text()
-                    self.assertRegex(
-                        source,
-                        r'#if defined\(HALO_IOS\)\s+#define NATIVE_FRAME_LIMIT_DEFAULT "60"\s+'
-                        r'#define METAL_ASYNC_SUBMIT_DEFAULT "true"\s+#else\s+'
-                        r'#define NATIVE_FRAME_LIMIT_DEFAULT "0"\s+'
-                        r'#define METAL_ASYNC_SUBMIT_DEFAULT "false"\s+#endif',
-                    )
                 elif name in ALLOWED_TRUE_DEBUG_BOOLEANS:
                     self.assertEqual(val, "true")
                 else:

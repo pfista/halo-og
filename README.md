@@ -144,10 +144,10 @@ follows the display's refresh rate. With it off, gameplay draws one frame per
 tick, the original 30 FPS presentation. It keeps
 the simulation at 30 Hz and presents world motion roughly one tick behind the
 simulation (about 33 ms). **VSync** defaults on; turning it off removes display
-synchronization, with actual FPS depending on hardware and workload. On Mac,
-the Video menu also offers a frame limit. Since 0.7, Smooth Motion, Upres
-assets and the display's native resolution are the defaults; the original Xbox
-picture is [three settings away](docs/native-settings.md#video).
+synchronization, with actual FPS depending on hardware and workload. New installs
+use a 60 FPS limit, Smooth Motion, Upres assets and native resolution. Desktop
+starts windowed and Mac uses FXAA. The [Video settings](docs/native-settings.md#video)
+also let you choose the original Xbox picture.
 
 ### Performance
 

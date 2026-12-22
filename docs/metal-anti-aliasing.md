@@ -1,8 +1,9 @@
 # Optional world anti-aliasing
 
 Native Metal can apply an optional spatial edge filter to the original world
-before drawing the original HUD. `display.anti_aliasing="off"` is the default;
-`"fxaa"` enables a conservative FXAA-style directional filter. Restart to change
+before drawing the original HUD. New Mac installations use
+`display.anti_aliasing="fxaa"`, a conservative directional filter. The original
+picture and iOS use `"off"`. Restart to change
 the mode, because its host capability is negotiated during initialization.
 No application environment variable is added.
 

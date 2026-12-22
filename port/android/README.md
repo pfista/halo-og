@@ -165,8 +165,10 @@ deletes the app's data folder.
 
 ## Widescreen
 
-The game shows 480 lines in the shape of the display, not the 640x480 of
-the Xbox:
+New installations render at the Android surface's native resolution with
+VSync, Smooth Motion, Upres assets and a 60 FPS limit. Choose a lower
+resolution under **Game Settings → Video** to reduce GPU work. The game
+keeps its 480-line coordinate system and adapts to the display's shape.
 
 - The 3D view is wider. The camera keeps the vertical field of view.
 - The HUD stays at the edges of the screen.

@@ -213,40 +213,43 @@ def display_configuration_checks(text, anti_aliasing=False):
     text = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/',
                   lambda token: token[0] if token[0].startswith(('"', "'")) else
                   re.sub(r'[^\n]', ' ', token[0]), text, flags=re.S)
-    required = {'display.frame_limit': ('integer', 'NATIVE_FRAME_LIMIT_DEFAULT', 0),
+    required = {'display.frame_limit': ('integer', 'NATIVE_FRAME_LIMIT_DEFAULT', 60),
                 'display.render_height': ('integer', 'NATIVE_RENDER_HEIGHT_DEFAULT', 0)}
     if anti_aliasing:
-        required['display.anti_aliasing'] = ('string', r'"\"off\""', 'off')
+        required['display.anti_aliasing'] = ('string', 'NATIVE_ANTI_ALIASING_DEFAULT', 'fxaa')
+        # The first branch is iOS. The Mac uses the desktop default.
+        if re.findall(r'(?m)^#define\s+NATIVE_ANTI_ALIASING_DEFAULT\s+(\S+)', text) != [r'"\"off\""', r'"\"fxaa\""']:
+            raise ValueError('Native display config default changed: display.anti_aliasing')
     result = {}
     for name, (kind, literal, default) in required.items():
-        # Only typed settings are declarations. Exclude the validation word
-        # list and the separate Windows/Linux render-height setting.
-        entries = [entry for entry in re.finditer(
-            r'\{\s*"' + re.escape(name) + r'"\s*,(?=\s*_config_)', text)
-            if not (name == 'display.render_height' and
-                    re.match(r'\s*_config_integer,\s*"0",\s*NULL,\s*_environment_value,\s*_platform_desktop,',
-                             text[entry.end():]))]
+        if kind == 'integer' and re.findall(r'(?m)^#define\s+' + literal + r'\s+"(\d+)"', text) != [str(default)]:
+            raise ValueError('Native display config default changed: ' + name)
+        # OpenGL also declares both controls in the Mac block's else branch.
+        entries = []
+        for entry in re.finditer(r'\{\s*"' + re.escape(name) + r'"\s*,(?=\s*_config_)', text):
+            guards = []
+            for directive in re.finditer(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b([^\n]*)',
+                                         text[:entry.start()], re.M):
+                keyword, condition = directive.groups()
+                if keyword in ('if', 'ifdef', 'ifndef'):
+                    guards.append(re.sub(r'\s+', '', condition) if keyword == 'if' else '')
+                elif keyword in ('elif', 'else') and guards:
+                    guards[-1] = 'other-platform' if guards[-1] == 'defined(HALO_MACOS)' else ''
+                elif keyword == 'endif' and guards:
+                    guards.pop()
+            if 'other-platform' not in guards:
+                entries.append((entry, guards))
+        if not any(guard in ('defined(HALO_MACOS_NATIVE_METAL)&&HALO_MACOS_NATIVE_METAL',
+                            'defined(HALO_MACOS)', 'defined(HALO_MACOS)&&!defined(HALO_IOS)')
+                   for _, guards in entries for guard in guards):
+            raise ValueError('Display config entry is not Mac renderer guarded: ' + name)
         if len(entries) != 1:
             raise ValueError('Expected one native display config entry: ' + name)
-        fields = [field.strip() for field in text[entries[0].end():].split(',', 5)[:5]]
+        entry, guards = entries[0]
+        fields = [field.strip() for field in text[entry.end():].split(',', 5)[:5]]
         if fields[:5] != ['_config_' + kind, literal, 'NULL',
                           '_environment_value', '_platform_all']:
             raise ValueError('Native display config type/default/environment changed: ' + name)
-        guards = []
-        for directive in re.finditer(r'^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b([^\n]*)',
-                                     text[:entries[0].start()], re.M):
-            keyword, condition = directive.groups()
-            if keyword in ('if', 'ifdef', 'ifndef'):
-                condition = re.sub(r'\s+', '', condition)
-                guards.append(condition if keyword == 'if' and condition in (
-                    'defined(HALO_MACOS_NATIVE_METAL)&&HALO_MACOS_NATIVE_METAL',
-                    'defined(HALO_MACOS)', 'defined(HALO_MACOS)&&!defined(HALO_IOS)') else False)
-            elif keyword in ('elif', 'else') and guards:
-                guards[-1] = False
-            elif keyword == 'endif' and guards:
-                guards.pop()
-        if not any(guards):
-            raise ValueError('Display config entry is not Mac renderer guarded: ' + name)
         result[name] = {'type': kind, 'default': default, 'environment': None,
                         'native_metal_only': 'defined(HALO_MACOS_NATIVE_METAL)&&HALO_MACOS_NATIVE_METAL' in guards}
     return result

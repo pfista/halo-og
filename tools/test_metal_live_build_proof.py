@@ -305,19 +305,19 @@ class DisplayConfigurationTests(unittest.TestCase):
 
     def test_actual_config_has_integer_compatibility_defaults_and_no_environment(self):
         self.assertEqual(proof.display_configuration_checks(self.text), {
-            'display.frame_limit': {'type':'integer','default':0,'environment':None,'native_metal_only':False},
+            'display.frame_limit': {'type':'integer','default':60,'environment':None,'native_metal_only':False},
             'display.render_height': {'type':'integer','default':0,'environment':None,'native_metal_only':False},
         })
 
-    def test_aa_requires_native_string_off_no_environment_and_original_integer_defaults(self):
+    def test_aa_requires_native_fxaa_without_environment_override(self):
         result = proof.display_configuration_checks(self.text, True)
         self.assertEqual(result['display.anti_aliasing'],
-            {'type':'string','default':'off','environment':None,'native_metal_only':False})
+            {'type':'string','default':'fxaa','environment':None,'native_metal_only':False})
         self.assertEqual({k:v for k,v in result.items() if k != 'display.anti_aliasing'}, proof.display_configuration_checks(self.text))
-        original = r'"display.anti_aliasing", _config_string, "\"off\"", NULL, _environment_value, _platform_all'
+        original = r'"display.anti_aliasing", _config_string, NATIVE_ANTI_ALIASING_DEFAULT, NULL, _environment_value, _platform_all'
         self.assertIn(original, self.text)
         for replacement in (original.replace('_config_string', '_config_integer'),
-                            original.replace('off', 'fxaa'), original.replace('NULL', '"HALO_NEW_AA"'),
+                            original.replace('NATIVE_ANTI_ALIASING_DEFAULT', r'"\"off\""'), original.replace('NULL', '"HALO_NEW_AA"'),
                             original.replace('_platform_all', '_platform_android')):
             with self.subTest(replacement=replacement), self.assertRaisesRegex(ValueError, 'type/default/environment'):
                 proof.display_configuration_checks(self.text.replace(original, replacement), True)

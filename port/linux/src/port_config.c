@@ -69,14 +69,15 @@ struct config_setting
 	const char *comment;
 };
 
-/* Both Apple ports start at the drawable's pixel dimensions. On iPhone,
-   overlap Metal work with the next frame and pace presentation at 60 Hz. */
+/* All platforms start at native resolution with a 60 FPS presentation cap.
+   On iPhone, overlap Metal work with the next frame. */
 #define NATIVE_RENDER_HEIGHT_DEFAULT "0"
-#if defined(HALO_IOS)
 #define NATIVE_FRAME_LIMIT_DEFAULT "60"
+#if defined(HALO_IOS)
+#define NATIVE_ANTI_ALIASING_DEFAULT "\"off\""
 #define METAL_ASYNC_SUBMIT_DEFAULT "true"
 #else
-#define NATIVE_FRAME_LIMIT_DEFAULT "0"
+#define NATIVE_ANTI_ALIASING_DEFAULT "\"fxaa\""
 #define METAL_ASYNC_SUBMIT_DEFAULT "false"
 #endif
 
@@ -93,7 +94,7 @@ Motion the view otherwise trails the sticks by up to two ticks. */
 
 static const struct config_setting config_settings[] =
 {
-	{ "display.fullscreen", _config_boolean, "true", "HALO_FULLSCREEN", _environment_value, _platform_desktop,
+	{ "display.fullscreen", _config_boolean, "false", "HALO_FULLSCREEN", _environment_value, _platform_desktop,
 		"Start fullscreen with the display's shape; false starts in an Xbox 4:3\n"
 		"window. Auto resolution uses native fullscreen pixels or 640x480 in a\n"
 		"window. F11 switches; render_height can override the render resolution." },
@@ -103,19 +104,19 @@ static const struct config_setting config_settings[] =
 		"Columns of the 480-line picture: 0 for the display's shape, 640 for the\n"
 		"Xbox's 4:3." },
 	{ "display.vsync", _config_boolean, "true", "HALO_NO_VSYNC", _environment_set_is_false, _platform_all,
-		"Wait for the display between frames; false draws as fast as possible." },
+		"Wait for the display between frames. The FPS limit applies either way." },
 #if !defined(HALO_ANDROID) && !defined(HALO_MACOS)
 	{ "display.frames_in_flight", _config_integer, "3", NULL, _environment_value, _platform_desktop,
 		"Limit queued desktop OpenGL frames (1 to 8). Set 0 to leave pacing to the driver." },
 	{ "display.shader_cache", _config_boolean, "true", NULL, _environment_value, _platform_desktop,
 		"Reuse linked OpenGL programs from a driver-specific cache in the save directory." },
 #endif
-	/* Since 0.7 a new installation draws at the display's resolution and
-	refresh rate with the Upres assets. The original Xbox picture stays one
+	/* Since 0.7 a new installation draws at the display's resolution
+	with the Upres assets. The original Xbox picture stays one
 	setting away: 480 lines, the original artwork and 30 frames a second.
 	The simulation is 30 ticks a second either way. */
 	{ "display.interpolation", _config_boolean, "true", "HALO_INTERPOLATION", _environment_value, _platform_all,
-		"Smooth Motion: draw a frame for every display refresh, blending between\n"
+		"Smooth Motion: draw up to the FPS limit, blending between\n"
 		"the game's 30 ticks a second; false keeps the original 30 frames a second." },
 #if defined(HALO_MACOS)
 	{ "display.stats_log", _config_boolean, "false", NULL, _environment_value, _platform_all,
@@ -126,7 +127,7 @@ static const struct config_setting config_settings[] =
 		"Simulation remains 30 ticks a second." },
 	{ "display.anisotropic_filtering", _config_integer, "0", NULL, _environment_value, _platform_all,
 		"Texture filtering at grazing angles: 0 for Xbox filtering, or 2, 4, 8 or 16." },
-	{ "display.anti_aliasing", _config_string, "\"off\"", NULL, _environment_value, _platform_all,
+	{ "display.anti_aliasing", _config_string, NATIVE_ANTI_ALIASING_DEFAULT, NULL, _environment_value, _platform_all,
 		"Native Metal world smoothing: off preserves the original picture; fxaa\n"
 		"smooths world edges before drawing the original HUD. Original assets\n"
 		"and the game's 30 ticks a second stay unchanged. Restart to apply." },
@@ -135,15 +136,21 @@ static const struct config_setting config_settings[] =
 		"1080, 1440 or 2160 pixels. Native mode uses actual Retina pixels;\n"
 		"480 is the original Xbox picture. Width follows the startup aspect.\n"
 		"Accept applies between frames." },
-#elif !defined(HALO_ANDROID) && !defined(HALO_IOS)
-	/* Native in a window as well as fullscreen since 0.7, as on the Mac, so
-	the same settings give the same picture on every desktop. */
-	{ "display.render_height", _config_integer, "0", NULL, _environment_value, _platform_desktop,
+#else
+	{ "display.frame_limit", _config_integer, NATIVE_FRAME_LIMIT_DEFAULT, "HALO_FRAME_LIMIT", _environment_value, _platform_all,
+		"Smooth Motion FPS limit: 0 is uncapped, or choose 30, 60 or 120.\n"
+		"VSync can lower the achieved rate. Simulation remains 30 ticks a second." },
+	{ "display.render_height", _config_integer, NATIVE_RENDER_HEIGHT_DEFAULT, NULL, _environment_value, _platform_all,
+#if defined(HALO_ANDROID)
+		"Render height: 0 fits the Android surface. Use 480, 720, 1080, 1440 or\n"
+		"2160 for a fixed height. The game keeps its 480-line coordinates." },
+#else
 		"Render height in fullscreen or a window: 0 fits the native drawable;\n"
 		"-1 is Auto (native fullscreen, Xbox 480p window); 480, 720, 1080,\n"
 		"1440 or 2160 select a fixed height. 480 is the original Xbox picture.\n"
 		"Applies between frames; game coordinates and the 30 Hz simulation\n"
 		"stay unchanged." },
+#endif
 #endif
 	{ "display.timer_position", _config_integer, "0", NULL, _environment_value, _platform_all,
 		"PB timer position: 0 is top center, 1 bottom center, 2 bottom right." },
@@ -267,7 +274,7 @@ static const struct config_setting config_settings[] =
 		"empty for English. The game data decides what is translated." },
 	{ "game.show_default_game_types", _config_boolean, "false", NULL, _environment_value, _platform_all,
 		"Show the original built-in game types in game-type menus. Custom game\n"
-		"types and locked Team Slayer Pro remain visible when this is false." },
+		"types and locked Pro presets remain visible when this is false." },
 
 	{ "maps.show_og", _config_boolean, "true", NULL, _environment_value, _platform_all,
 		"Show original Xbox maps in the host map-selection menu. Keep at least\n"
@@ -1185,7 +1192,9 @@ static void config_load(int complete_file)
 	for (index = 0; index < NUMBER_OF_CONFIG_SETTINGS; index++)
 		if (config_settings[index].type == _config_string)
 			config_normalize_word(config_settings[index].name, config_values[index].string);
-	config_publish_anisotropy(config_values[config_setting_index("display.anisotropic_filtering")].integer);
+	/* The Metal texture setting is absent from other desktop builds. */
+	long filtering = config_setting_index("display.anisotropic_filtering");
+	config_publish_anisotropy(filtering >= 0 ? config_values[filtering].integer : 0);
 	__atomic_store_n(&pending_asset_quality,
 		config_values[config_setting_index("display.high_res_hud")].boolean != 0, __ATOMIC_RELAXED);
 }

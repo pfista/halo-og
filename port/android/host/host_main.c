@@ -262,7 +262,7 @@ static void *game_main(void *unused)
 	environment_set(&environment, "HALO_DATA_ROOT", data_root);
 	environment_set(&environment, "HALO_SAVE_ROOT", save_root);
 	{
-		/* the game renders 480 lines at the display's aspect ratio
+		/* The game's logical canvas uses 480 lines at the display's aspect ratio
 		(landscape) unless display.screen_width says otherwise (d3d8_gl.c) */
 		const SDL_DisplayMode *mode;
 		char width[16];
@@ -276,7 +276,7 @@ static void *game_main(void *unused)
 
 			snprintf(width, sizeof(width), "%d", (480 * longer / shorter) & ~1);
 			environment_set(&environment, "HALO_DISPLAY_WIDTH", width);
-			host_logf(HOST_LOG_INFO, "display %dx%d: rendering %sx480", mode->w, mode->h, width);
+			host_logf(HOST_LOG_INFO, "display %dx%d: logical canvas %sx480", mode->w, mode->h, width);
 		}
 	}
 	time_zone(zone, sizeof(zone));

@@ -255,6 +255,7 @@ interpolation = {str(interpolation).lower()}
 direct_camera = false
 high_res_hud = false
 render_height = 480
+anti_aliasing = "off"
 defaults_revision = 1
 vsync = true
 [debug]

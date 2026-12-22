@@ -1225,19 +1225,18 @@ the hold timer. It defaults Original and applies only after Accept, with no
 simulation, gameplay-button or network-rule change. See
 [menu repeat](menu-repeat.md) for the option and validation boundaries.
 
-Since 0.7, at the user's request after the November 2026 player meeting, a new
-installation uses the enhanced picture: `display.interpolation` and
-`display.high_res_hud` are `true`, and `display.render_height` is `0` on Mac,
-Windows and Linux (the display's own resolution, in fullscreen or a window;
-before 0.7 the Mac drew 480 lines and Windows and Linux drew 480 lines in a
-window). This is the one deliberate exception to "options default to the
-original": players compared the 480-line, 30 FPS default with other builds and
-read it as a worse port. It changes only what is drawn. The original Xbox
+Since 0.7, at the user's request after the November 2026 player meeting, new
+installations use the enhanced picture. Players had compared the 480-line,
+30 FPS default with other builds and read it as a worse port. As of 0.7.5,
+all five platforms start with Smooth Motion and Upres enabled, native
+resolution (`display.render_height = 0`) and a 60 FPS limit. Desktop starts
+windowed with VSync on. Mac Native Metal defaults to FXAA. Mobile stays
+fullscreen and iOS keeps FXAA off. Saved choices take precedence.
+This exception affects presentation only. The original Xbox
 picture remains selectable in Video and in
 [the comparison profile](../port/macos/profiles/xbox-ntsc.toml);
 `display.direct_camera` stays `false` on Mac, Windows and Linux (the Mac shows
-it as a Controller row), and the simulation stays at 30 Hz. The iPhone starts
-at Native resolution with a 60 FPS limit. Both iPhone and iPad enable
+it as a Controller row), and the simulation stays at 30 Hz. Both iPhone and iPad enable
 asynchronous Metal submission to overlap rendering with the next frame.
 The Mac keeps synchronous submission by default. Video still offers 480p and the
 original 30 FPS presentation. On the iPhone Direct Camera has a

@@ -160,6 +160,7 @@ static void timerDownloadPreferenceFixtures(NSURL *test, NSURL *valid) {
     NSURL *support = [test URLByAppendingPathComponent:@"timer-download-preferences"];
     NSURL *file = [support URLByAppendingPathComponent:@"macos-settings.json"];
     HaloPreferences *preferences = [[HaloPreferences alloc] initWithSupportDirectory:support];
+    assert(preferences.windowed);
     assert(preferences.timerAudioDownloadsEnabled);
     assert(![NSFileManager.defaultManager fileExistsAtPath:file.path]);
     NSMutableDictionary *settings = [@{@"data_path":valid.path, @"windowed":@YES,

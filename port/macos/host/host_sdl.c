@@ -202,7 +202,11 @@ uint32_t host_sdl_create_window(const char *title, int width, int height, int64_
     SDL_WindowFlags mode = SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     metal_window_hidden = (flags & SDL_WINDOW_HIDDEN) != 0;
     if (metal_window_hidden) mode |= SDL_WINDOW_HIDDEN;
+#ifdef HALO_IOS
     else if (!windowed || !SDL_atoi(windowed)) mode |= SDL_WINDOW_FULLSCREEN;
+#else
+    else if (windowed && !SDL_atoi(windowed)) mode |= SDL_WINDOW_FULLSCREEN;
+#endif
     metal_window = SDL_CreateWindow(title, width > 0 ? width : 1280, height > 0 ? height : 960,
                                     mode);
     if (metal_window) {

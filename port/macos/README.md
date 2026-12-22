@@ -36,17 +36,13 @@ toolchain is required. Windows/Linux also enable background downloads by
 default in the new testing builds; Android map setup remains manual. See
 [community-map setup](../../docs/playtesting.md#community-maps) for each platform.
 
-The app defaults to borderless fullscreen at the desktop's aspect ratio, with
-Retina output. The 3D field of view widens; the image is not stretched. Rendering
-still uses 480 vertical lines internally, scaled to the display. On the tested
-display this is 740x480 into a 3420x2214 drawable. Set `HALO_WINDOWED=1` for a
-resizable window or `HALO_SCREEN_WIDTH=640` to restore the original 4:3 view.
-`HALO_WINDOW_SCALE` controls the initial size in windowed mode.
+New installations start in a resizable window with VSync, Smooth Motion,
+Upres assets, native Retina resolution, a 60 FPS limit and FXAA. Switch
+fullscreen with Control-Command-F. Native resolution follows the drawable.
+`HALO_WINDOW_SCALE` controls the initial window size.
 
-New configurations use the maps' original HUD bitmaps, 30 FPS presentation and
-the tick-based camera. Existing `config.toml` values remain in effect. The
-upstream high-resolution HUD artwork, interpolation and direct camera remain
-available as explicit settings. For a separate 4:3 comparison configuration,
+Existing settings remain in effect. The camera and simulation still use
+the game's 30 Hz ticks. For a separate 4:3 comparison configuration,
 use [xbox-ntsc.toml](profiles/xbox-ntsc.toml) and the existing
 `HALO_SCREEN_WIDTH=640` override. See the [fidelity policy](../../docs/xbox-fidelity.md).
 Text glyphs keep the fonts in the game data and have clear borders to

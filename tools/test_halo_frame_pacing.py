@@ -289,18 +289,19 @@ int main(void) {
         }
         if (!strcmp(s->name, "display.anti_aliasing")) {
             if (s->type != _config_string || s->environment || s->platforms != _platform_all ||
-                strcmp(s->default_value, "\"off\"")) return 3;
+                strcmp(s->default_value, NATIVE_ANTI_ALIASING_DEFAULT)) return 3;
             aa_found++;
             continue;
         }
         if (strcmp(s->name, "display.frame_limit") && strcmp(s->name, "display.render_height")) continue;
-        if (s->type != _config_integer || s->environment || s->platforms != _platform_all) return 1;
-#if defined(HALO_IOS)
-        if (strcmp(s->default_value, !strcmp(s->name, "display.frame_limit") ? "60" : "0")) return 2;
+        if (s->type != _config_integer || s->platforms != _platform_all) return 1;
+#if defined(HALO_MACOS)
+        if (s->environment) return 1;
 #else
-        /* Since 0.7 the Mac draws at its display's own resolution by default. */
-        if (strcmp(s->default_value, "0")) return 2;
+        if (!strcmp(s->name, "display.frame_limit") ?
+            !s->environment || strcmp(s->environment, "HALO_FRAME_LIMIT") : s->environment != NULL) return 1;
 #endif
+        if (strcmp(s->default_value, !strcmp(s->name, "display.frame_limit") ? "60" : "0")) return 2;
         found++;
     }
 #if defined(HALO_MACOS)
@@ -400,15 +401,16 @@ class NativeConfigTests(unittest.TestCase):
             return tuple(map(int, values[:3])), path.read_text()
 
     def test_native_defaults_registered_as_integer_config_only(self):
-        for target, cap in (("native", 0), ("ios", 60)):
+        for target in ("native", "ios"):
             with self.subTest(target=target):
                 values, text = self.config(target)
-                self.assertEqual(values, (2, cap, 0))
-                self.assertIn(f"frame_limit = {cap}", text)
+                self.assertEqual(values, (2, 60, 0))
+                self.assertIn("frame_limit = 60", text)
                 self.assertIn("render_height = 0", text)
                 self.assertEqual(self.metal_caches[2], target == "ios")
-                self.assertEqual(self.anti_aliasing, "off")
-                self.assertIn('anti_aliasing = "off"', text)
+                aa = "fxaa" if target == "native" else "off"
+                self.assertEqual(self.anti_aliasing, aa)
+                self.assertIn(f'anti_aliasing = "{aa}"', text)
                 self.assertNotIn("\nrenderer =", text)
 
     def test_ios_preserves_player_video_choices(self):
@@ -418,11 +420,11 @@ class NativeConfigTests(unittest.TestCase):
         self.assertFalse(self.metal_caches[2])
         self.assertIn("frame_limit = 0", text)
 
-    def test_android_omits_native_metal_options(self):
+    def test_android_defaults_to_native_at_60_without_metal_options(self):
         values, text = self.config("android")
-        self.assertEqual(values, (0, 0, 0))
-        self.assertNotIn("frame_limit", text)
-        self.assertNotIn("render_height", text)
+        self.assertEqual(values, (2, 60, 0))
+        self.assertIn("frame_limit = 60", text)
+        self.assertIn("render_height = 0", text)
         self.assertNotIn("anti_aliasing", text)
         self.assertNotIn("\nrenderer =", text)
         self.assertEqual(self.anti_aliasing, "")
@@ -454,15 +456,15 @@ class NativeConfigTests(unittest.TestCase):
         self.config('native','[debug]\nmetal_texture_cache = 0\nmetal_uniform_cache = "false"\n')
         self.assertEqual(self.metal_preparation_caches,(True,True))
 
-    def test_native_aa_string_is_preserved_and_wrong_type_defaults_off(self):
-        values, text = self.config('native', '[display]\nanti_aliasing = "fxaa" # smooth\n')
-        self.assertEqual(values, (2, 0, 0))
-        self.assertEqual(self.anti_aliasing, 'fxaa')
-        self.assertIn('anti_aliasing = "fxaa" # smooth', text)
+    def test_native_aa_string_is_preserved_and_wrong_type_uses_default(self):
+        values, text = self.config('native', '[display]\nanti_aliasing = "off" # original\n')
+        self.assertEqual(values, (2, 60, 0))
+        self.assertEqual(self.anti_aliasing, 'off')
+        self.assertIn('anti_aliasing = "off" # original', text)
         for value in ('1', 'true'):
             with self.subTest(value=value):
                 self.config('native', '[display]\nanti_aliasing = ' + value + '\n')
-                self.assertEqual(self.anti_aliasing, 'off')
+                self.assertEqual(self.anti_aliasing, 'fxaa')
 
     def test_existing_values_and_unrelated_text_preserved(self):
         content = '# player comment\n[display]\nframe_limit = 120 # cap\nrender_height = 1080\ncustom = "keep"\n'
@@ -473,7 +475,7 @@ class NativeConfigTests(unittest.TestCase):
     def test_wrong_toml_types_use_defaults(self):
         content = '[display]\nframe_limit = "120"\nrender_height = true\n'
         values, text = self.config("native", content)
-        self.assertEqual(values, (2, 0, 0))
+        self.assertEqual(values, (2, 60, 0))
         self.assertIn(content, text)
 
 

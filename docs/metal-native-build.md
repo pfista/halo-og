@@ -31,7 +31,7 @@ checkpoints below retain their original binaries and observations.
 
 Optional world edge smoothing is described in
 [the anti-aliasing guide](metal-anti-aliasing.md). It uses the original assets,
-runs before the original HUD and defaults to Off.
+runs before the original HUD and defaults to FXAA on Mac and Off on iOS.
 
 Native playtest configurations now have two additional integer settings. They
 use config files, with no environment overrides:
