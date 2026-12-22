@@ -1,0 +1,6 @@
+{
+  "summary": "Halo OG v0.7.6 fixes a crash when you open Multiplayer on Windows and Linux. The crash in v0.7.5 happened while the game was drawing the Online Co-op option, before you could choose a mode.",
+  "highlights": [
+    "Multiplayer opens again whether you’re heading to Split Screen, System Link or Online Co-op. You can also back out to the main menu and reopen it."
+  ]
+}
