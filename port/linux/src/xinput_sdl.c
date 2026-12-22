@@ -470,7 +470,7 @@ static unsigned test_input_gamepad(XINPUT_GAMEPAD *pad)
 	/* the presses whose time has come, in order */
 	while (presses && *presses)
 	{
-		char name[8];
+		char name[32];
 		char *end;
 		double at = strtod(presses, &end);
 		size_t length;
@@ -530,8 +530,9 @@ static unsigned test_input_gamepad(XINPUT_GAMEPAD *pad)
 
 /* Console "press <button>": presses of controller 1 queued for automated
 menu checks (tools/menu_layout_check.py), which walk the real menus as a
-player would. Each press is held, then released, before the next begins. A
-press lasts until the game has read it several times as well as a minimum
+player would. "rsl" pushes the right stick left, "lt+rsu" does two things at
+once and "rsl:800" holds it for 800 ms. Each press is held, then released,
+before the next begins. A press lasts until the game has read it several times as well as a minimum
 time: a slow frame must not let a press, or the release between two, pass
 between two reads unseen. */
 #define TEST_PRESS_QUEUE 64
@@ -539,17 +540,19 @@ between two reads unseen. */
 #define TEST_PRESS_HOLD_MS 60
 #define TEST_PRESS_GAP_MS 120
 
-static struct
+static struct test_press
 {
 	WORD buttons;
-	signed char analog;
+	BYTE analog; /* a bit for each analog button */
+	SHORT sticks[4]; /* left x and y, right x and y */
+	unsigned hold_ms;
 } test_presses[TEST_PRESS_QUEUE];
 static unsigned test_press_first, test_press_count;
 static unsigned test_press_reads;
 static BOOL test_press_released;
 static Uint64 test_press_started;
 
-int test_input_press(const char *name)
+static BOOL test_press_parse(const char *name, struct test_press *press)
 {
 	static const struct
 	{
@@ -568,20 +571,46 @@ int test_input_press(const char *name)
 		/* the sticks' clicks: crouch and zoom on the default layout */
 		{ "ls", XINPUT_GAMEPAD_LEFT_THUMB, -1 }, { "rs", XINPUT_GAMEPAD_RIGHT_THUMB, -1 },
 	};
-	unsigned index;
+	static const char directions[] = "lrdu";
 
-	for (index = 0; name && index < sizeof(known) / sizeof(known[0]); index++)
+	memset(press, 0, sizeof(*press));
+	press->hold_ms = TEST_PRESS_HOLD_MS;
+	for (;;)
 	{
-		if (!strcmp(name, known[index].name) && test_press_count < TEST_PRESS_QUEUE)
-		{
-			unsigned slot = (test_press_first + test_press_count++) % TEST_PRESS_QUEUE;
+		size_t length = strcspn(name, "+:");
+		const char *direction = length == 3 ? strchr(directions, name[2]) : NULL;
+		unsigned index;
 
-			test_presses[slot].buttons = known[index].buttons;
-			test_presses[slot].analog = known[index].analog;
-			return 1;
+		for (index = 0; index < sizeof(known) / sizeof(known[0]); index++)
+			if (strlen(known[index].name) == length && !strncmp(name, known[index].name, length))
+				break;
+		if (index < sizeof(known) / sizeof(known[0]))
+		{
+			press->buttons |= known[index].buttons;
+			if (known[index].analog >= 0) press->analog |= (BYTE)(1 << known[index].analog);
 		}
+		else if (direction && (name[0] == 'l' || name[0] == 'r') && name[1] == 's')
+		{
+			int way = (int)(direction - directions);
+			press->sticks[(name[0] == 'r') * 2 + way / 2] = way % 2 ? 32767 : -32767;
+		}
+		else return FALSE;
+		name += length;
+		if (*name != '+') break;
+		name++;
 	}
-	return 0;
+	if (*name == ':') press->hold_ms = (unsigned)atoi(name + 1);
+	return TRUE;
+}
+
+int test_input_press(const char *name)
+{
+	struct test_press press;
+
+	if (!name || test_press_count >= TEST_PRESS_QUEUE || !test_press_parse(name, &press))
+		return 0;
+	test_presses[(test_press_first + test_press_count++) % TEST_PRESS_QUEUE] = press;
+	return 1;
 }
 
 /* the presses still waiting or held, for a script to wait on */
@@ -606,11 +635,18 @@ static void test_input_presses(XINPUT_GAMEPAD *pad, XINPUT_GAMEPAD *navigation)
 	test_press_reads++;
 	if (!test_press_released)
 	{
-		pad->wButtons |= test_presses[test_press_first].buttons;
-		navigation->wButtons |= test_presses[test_press_first].buttons;
-		if (test_presses[test_press_first].analog >= 0)
-			pad->bAnalogButtons[test_presses[test_press_first].analog] = 255;
-		if (test_press_reads >= TEST_PRESS_READS && now - test_press_started >= TEST_PRESS_HOLD_MS)
+		const struct test_press *press = &test_presses[test_press_first];
+		int index;
+
+		pad->wButtons |= press->buttons;
+		navigation->wButtons |= press->buttons;
+		for (index = 0; index < 8; index++)
+			if (press->analog & (1 << index)) pad->bAnalogButtons[index] = 255;
+		if (press->sticks[0]) pad->sThumbLX = press->sticks[0];
+		if (press->sticks[1]) pad->sThumbLY = press->sticks[1];
+		if (press->sticks[2]) pad->sThumbRX = press->sticks[2];
+		if (press->sticks[3]) pad->sThumbRY = press->sticks[3];
+		if (test_press_reads >= TEST_PRESS_READS && now - test_press_started >= press->hold_ms)
 		{
 			test_press_released = TRUE;
 			test_press_started = now ? now : 1;

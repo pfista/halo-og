@@ -1,6 +1,7 @@
 #ifndef HALO_OG_FORGE_EDITOR_H
 #define HALO_OG_FORGE_EDITOR_H
 
+#include "forge_flight.h"
 #include "forge_world.h"
 
 enum forge_page { FLY, PALETTE, TOOLS, SAVE, LOAD, CONFIRM, PROPERTIES, MODES };
@@ -17,9 +18,7 @@ struct forge_editor
 	unsigned held;
 	real reach, notice_seconds, repeat;
 	char notice[80];
-	real_point3d eye;
-	real_euler_angles2d look;
-	real_matrix4x3 camera;
+	struct forge_flight view;
 	struct forge_piece piece, before_properties;
 };
 

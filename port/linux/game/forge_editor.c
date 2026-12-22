@@ -128,8 +128,8 @@ static void preview_selection(void)
 	real distance;
 	if (!asset || asset->category != FORGE_SCENERY || forge_preview_object() != NONE) return;
 	distance = MAX(1.2f, 3.4f * asset->radius);
-	point_from_line3d(&edit.eye, &edit.camera.forward, distance, &pos);
-	point_from_line3d(&pos, &edit.camera.left, 0.31f * distance, &pos);
+	point_from_line3d(&edit.view.eye, &edit.view.forward, distance, &pos);
+	point_from_line3d(&pos, &edit.view.left, 0.31f * distance, &pos);
 	if (!forge_point_valid(&pos)) return;
 	piece.asset = asset->id;
 	piece.x = (int)(pos.x * FORGE_UNITS);
@@ -224,7 +224,7 @@ static void hold(int target, int copy)
 		real_point3d pos;
 		edit.piece = forge_current()->pieces[target];
 		pos = forge_position(&edit.piece);
-		edit.reach = distance3d(&edit.eye, &pos);
+		edit.reach = distance3d(&edit.view.eye, &pos);
 		edit.asset = (int)(forge_lookup(edit.piece.asset) - forge_asset_at(0));
 		/* A copy follows the one it was made from. */
 		edit.order = forge_goal_order(forge_current(), target) + !!copy;
@@ -453,7 +453,7 @@ static int aim(void)
 	int i, target = NONE;
 	real range = 32.f;
 	long object = NONE;
-	if (ray(&edit.eye, &edit.camera.forward, range, &hit))
+	if (ray(&edit.view.eye, &edit.view.forward, range, &hit))
 	{
 		object = hit.object_index;
 		range *= hit.t;
@@ -470,8 +470,8 @@ static int aim(void)
 			if (target == NONE) target = i;
 			continue;
 		}
-		vector_from_points3d(&edit.eye, &pos, &v);
-		depth = dot_product3d(&v, &edit.camera.forward);
+		vector_from_points3d(&edit.view.eye, &pos, &v);
+		depth = dot_product3d(&v, &edit.view.forward);
 		tolerance = 0.14f + depth * 0.02f;
 		if (depth > 0.f && depth < range && dot_product3d(&v, &v) - depth * depth < tolerance * tolerance)
 		{
@@ -493,7 +493,7 @@ static void place(int ground)
 	struct collision_result hit;
 	real_point3d pos;
 	real_vector3d down = {0.f, 0.f, -1.f};
-	point_from_line3d(&edit.eye, &edit.camera.forward, edit.reach, &pos);
+	point_from_line3d(&edit.view.eye, &edit.view.forward, edit.reach, &pos);
 	edit.piece.x = coordinate(pos.x);
 	edit.piece.y = coordinate(pos.y);
 	edit.piece.z = coordinate(pos.z);
@@ -617,17 +617,15 @@ static real axis(short value)
 
 static void fly(struct gamepad_state const *pad, unsigned pressed, unsigned held, real dt, real yaw, real pitch)
 {
-	real_point3d next = edit.eye;
+	real_point3d next = edit.view.eye;
 	real speed = (held & FAST ? 14.f : 3.5f) * dt;
-	edit.look.yaw += yaw - 2.8f * dt * axis(pad->sticks[_gamepad_stick_right].x);
-	edit.look.pitch += pitch + 2.2f * dt * axis(pad->sticks[_gamepad_stick_right].y);
-	edit.look.pitch = MAX(-1.54f, MIN(1.54f, edit.look.pitch));
-	matrix4x3_rotation_from_angles(&edit.camera, edit.look.yaw, edit.look.pitch, 0.f);
-	point_from_line3d(&next, &edit.camera.forward, speed * axis(pad->sticks[_gamepad_stick_left].y), &next);
-	point_from_line3d(&next, &edit.camera.left, -speed * axis(pad->sticks[_gamepad_stick_left].x), &next);
+	forge_look(&edit.view, yaw - 2.8f * dt * axis(pad->sticks[_gamepad_stick_right].x),
+		pitch + 2.2f * dt * axis(pad->sticks[_gamepad_stick_right].y));
+	point_from_line3d(&next, &edit.view.forward, speed * axis(pad->sticks[_gamepad_stick_left].y), &next);
+	point_from_line3d(&next, &edit.view.left, -speed * axis(pad->sticks[_gamepad_stick_left].x), &next);
 	if (!(held & ACCEPT)) edit.wait_for_rise_release = FALSE;
 	next.z += speed * ((!edit.wait_for_rise_release && (held & ACCEPT)) - !!(held & DESCEND));
-	if (forge_point_valid(&next)) edit.eye = next;
+	if (forge_point_valid(&next)) edit.view.eye = next;
 	if (edit.holding) { holding(pressed, held); return; }
 	edit.target = aim();
 	if (pressed & PICK) palette(0);
@@ -651,9 +649,9 @@ int forge_camera(short local, float dt, struct observer_command *command)
 		struct observer_result const *view = observer_get_camera(local);
 		real_point3d raised = view->position;
 		raised.z += 0.85f;
-		edit.eye = forge_point_valid(&raised) ? raised : view->position;
-		euler_angles2d_from_vector3d(&edit.look, &view->forward);
-		matrix4x3_rotation_from_angles(&edit.camera, edit.look.yaw, edit.look.pitch, 0.f);
+		edit.view.eye = forge_point_valid(&raised) ? raised : view->position;
+		euler_angles2d_from_vector3d(&edit.view.look, &view->forward);
+		forge_look(&edit.view, 0.f, 0.f);
 		edit.initialized = TRUE;
 	}
 	halo_linux_mouse_look(local, &yaw, &pitch);
@@ -698,9 +696,9 @@ int forge_camera(short local, float dt, struct observer_command *command)
 	memset(command, 0, sizeof(*command));
 	command->flags = FLAG(_observer_command_valid_bit) | FLAG(_observer_command_force_time_bit) |
 		FLAG(_observer_command_ignore_obstructions_bit);
-	command->focus_position = edit.eye;
-	command->forward = edit.camera.forward;
-	command->up = edit.camera.up;
+	command->focus_position = edit.view.eye;
+	command->forward = edit.view.forward;
+	command->up = edit.view.up;
 	command->field_of_view = DEGREES_TO_RADIANS(70.f);
 	return TRUE;
 }
