@@ -11,12 +11,14 @@ Spartan artwork; Game Settings shows the controller artwork. Moving between
 the rows updates the preview, with the original fonts, blue highlights and
 button legend retained.
 
-Game Settings uses the same two-column chooser for Audio, Video, Controller, Multiplayer and Map Packs, with the
+From the main menu, Game Settings uses the same two-column chooser for Audio,
+Video, Controller, Multiplayer and Map Packs, with the
 original controller-calibration and TV/Xbox illustrations. Its Audio and Video
 pages clone the original Advanced Controls editor: blue option rows, separate
 labels and values, the original arrow graphics, contextual help, and the native
 Accept/Cancel legend. There are no replacement fonts or new artwork.
 
+From Pause, Game Settings offers **Audio**, **Video** and **Controller**.
 In-game menus use the resident pause artwork: the blue frame with its
 Select/Back legend, the rounded selection box, and the original bitmap fonts at
 the stock button's text position. Pause, Performance Options, Game Settings
@@ -129,7 +131,7 @@ remain separate. See [menu repeat](menu-repeat.md).
 
 ## Map Packs
 
-Open **Game Settings → Map Packs** from the home screen or Pause. Toggle each
+Open **Game Settings → Map Packs** from the main menu. Toggle each
 pack independently and choose **Accept**. The next multiplayer or Forge map
 picker uses the saved selection. **B** discards the draft.
 
@@ -153,10 +155,18 @@ downloads and the ability to join games unchanged.
 | --- | --- | --- | --- |
 | Join In Progress | `network.join_in_progress` | On | Permit new players to join a running hosted match |
 | Default Game Types | `game.show_default_game_types` | Off | Show the original built-in game types in game-type menus |
+| Link Discord | Session only | Off | Open the browser to link player one for [match stats](discord.md#match-stats) on Mac, Windows or Linux |
+
+Multiplayer is available from the main menu. Link Discord acts immediately
+and is independent of **Accept**. Check that the six characters match,
+then approve the connection in your browser. The help panel shows the
+linked Discord `@username`.
+Select the same row to cancel a pending link or disconnect a linked game.
 
 Default Game Types controls the local game-type lists. The original built-in
 types are hidden by default; turn it On to show them. Custom game types and
-locked Team Slayer Pro remain visible with either choice. Accept saves this
+the five locked [Pro presets with a blue check](performance-options.md)
+remain visible with either choice. Accept saves this
 preference for later launches; Cancel keeps the previous choice.
 
 Join In Progress is a local host preference. Off closes admission and reports
@@ -166,6 +176,9 @@ seats or queued additions after closing the match. Applying it does not remove
 existing players.
 
 ## Audio
+
+From Pause, Audio shows **Master**, **Effects** and **Timer Audio**.
+The main menu also offers Music, Dialogue and Menu Music.
 
 | Menu control | Config key | Meaning |
 | --- | --- | --- |
@@ -214,16 +227,16 @@ pause editors, select the **Accept** row. **B**, Back or Escape discards the dra
 Existing music fades, sound-class script gains and
 dialogue ducking still apply; user volumes multiply those gains. Master and
 timer changes reach the mixer under its lock, including a timer clip already
-playing. Changing Menu Music during a match affects the next main-menu visit.
+playing.
 
 ## Video
 
-Since 0.7 a new installation uses the enhanced picture: the display's own
-resolution on Mac, Windows and Linux, **Asset Quality: Upres** and **Smooth
-Motion: On**. For the original Xbox picture choose **Resolution: 480p**, **Asset
-Quality: Original** and **Smooth Motion: Off**. The simulation runs at 30 Hz
-with either picture. New iPhone installs use Native resolution, Smooth Motion
-and a 60 FPS limit. Existing iPhone video settings are preserved.
+New installations use **Native** resolution, **Upres** assets, **Smooth
+Motion** and a **60 FPS** limit. Desktop starts windowed with VSync on.
+Mac also starts with FXAA. Mobile fills the screen. Existing video choices
+are preserved. For the original Xbox picture choose **480p**, **Original**
+assets and **Smooth Motion Off**. On Mac also turn off **Anti-Aliasing**
+and relaunch. The simulation runs at 30 Hz with either picture.
 
 A settings file from 0.6 or earlier moves to these defaults once, and only if
 it never changed Resolution, Asset Quality, Smooth Motion or the Mac frame
@@ -243,9 +256,12 @@ Postgame panel artwork remains original. Unsupported text and localized/modified
 bitmap artwork fall back to the maps' own assets. See
 [optional Upres assets](high-resolution-hud.md) for provenance and coverage.
 
-Video contains **Fullscreen**, **VSync**, **Smooth Motion**, **Timer Position**
-and **Timer Size**. Desktop Video also provides **Resolution**: Native, 480p,
-720p, 1080p, 1440p or 2160p. Lower presets reduce rendered pixels while
+Desktop Video offers **Fullscreen**, **VSync**, **Smooth Motion**, **Asset
+Quality**, **Resolution** and **FPS Limit** (Uncapped, 30, 60 or 120).
+Mac also offers **Anti-Aliasing**. Desktop timer position and size are under
+**Audio → Timer Audio**. On Android, Video includes VSync and the two timer
+controls and omits Fullscreen. Desktop and Android support Native, 480p,
+720p, 1080p, 1440p and 2160p. Lower presets reduce rendered pixels while
 keeping the game's 480-line coordinates, assets and 30 Hz simulation.
 Smooth Motion enables render interpolation while simulation remains
 30 Hz. Switching interpolation resets its old snapshots before rendering with
@@ -259,7 +275,7 @@ the screen and presents with the display. Direct Camera points a first-person
 view where the player aims in each frame instead of blending it between ticks;
 it is `display.direct_camera`, on by default on the iPhone and off by default
 on desktops (a [Controller](#controller) row on Mac, `config.toml` on Windows
-and Linux). Every row but Asset Quality applies on Accept.
+and Linux). Changes apply on Accept.
 
 **Detail Distance** has no menu row yet; it is `display.detail_distance` in
 `config.toml`. The Xbox chooses a model's level of detail, whether to draw the
@@ -292,7 +308,8 @@ VSync and Smooth Motion use `display.vsync` and `display.interpolation` in
 | --- | --- | --- |
 | Mac Native Metal | Resolution applies between frames after Accept, in fullscreen or a window. Native fits the current Retina drawable; the game's logical aspect stays fixed at startup. | Native |
 | Windows/Linux OpenGL | Resolution applies between frames after Accept, in fullscreen or a window. Native fits the current drawable while retaining the game's logical aspect. | Native |
-| Mac ANGLE | Uses the existing display scaling; Resolution controls apply only to Native Metal. | Existing display scaling |
+| Android OpenGL ES | Native fits the surface. Fixed heights keep the same logical coordinates. | Native |
+| iOS Metal | Native fits the drawable. Fixed heights are available up to 1080p. | Native |
 
 Windows and Linux also provide **Auto**, their default before 0.7: native
 pixels in fullscreen and the Xbox's 640x480 in a window. The setting is `display.render_height`: -1 is Auto on

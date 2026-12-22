@@ -54,11 +54,11 @@ def pause_tour(players):
              ("focus", 1), ("press", "a"), ("expect", f"performance\\pause_options_{players}p"), ("shot", "pause-performance"),
              ("press", "b"), ("expect", root),
              ("focus", 2), ("press", "a"), ("expect", settings + "0"), ("shot", "pause-settings")]
-    for place, (page, name) in enumerate(((1, "audio"), (2, "video"), (4, "controller"), (5, "multiplayer"))):
+    for place, (page, name) in enumerate(((1, "audio"), (2, "video"), (4, "controller"))):
         steps += [("focus", place), ("press", "a"), ("expect", settings + str(page)), ("shot", "pause-" + name)]
         if name == "audio":
             # Audio's sub-page, the one a page gets instead of more rows.
-            steps += [("focus", 4), ("press", "a"), ("expect", settings + "3"), ("shot", "pause-audio-timer"),
+            steps += [("focus", 2), ("press", "a"), ("expect", settings + "3"), ("shot", "pause-audio-timer"),
                       ("press", "b"), ("expect", settings + str(page))]
         steps += [("press", "b"), ("expect", settings + "0")]
     return steps

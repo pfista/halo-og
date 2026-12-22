@@ -29,12 +29,8 @@ static const char *const setting_names[NUMBER_OF_DEVICE_SETTINGS] =
     /* Keep the retired menu-speed slot so device-setting IDs stay stable.
      * Asset Quality retains the legacy key so enabled HUD choices become Upres. */
     NULL, "display.high_res_hud"
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
     , "display.render_height"
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
     , "display.frame_limit"
-#endif
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
     , "display.anti_aliasing"
 #endif
@@ -67,26 +63,24 @@ double device_settings_get(short setting)
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
     if (setting == _device_setting_anti_aliasing) return !strcmp(config_string(setting_names[setting]), "fxaa");
 #endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
     if (setting == _device_setting_frame_limit)
     {
         long cap = config_integer(setting_names[setting]);
         return cap == 0 || cap == 30 || cap == 60 || cap == 120 ? cap : 0;
     }
-#endif
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
     if (setting == _device_setting_render_height)
     {
         long height = config_integer(setting_names[setting]);
 #if defined(HALO_MACOS)
         const long fallback = 480;
+#elif defined(HALO_ANDROID)
+        const long fallback = 0;
 #else
         const long fallback = -1;
         if (height == -1) return -1;
 #endif
         return height == 0 || height == 480 || height == 720 || height == 1080 || height == 1440 || height == 2160 ? height : fallback;
     }
-#endif
     if (setting == _device_setting_fullscreen) return halo_video_fullscreen_get() != 0;
     if (setting == _device_setting_timer_position)
     {
@@ -144,25 +138,21 @@ int device_settings_apply(unsigned long changed_mask,
         /* No draft or old saved preference can disable the fixed cadence. */
         if (setting == _device_setting_fast_menu_repeat) continue;
         if (!device_setting_is_finite(values[setting])) return 0;
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         if (setting == _device_setting_render_height)
         {
             double height = values[setting];
-#if !defined(HALO_MACOS)
+#if !defined(HALO_MACOS) && !defined(HALO_ANDROID)
             if (height != -1.0)
 #endif
             if (height != 0.0 && height != 480.0 && height != 720.0 && height != 1080.0 && height != 1440.0 && height != 2160.0) return 0;
         }
         else
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
         if (setting == _device_setting_frame_limit)
         {
             double cap = values[setting];
             if (cap != 0.0 && cap != 30.0 && cap != 60.0 && cap != 120.0) return 0;
         }
         else
-#endif
         if (setting == _device_setting_timer_position)
         {
             if (values[setting] < 0.0 || values[setting] > 2.0 || values[setting] != (int)values[setting]) return 0;
@@ -207,14 +197,10 @@ int device_settings_apply(unsigned long changed_mask,
             updates[count].string = values[setting] != 0.0 ? "fxaa" : "off";
         }
 #endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
         if (setting == _device_setting_frame_limit)
             previous[count].number = config_integer(setting_names[setting]);
-#endif
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         if (setting == _device_setting_render_height)
             previous[count].number = config_integer(setting_names[setting]);
-#endif
         count++;
     }
     if (!effective) return 1;

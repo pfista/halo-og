@@ -459,10 +459,11 @@ int main(void) {
     reset(values);render_height=720;values[_device_setting_render_height]=device_settings_get(_device_setting_render_height);
     assert(values[_device_setting_render_height]==720);
     assert(device_settings_apply(1UL<<_device_setting_render_height,values) && !writes);
-#elif HALO_DEVICE_HAS_RENDER_RESOLUTION
-    assert(NUMBER_OF_DEVICE_SETTINGS==28);
 #else
-    assert(NUMBER_OF_DEVICE_SETTINGS==27);
+    assert(NUMBER_OF_DEVICE_SETTINGS==29);
+    reset(values);values[_device_setting_frame_limit]=60;
+    assert(device_settings_apply(1UL<<_device_setting_frame_limit,values));
+    assert(frame_limit==60 && device_settings_get(_device_setting_frame_limit)==60);
 #endif
     puts("device settings save/apply tests passed");
 }

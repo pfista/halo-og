@@ -2,6 +2,7 @@
  * retail widgets; gameplay uses the smaller, resident pause-menu assets. */
 #include "../../port/linux/include/halo_contributors.h"
 #include "../../port/linux/include/halo_original_credits.h"
+#include "../../port/linux/src/match_stats.h"
 #define DEVICE_SETTINGS_ENTRY "ui\\shell\\main_menu\\main_menu_item_settings"
 #define DEVICE_PROFILE_PICKER "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_select_screen"
 #define DEVICE_OPTIONS_PREFIX "ui\\shell\\main_menu\\settings_select\\multiplayer_setup\\indicator_options_edit\\"
@@ -9,7 +10,7 @@
 #define DEVICE_CONTROLS_PREFIX "ui\\shell\\main_menu\\settings_select\\player_setup\\player_profile_edit\\advanced_controls\\"
 enum { _device_settings_initialize = 31990, _device_settings_accept,
     _device_settings_next, _device_settings_previous, _device_settings_enter_timer, _device_settings_cancel,
-    _device_settings_about_next, _device_settings_about_previous, _device_settings_about_initialize };
+    _device_settings_about_next, _device_settings_about_previous, _device_settings_about_initialize, _device_settings_link_stats };
 enum { _device_settings_chooser_preview = 31980, _device_settings_option_help };
 enum { _ds_game, _ds_audio, _ds_video, _ds_timer, _ds_controller, _ds_multiplayer, _ds_map_packs, _ds_page_count };
 enum { _ds_main, _ds_pause_1p, _ds_pause_2p, _ds_pause_4p, _ds_solo, _ds_coop, _ds_layout_count };
@@ -20,22 +21,29 @@ enum { _ds_settings_label, _ds_profile_label, _ds_game_label, _ds_about_label, _
     _ds_select_key_label, _ds_accept_key_label, _ds_failure_brief, _ds_partial_failure_brief,
     _ds_about_heading, _ds_about_info, _ds_multiplayer_label, _ds_multiplayer_help,
     _ds_controller_label, _ds_controller_help, _ds_pause_timer_link_label,
-    _ds_packs_label, _ds_packs_help, _ds_row_label_start,
+    _ds_packs_label, _ds_packs_help, _ds_stats_label, _ds_stats_help, _ds_row_label_start,
     _ds_help_start = _ds_row_label_start + NUMBER_OF_DEVICE_SETTINGS,
     _ds_value_start = _ds_help_start + NUMBER_OF_DEVICE_SETTINGS };
 static short const device_settings_choices[] = {_ds_audio, _ds_video, _ds_controller, _ds_multiplayer, _ds_map_packs};
 #define DEVICE_SETTINGS_CHOICE_COUNT NUMBEROF(device_settings_choices)
+/* Pause ends after Controller. NONE opens Timer Audio from either Audio page. */
+enum { DEVICE_PAUSE_PAGE_COUNT = _ds_controller + 1, DEVICE_PAUSE_CHOICE_COUNT = 3 };
+static short const device_settings_pause_audio[] = {_device_setting_master_volume, _device_setting_effects_volume, NONE};
 static short const device_settings_deadzone_presets[] = {0, 3277, 6553, 9000, 9830, 13107, 16000};
 static char const *const device_settings_deadzone_labels[] = {"0%", "10%", "20%", "Xbox", "30%", "40%", "49%"};
-#if defined(HALO_MACOS) && !defined(HALO_IOS)
-#define DEVICE_SETTINGS_MAX_PAGE_ROWS 7
-static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 7, 6, 2, 3};
-#elif HALO_DEVICE_HAS_RENDER_RESOLUTION
-#define DEVICE_SETTINGS_MAX_PAGE_ROWS 7
-static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 5, 5, 2, 3};
+#ifdef HALO_DESKTOP_STATS
+enum { DEVICE_STATS_LINK = 1 };
 #else
-#define DEVICE_SETTINGS_MAX_PAGE_ROWS 6
-static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 6, 5, 5, 2, 3};
+enum { DEVICE_STATS_LINK = 0 };
+#endif
+enum { DEVICE_MULTIPLAYER_ROWS = 2 + DEVICE_STATS_LINK };
+#define DEVICE_SETTINGS_MAX_PAGE_ROWS 7
+#if defined(HALO_MACOS) && !defined(HALO_IOS)
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 7, 6, DEVICE_MULTIPLAYER_ROWS, 3};
+#elif HALO_DEVICE_MOBILE
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 7, 5, 5, DEVICE_MULTIPLAYER_ROWS, 3};
+#else
+static short const device_settings_page_counts[_ds_page_count] = {DEVICE_SETTINGS_CHOICE_COUNT, 6, 6, 7, 5, DEVICE_MULTIPLAYER_ROWS, 3};
 #endif
 /* A Pause page shows its settings and ACCEPT. One more setting than fits
  * belongs on a sub-page, as Audio's TIMER AUDIO; the rows are never squeezed. */
@@ -45,29 +53,31 @@ static short const device_settings_page_rows[_ds_page_count][DEVICE_SETTINGS_MAX
     {NONE, NONE, NONE, NONE, NONE},
     {_device_setting_master_volume, _device_setting_music_volume, _device_setting_effects_volume,
      _device_setting_dialogue_volume, NONE, _device_setting_menu_music},
-#if defined(HALO_MACOS) && !defined(HALO_IOS)
-    {_device_setting_fullscreen, _device_setting_vsync, _device_setting_interpolation,
-     _device_setting_asset_quality, _device_setting_render_height, _device_setting_frame_limit, _device_setting_anti_aliasing},
-    {_device_setting_timer_volume, _device_setting_timer_countdown, _device_setting_timer_beeps,
-     _device_setting_timer_minutes, _device_setting_timer_items,
-     _device_setting_timer_position, _device_setting_timer_scale},
-#elif defined(HALO_IOS)
+#if HALO_DEVICE_MOBILE
+#if defined(HALO_IOS)
     /* iOS always fills the screen and presents with the display, so Fullscreen
      * and VSync change nothing there and have no row. */
     {_device_setting_interpolation, _device_setting_direct_camera, _device_setting_frame_limit,
      _device_setting_render_height, _device_setting_asset_quality,
      _device_setting_timer_position, _device_setting_timer_scale},
+#else
+    /* Android has no windowed mode. */
+    {_device_setting_vsync, _device_setting_interpolation, _device_setting_frame_limit,
+     _device_setting_render_height, _device_setting_asset_quality,
+     _device_setting_timer_position, _device_setting_timer_scale},
+#endif
     {_device_setting_timer_volume, _device_setting_timer_countdown, _device_setting_timer_beeps,
      _device_setting_timer_minutes, _device_setting_timer_items},
 #else
     {_device_setting_fullscreen, _device_setting_vsync, _device_setting_interpolation,
-     _device_setting_asset_quality,
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
-     _device_setting_render_height,
+     _device_setting_asset_quality, _device_setting_render_height, _device_setting_frame_limit
+#if defined(HALO_MACOS)
+     , _device_setting_anti_aliasing
 #endif
-     _device_setting_timer_position, _device_setting_timer_scale},
+    },
     {_device_setting_timer_volume, _device_setting_timer_countdown, _device_setting_timer_beeps,
-     _device_setting_timer_minutes, _device_setting_timer_items},
+     _device_setting_timer_minutes, _device_setting_timer_items,
+     _device_setting_timer_position, _device_setting_timer_scale},
 #endif
     {_device_setting_look_sensitivity_horizontal, _device_setting_look_sensitivity_vertical,
      _device_setting_look_acceleration, _device_setting_left_stick_deadzone, _device_setting_right_stick_deadzone
@@ -76,8 +86,20 @@ static short const device_settings_page_rows[_ds_page_count][DEVICE_SETTINGS_MAX
      , _device_setting_direct_camera
 #endif
     },
-    {_device_setting_join_in_progress, _device_setting_show_default_game_types},
+    {_device_setting_join_in_progress, _device_setting_show_default_game_types, NONE},
     {_device_setting_show_og_maps, _device_setting_show_community_maps, _device_setting_show_digsite_maps}};
+static short device_settings_row_count(short layout, short page)
+{
+    if (layout != _ds_main && page == _ds_game) return DEVICE_PAUSE_CHOICE_COUNT;
+    if (layout != _ds_main && page == _ds_audio) return NUMBEROF(device_settings_pause_audio);
+    return device_settings_page_counts[page];
+}
+
+static short const *device_settings_rows(short layout, short page)
+{
+    return layout != _ds_main && page == _ds_audio ? device_settings_pause_audio : device_settings_page_rows[page];
+}
+
 static short const device_settings_page_titles[_ds_page_count] = {_ds_game_label, _ds_audio_label, _ds_video_label, _ds_timer_label, _ds_controller_label, _ds_multiplayer_label, _ds_packs_label};
 static short const device_settings_page_help[_ds_page_count] = {_ds_back_help, _ds_audio_help, _ds_video_help, _ds_timer_help, _ds_controller_help, _ds_multiplayer_help, _ds_packs_help};
 #define DEVICE_SETTINGS_STRING_COUNT (_ds_value_start + MAXIMUM_NUMBER_OF_LOCAL_PLAYERS * NUMBER_OF_DEVICE_SETTINGS)
@@ -89,6 +111,9 @@ static struct
     struct ui_widget_definition about_screen, about_title, about_body;
     struct ui_widget_definition column[_ds_layout_count][_ds_page_count], choice[_ds_layout_count][DEVICE_SETTINGS_CHOICE_COUNT];
     struct ui_widget_definition timer_link[_ds_layout_count];
+    struct ui_widget_definition stats_link;
+    struct ui_widget_event_handler_reference stats_events[2];
+    long stats_tag;
     struct ui_widget_definition heading[_ds_page_count], footer[_ds_page_count], row[NUMBER_OF_DEVICE_SETTINGS], accept;
     struct ui_widget_definition pause_styles[NUMBER_OF_NATIVE_PAUSE_STYLES];
     /* Split screen shows the same pages in the kit's smaller rows. */
@@ -171,6 +196,48 @@ static void device_settings_text(short index, char const *text)
     device_settings.string_entries[index].string.address = device_settings.text[index];
     device_settings.string_entries[index].string.size = (i + 1) * sizeof(wchar_t);
 }
+
+static long device_settings_link_tag(short layout, short page)
+{
+    return page == _ds_multiplayer ? device_settings.stats_tag : device_settings.timer_tags[layout];
+}
+
+#ifdef HALO_DESKTOP_STATS
+static void device_settings_refresh_stats(void)
+{
+    char detail[STATS_USERNAME_MAX + 1], waiting[32], linked[96];
+    int state = match_stats_state(detail);
+    const char *title = "LINK DISCORD...", *help = "Share player one's stats.\r\nSign in through your browser.";
+    if (state == STATS_WAITING)
+    {
+        snprintf(waiting, sizeof(waiting), "CANCEL %.6s", detail[0] ? detail : "LINK");
+        title = waiting;
+        help = "Check the code in your browser.\r\nSelect to cancel.";
+    }
+    else if (state == STATS_LINKED || state == STATS_TEST || state == STATS_PASSED)
+    {
+        const char *note = state == STATS_LINKED ? "Select to stop sharing." :
+            state == STATS_TEST ? "Private test. Nothing shared." : "Test passed. Match discarded.";
+        title = state == STATS_LINKED ? "DISCONNECT STATS" : "END PRIVATE TEST";
+        if (detail[0])
+        {
+            /* The main menu doesn't wrap long words. Leave room for a line of m's. */
+            size_t length = strlen(detail);
+            if (length > 28)
+                snprintf(linked, sizeof(linked), "@%.16s\r\n%s\r\n%s", detail, detail + 16, note);
+            else
+                snprintf(linked, sizeof(linked), "%s@%s\r\n%s",
+                    length <= 22 ? "Linked as " : "", detail, note);
+            help = linked;
+        }
+        else help = state == STATS_LINKED ? "Player one is linked.\r\nSelect to stop sharing." : note;
+    }
+    else if (state == STATS_FAILED) help = "Link failed or expired.\r\nSelect to try again.";
+    else if (state == STATS_OFFLINE) help = "Enable online play to link.";
+    device_settings_text(_ds_stats_label, title);
+    device_settings_text(_ds_stats_help, help);
+}
+#endif
 
 #define DEVICE_ABOUT_CREDITS_PER_PAGE 8
 static unsigned device_settings_about_contributor_page_count(void)
@@ -536,6 +603,11 @@ static boolean device_settings_build_native_pages(long strings, long const *head
     device_settings.timer_link[_ds_main].text_label_string_list = device_settings_reference(UNICODE_STRING_LIST_TAG, strings);
     device_settings.timer_link[_ds_main].string_list_index = _ds_timer_link_label;
     performance_pause_block(&device_settings.timer_link[_ds_main].event_handlers, 2, device_settings.timer_events[_ds_main]);
+#ifdef HALO_DESKTOP_STATS
+    device_settings.stats_link = device_settings.timer_link[_ds_main];
+    device_settings.stats_link.string_list_index = _ds_stats_label;
+    performance_pause_block(&device_settings.stats_link.event_handlers, 2, device_settings.stats_events);
+#endif
     {
         struct ui_widget_child_reference *children = base[0]->child_widgets.address;
         struct ui_widget_definition *key = ui_widget_definition_get(children[2].widget_tag.index);
@@ -568,7 +640,8 @@ static boolean device_settings_build_native_pages(long strings, long const *head
         device_settings.footer[page].string_list_index = (short)(_ds_help_start + first);
         csmemcpy(device_settings.screen_children[_ds_main][page], base[0]->child_widgets.address,
             3 * sizeof(struct ui_widget_child_reference));
-        if (page == _ds_audio) device_settings.screen_children[_ds_main][page][2].widget_tag.index = device_settings_native.audio_key_tag;
+        if (page == _ds_audio || (page == _ds_multiplayer && DEVICE_STATS_LINK))
+            device_settings.screen_children[_ds_main][page][2].widget_tag.index = device_settings_native.audio_key_tag;
         device_settings.screen_children[_ds_main][page][0].widget_tag.index = column_tags[page];
         device_settings.screen_children[_ds_main][page][1].widget_tag.index = heading_tags[page];
         performance_pause_child(&device_settings.screen_children[_ds_main][page][3], device_settings.footer_tags[page], 0, 0);
@@ -580,7 +653,7 @@ static boolean device_settings_build_native_pages(long strings, long const *head
         performance_pause_block(&device_settings.column[_ds_main][page].event_handlers, 0, NULL);
         performance_pause_block(&device_settings.column[_ds_main][page].game_data_inputs, 1, &device_settings_native.option_input);
         for (row = 0; row < count; row++)
-            performance_pause_child(&device_settings.column_children[_ds_main][page][row], device_settings_page_rows[page][row] == NONE ? device_settings.timer_tags[_ds_main] :
+            performance_pause_child(&device_settings.column_children[_ds_main][page][row], device_settings_page_rows[page][row] == NONE ? device_settings_link_tag(_ds_main, page) :
                 device_settings.row_tags[device_settings_page_rows[page][row]], 54, (short)(73 + row * 30));
         performance_pause_block(&device_settings.column[_ds_main][page].child_widgets, count, device_settings.column_children[_ds_main][page]);
     }
@@ -614,12 +687,8 @@ static boolean device_settings_build(void)
         "MENU MUSIC:", "FULLSCREEN:", "VSYNC:", "SMOOTH MOTION:",
         "COUNTDOWN:", "BEEPS:", "MINUTE ANNOUNCEMENTS:", "ITEM CUES:", "TIMER POSITION:", "TIMER SIZE:",
         "ORIGINAL XBOX:", "COMMUNITY:", "JOIN IN PROGRESS:", "LEFT STICK DEADZONE:", "RIGHT STICK DEADZONE:", "LOOK ACCELERATION:", "", "ASSET QUALITY:"
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         , "RESOLUTION:"
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
         , "FPS LIMIT:"
-#endif
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
         , "ANTI-ALIASING:"
 #endif
@@ -652,24 +721,22 @@ static boolean device_settings_build(void)
         "Xbox builds horizontal turn speed.\r\nOff removes that held-stick speedup.\r\nBase turn speed stays the same.",
         "",
         "Choose original assets or upres\r\nHUD, fonts and menu artwork.\r\nApplies when accepted."
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         ,
 #if defined(HALO_MACOS)
         "Choose Native Metal render resolution.\r\nOriginal game assets stay the same.\r\nAccept applies the render height."
+#elif defined(HALO_ANDROID)
+        "Native uses the screen's pixels.\r\nLower heights reduce GPU load.\r\nAccept applies the render height."
 #else
         "Set fullscreen or window resolution.\r\nAuto: native fullscreen, 480p window.\r\nAccept applies the render height."
 #endif
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
-        , "Limit Native Metal render frames.\r\nSmooth Motion must be on.\r\nGame updates remain at 30 Hz."
-#endif
+        , "Limit frames drawn per second.\r\nSmooth Motion must be on.\r\nGame updates remain at 30 Hz."
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
         , "Smooth world edges with FXAA.\r\nOriginal HUD stays unchanged.\r\nRelaunch Halo to apply."
 #endif
 #if HALO_DEVICE_HAS_DIRECT_CAMERA
         , "Point the view where you aim now.\r\nOff follows Smooth Motion's blend.\r\nGame updates remain at 30 Hz."
 #endif
-        , "Show original built-in game types.\r\nCustom types and Team Slayer Pro\r\nstay visible when this option is off."
+        , "Show original built-in game types.\r\nCustom types and Pro presets\r\nstay visible when this option is off."
         , "Set turning speed on its own, 1 to 10.\r\nProfile uses each player's own\r\nLook Sensitivity, as on the Xbox."
         , "Set looking up and down, 1 to 10.\r\nProfile uses each player's own\r\nLook Sensitivity, as on the Xbox."
         , "Show the Digsite MP pack.\r\nIf no selected maps are installed,\r\nthe Xbox maps appear."
@@ -679,7 +746,7 @@ static boolean device_settings_build(void)
     static char const *const footer_names[] = {"ui\\native_settings\\game_help", "ui\\native_settings\\audio_help", "ui\\native_settings\\video_help", "ui\\native_settings\\timer_help", "ui\\native_settings\\controller_help", "ui\\native_settings\\multiplayer_help", "ui\\native_settings\\map_packs_help"};
     struct ui_widget_definition const *bases[_ds_layout_count] = {0};
     struct ui_widget_definition const *style;
-    long tag, strings, font, layout, page, row, i, profile_tag = NONE;
+    long tag, strings, font, layout, page, page_count, row, i, profile_tag = NONE;
     long *heading_tags = device_settings.heading_tags;
     long column_tags[_ds_layout_count][_ds_page_count];
     long choice_tags[_ds_layout_count][DEVICE_SETTINGS_CHOICE_COUNT];
@@ -693,6 +760,7 @@ static boolean device_settings_build(void)
     for (layout = 0; layout < _ds_layout_count; layout++)
         for (page = 0; page < _ds_page_count; page++) device_settings.screen_tags[layout][page] = NONE;
     main_menu = main_menu_is_active();
+    page_count = main_menu ? _ds_page_count : DEVICE_PAUSE_PAGE_COUNT;
     font = main_menu ? tag_loaded(FONT_GROUP_TAG, "ui\\small_ui") :
         native_pause_resident_tag(FONT_GROUP_TAG, "ui\\small_ui");
     if (font == NONE) return FALSE;
@@ -746,6 +814,12 @@ static boolean device_settings_build(void)
     text_definition = main_menu ? device_settings_text_definition : device_settings_pause_text_definition;
     csmemset(device_settings_drafts, 0, sizeof(device_settings_drafts));
     for (i = 0; i < DEVICE_SETTINGS_STRING_COUNT; i++) device_settings_text((short)i, i < (long)NUMBEROF(captions) ? captions[i] : "");
+#ifdef HALO_DESKTOP_STATS
+    if (main_menu) device_settings_refresh_stats();
+    for (i = 0; i < 2; i++)
+        performance_pause_event_definition(&device_settings.stats_events[i], i ? _gamepad_binary_button_start : _gamepad_analog_button_a,
+            _device_settings_link_stats, FLAG(_event_handler_run_function_bit), NONE);
+#endif
     device_settings_text(_ds_about_heading, "Halo OG v" HALO_OG_VERSION " by @pfista");
     device_settings.about_page = 0;
     device_settings_refresh_about();
@@ -757,7 +831,7 @@ static boolean device_settings_build(void)
     performance_pause_block(&device_settings.strings.strings, DEVICE_SETTINGS_STRING_COUNT, device_settings.string_entries);
     strings = cache_files_register_runtime_ui_tag(UNICODE_STRING_LIST_TAG, "ui\\native_settings\\strings", &device_settings.strings);
     if (strings == NONE) return FALSE;
-    for (page = 0; page < _ds_page_count; page++)
+    for (page = 0; page < page_count; page++)
     {
         text_definition(&device_settings.heading[page], style, strings, device_settings_page_titles[page], FALSE);
         if (main_menu) device_settings.heading[page].text_font.index = font;
@@ -849,7 +923,7 @@ static boolean device_settings_build(void)
             options_style = native_pause_style_for(&bases[layout]->bounds, TRUE);
             split = options_style != _native_pause_wide;
         }
-        for (page = 0; page < _ds_page_count; page++)
+        for (page = 0; page < page_count; page++)
         {
             snprintf(device_settings.screen_names[layout][page], sizeof(device_settings.screen_names[layout][page]), "ui\\native_settings\\screen_%ld_%ld", layout, page);
             device_settings.screen_tags[layout][page] = device_settings_register(device_settings.screen_names[layout][page], &device_settings.screen[layout][page]);
@@ -870,7 +944,14 @@ static boolean device_settings_build(void)
         snprintf(device_settings.timer_names[layout], sizeof(device_settings.timer_names[layout]), "ui\\native_settings\\timer_link_%ld", layout);
         device_settings.timer_tags[layout] = device_settings_register(device_settings.timer_names[layout], &device_settings.timer_link[layout]);
         if (device_settings.timer_tags[layout] == NONE) return FALSE;
-        for (i = 0; i < (long)DEVICE_SETTINGS_CHOICE_COUNT; i++)
+#ifdef HALO_DESKTOP_STATS
+        if (main_menu)
+        {
+            device_settings.stats_tag = device_settings_register("ui\\native_settings\\stats_link_0", &device_settings.stats_link);
+            if (device_settings.stats_tag == NONE) return FALSE;
+        }
+#endif
+        for (i = 0; i < device_settings_row_count(layout, _ds_game); i++)
         {
             text_definition(&device_settings.choice[layout][i],
                 main_menu ? style : &device_settings.pause_styles[menu_style], strings,
@@ -884,11 +965,12 @@ static boolean device_settings_build(void)
             choice_tags[layout][i] = device_settings_register(device_settings.choice_names[layout][i], &device_settings.choice[layout][i]);
             if (choice_tags[layout][i] == NONE) return FALSE;
         }
-        for (page = 0; page < _ds_page_count; page++)
+        for (page = 0; page < page_count; page++)
         {
             struct ui_widget_definition *root = &device_settings.screen[layout][page];
             struct ui_widget_definition *column = &device_settings.column[layout][page];
-            short count = device_settings_page_counts[page];
+            short const *settings = device_settings_rows(layout, page);
+            short count = device_settings_row_count(layout, page);
             short rows = count + (page != _ds_game);
             boolean action = page != _ds_game;
             /* The main menu's own numbers; Pause takes its from the kit. */
@@ -917,14 +999,14 @@ static boolean device_settings_build(void)
             column->controller_index = _widget_controller_any;
             column->bounds = (rectangle2d){0, 0, main_menu ? (short)(rows * pitch) : panel.rows_height, width};
             column->flags = FLAG(_widget_pass_unhandled_events_to_children_bit) | FLAG(_widget_dpad_updown_tabs_thru_list_items_bit);
-            if (!main_menu && page != _ds_game)
+            if (page != _ds_game && (!main_menu || (page == _ds_multiplayer && DEVICE_STATS_LINK)))
                 performance_pause_block(&column->game_data_inputs, 1, &device_settings_native.option_input);
             for (row = 0; row < count; row++)
                 performance_pause_child(&device_settings.column_children[layout][page][row],
                     page == _ds_game ? choice_tags[layout][row] :
-                    device_settings_page_rows[page][row] == NONE ? device_settings.timer_tags[layout] :
-                    split ? device_settings.split_row_tags[device_settings_page_rows[page][row]] :
-                    device_settings.row_tags[device_settings_page_rows[page][row]], 0,
+                    settings[row] == NONE ? device_settings_link_tag(layout, page) :
+                    split ? device_settings.split_row_tags[settings[row]] :
+                    device_settings.row_tags[settings[row]], 0,
                     main_menu ? (short)(row * pitch) : native_pause_row_y(pause_style, (short)row, rows, action));
             if (page != _ds_game)
                 performance_pause_child(&device_settings.column_children[layout][page][count],
@@ -1134,7 +1216,6 @@ static boolean game_settings_is_native_spinner(struct widget_instance *widget)
     return FALSE;
 }
 
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
 static double device_settings_cycle_choice(double value, short function, short const *choices, short count)
 {
     short index;
@@ -1142,7 +1223,6 @@ static double device_settings_cycle_choice(double value, short function, short c
     if (index == count) return choices[function == _device_settings_next ? 0 : count - 1];
     return choices[(index + (function == _device_settings_next ? 1 : count - 1)) % count];
 }
-#endif
 
 static boolean device_settings_is_stick_deadzone(short setting)
 {
@@ -1156,12 +1236,8 @@ static void device_settings_render_draft(struct device_settings_draft *draft)
         "Menu Music", "Fullscreen", "VSync", "Smooth Motion",
         "Countdown", "Beeps", "Minutes", "Item Cues", "Position", "Timer Size",
         "Original Xbox", "Community", "Join In Progress", "Left Deadzone", "Right Deadzone", "Look Acceleration", "Menu Repeat", "Asset Quality"
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         , "Resolution"
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
         , "FPS Limit"
-#endif
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
         , "Anti-Aliasing"
 #endif
@@ -1195,21 +1271,17 @@ static void device_settings_render_draft(struct device_settings_draft *draft)
         else if (row == _device_setting_anti_aliasing)
             snprintf(value, sizeof(value), "%s", draft->values[row] != 0.0 ? "FXAA" : device_settings.native_pages ? "OFF" : "Off");
 #endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
         else if (row == _device_setting_frame_limit)
         {
             if (draft->values[row] == 0.0) snprintf(value, sizeof(value), "Uncapped");
             else snprintf(value, sizeof(value), "%.0f FPS", draft->values[row]);
         }
-#endif
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
         else if (row == _device_setting_render_height)
         {
             if (draft->values[row] == -1.0) snprintf(value, sizeof(value), "Auto");
             else if (draft->values[row] == 0.0) snprintf(value, sizeof(value), "Native");
             else snprintf(value, sizeof(value), "%.0fp", draft->values[row]);
         }
-#endif
         else if (device_settings_is_stick_deadzone(row))
         {
             short preset;
@@ -1257,6 +1329,15 @@ static struct ui_widget_event_handler_reference *game_settings_route_handler(
         return handler;
     draft = device_settings_draft_for(widget);
     column = widget->child;
+#ifdef HALO_DESKTOP_STATS
+    if (draft && draft->root == widget && draft->page == _ds_multiplayer && column && column->focused_child &&
+        column->focused_child->definition_tag_index == device_settings.stats_tag)
+    {
+        *copy = device_settings.stats_events[0];
+        *dispatch_widget = column->focused_child;
+        return copy;
+    }
+#endif
     if (draft && draft->root == widget && draft->page == _ds_audio &&
         column && column->focused_child &&
         column->focused_child->definition_tag_index == device_settings.timer_tags[_ds_main])
@@ -1323,6 +1404,16 @@ static boolean game_settings_event(struct widget_instance *widget, short functio
     }
     if (function == _device_settings_cancel && page == _ds_game) return TRUE;
     if (draft->root != root || page == _ds_game) return FALSE;
+#ifdef HALO_DESKTOP_STATS
+    if (function == _device_settings_link_stats)
+    {
+        if (active_layout != _ds_main || page != _ds_multiplayer || widget->definition_tag_index != device_settings.stats_tag ||
+            draft != &device_settings_drafts[0]) return FALSE;
+        match_stats_toggle();
+        device_settings_refresh_stats();
+        return TRUE;
+    }
+#endif
     if (function == _device_settings_enter_timer)
     {
         if (page != _ds_audio || !draft->audio_session) return FALSE;
@@ -1382,7 +1473,6 @@ static boolean game_settings_event(struct widget_instance *widget, short functio
     for (layout = 0; row == NONE && device_settings.native_pages && layout < NUMBER_OF_DEVICE_SETTINGS; layout++)
         if (widget->definition_tag_index == device_settings_native.spinner_tags[layout]) row = layout;
     if (row == NONE) return FALSE;
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
     if (row == _device_setting_render_height)
     {
         static short const choices[] = {
@@ -1391,7 +1481,7 @@ static boolean game_settings_event(struct widget_instance *widget, short functio
              * would only draw pixels its display cannot show. */
             480, 720, 1080, 0
 #else
-#if !defined(HALO_MACOS)
+#if !defined(HALO_MACOS) && !defined(HALO_ANDROID)
             -1,
 #endif
             0, 480, 720, 1080, 1440, 2160
@@ -1400,15 +1490,12 @@ static boolean game_settings_event(struct widget_instance *widget, short functio
         draft->values[row] = device_settings_cycle_choice(draft->values[row], function, choices, NUMBEROF(choices));
     }
     else
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
     if (row == _device_setting_frame_limit)
     {
         static short const choices[] = {0, 30, 60, 120};
         draft->values[row] = device_settings_cycle_choice(draft->values[row], function, choices, NUMBEROF(choices));
     }
     else
-#endif
     if (row < _device_setting_menu_music || row == _device_setting_timer_scale)
     {
         /* Preserve exact off-step values until their row is edited. */
@@ -1481,19 +1568,24 @@ static void game_settings_input(struct widget_instance *widget, short function)
         struct widget_instance *footer;
         short count, setting;
         if (!draft || !draft->root || widget->parent != draft->root || draft->page <= _ds_game || draft->page >= _ds_page_count) return;
-        if (device_settings.native_pages && draft->page == _ds_audio)
+#ifdef HALO_DESKTOP_STATS
+        if (draft->page == _ds_multiplayer) device_settings_refresh_stats();
+#endif
+        count = device_settings_row_count(draft->layout, draft->page);
+        setting = index >= 0 && index < count ? device_settings_rows(draft->layout, draft->page)[index] : NONE;
+        if (device_settings.native_pages && (draft->page == _ds_audio || (draft->page == _ds_multiplayer && DEVICE_STATS_LINK)))
         {
             struct widget_instance *caption = widget_instance_find_by_tag_index_recursive(draft->root, device_settings_native.audio_accept_tag);
-            if (caption) caption->parameters.text_box.string_list_index = index == 4 ? _ds_select_key_label : _ds_accept_key_label;
+            if (caption) caption->parameters.text_box.string_list_index = setting == NONE && index >= 0 && index < count ?
+                _ds_select_key_label : _ds_accept_key_label;
         }
         footer = widget_instance_find_by_tag_index_recursive(draft->root, device_settings.footer_tags[draft->page]);
         if (!footer || footer->parameters.text_box.string_list_index == _ds_failure_help ||
             footer->parameters.text_box.string_list_index == _ds_partial_failure_help) return;
-        count = device_settings_page_counts[draft->page];
         if (index >= 0 && index < count)
         {
-            setting = device_settings_page_rows[draft->page][index];
-            footer->parameters.text_box.string_list_index = setting == NONE ? _ds_timer_link_help : (short)(_ds_help_start + setting);
+            footer->parameters.text_box.string_list_index = setting != NONE ? (short)(_ds_help_start + setting) :
+                draft->page == _ds_multiplayer ? _ds_stats_help : _ds_timer_link_help;
         }
         else if (!device_settings.native_pages && index == count)
             footer->parameters.text_box.string_list_index = device_settings_page_help[draft->page];

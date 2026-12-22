@@ -2,17 +2,11 @@
 #ifndef HALO_DEVICE_SETTINGS_H
 #define HALO_DEVICE_SETTINGS_H
 
-/* Desktop GL and Native Metal (Mac and iPhone) can choose physical render
- * resolution; Native Metal can also cap its presented frames. */
-#if !defined(HALO_ANDROID) || defined(HALO_MACOS)
-#define HALO_DEVICE_HAS_RENDER_RESOLUTION 1
+/* The Apple ports also use the Android guest ABI. */
+#if defined(HALO_IOS) || (defined(HALO_ANDROID) && !defined(HALO_MACOS))
+#define HALO_DEVICE_MOBILE 1
 #else
-#define HALO_DEVICE_HAS_RENDER_RESOLUTION 0
-#endif
-#if defined(HALO_MACOS)
-#define HALO_DEVICE_HAS_FRAME_LIMIT 1
-#else
-#define HALO_DEVICE_HAS_FRAME_LIMIT 0
+#define HALO_DEVICE_MOBILE 0
 #endif
 /* Direct Camera has a row on Native Metal: the iPhone's Video page and the
  * Mac's Controller page. Windows and Linux keep it in config.toml. */
@@ -47,12 +41,8 @@ enum
     _device_setting_look_acceleration,
     _device_setting_fast_menu_repeat,
     _device_setting_asset_quality,
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
     _device_setting_render_height,
-#endif
-#if HALO_DEVICE_HAS_FRAME_LIMIT
     _device_setting_frame_limit,
-#endif
 #if defined(HALO_MACOS) && !defined(HALO_IOS)
     _device_setting_anti_aliasing,
 #endif
@@ -72,7 +62,7 @@ enum
  * Mac AA is 0/1; height/cap are their config pixel/FPS values.
  * Desktop GL height -1 keeps its existing fullscreen/windowed selection; 0 is Native.
  * Asset quality and Mac AA apply on the next launch.
- * Desktop GL and Mac Native Metal render height apply between frames after Accept. */
+ * Render height applies between frames after Accept. */
 double device_settings_get(short setting);
 /* Save only changed rows, then apply to the current session. Returns 1 on
  * success, 0 on failure with prior settings restored, or -1 when a backend

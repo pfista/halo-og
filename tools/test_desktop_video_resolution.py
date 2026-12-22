@@ -1,4 +1,4 @@
-"""CPU checks for desktop render resolution, settings persistence and resize cleanup."""
+"""CPU checks for render resolution, settings persistence and resize cleanup."""
 from pathlib import Path
 import os
 import subprocess
@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from tools.test_device_settings import HARNESS as SETTINGS_HARNESS
-from tools.test_audio_settings import CONFIG_HARNESS
+from tools.test_game_settings import CONFIG_HARNESS
 from tools.test_input_bindings import PREFIX, PORT, ROOT, SDL
 
 
@@ -24,7 +24,6 @@ def function(source, signature):
 SETTINGS_MAIN = r'''
 int main(void) {
     double values[NUMBER_OF_DEVICE_SETTINGS];
-#if HALO_DEVICE_HAS_RENDER_RESOLUTION
     const long heights[]={0,480,720,1080,1440,2160};
     unsigned i;
     for(i=0;i<sizeof(heights)/sizeof(heights[0]);i++) {
@@ -57,9 +56,6 @@ int main(void) {
 #else
     reset(values);values[_device_setting_render_height]=-1;
     assert(!device_settings_apply(1UL<<_device_setting_render_height,values) && !writes);
-#endif
-#else
-    reset(values);assert(!HALO_DEVICE_HAS_RENDER_RESOLUTION);
 #endif
     return 0;
 }
@@ -176,6 +172,48 @@ int main(void) {
 '''
         self.compile_run(source)
 
+    def test_android_drawable_changes_only_physical_pixels(self):
+        gl = (PORT / "d3d8_gl.c").read_text()
+        source = r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include "desktop_render_scale.h"
+#define SCREEN_HEIGHT 480
+static long screen_width,screen_render_maximum=4096,requested,columns;
+static float screen_scale[2]={1,1};
+static int pixels_w,pixels_h;
+static long config_integer(const char *key) {
+    if (!strcmp(key,"display.screen_width")) return columns;
+    assert(!strcmp(key,"display.render_height")); return requested;
+}
+static void platform_video_drawable_size(int *width,int *height) { *width=pixels_w;*height=pixels_h; }
+''' + function(gl, "static void screen_mode_choose(") + r'''
+int main(void) {
+    long width;float scale[2];
+    setenv("HALO_DISPLAY_WIDTH","1066",1);
+    screen_mode_choose(&width,scale);
+    assert(width==1066 && scale[0]==1 && scale[1]==1);
+    pixels_w=2400;pixels_h=1080;
+    screen_mode_choose(&screen_width,screen_scale);
+    assert(screen_width==1066 && screen_scale[0]==2.25 && screen_scale[1]==2.25);
+    pixels_w=pixels_h=0;
+    screen_mode_choose(&width,scale);
+    assert(width==1066 && scale[0]==2.25 && scale[1]==2.25);
+    pixels_w=3200;pixels_h=1440;
+    screen_mode_choose(&width,scale);
+    assert(width==1066 && scale[0]==3 && scale[1]==3);
+    requested=480;screen_mode_choose(&width,scale);
+    assert(width==1066 && scale[0]==1 && scale[1]==1);
+    columns=640;requested=0;screen_mode_choose(&width,scale);
+    assert(width==640 && scale[0]==3 && scale[1]==3);
+    screen_render_maximum=1024;screen_mode_choose(&width,scale);
+    assert(width==640 && (long)(width*scale[0]+0.5)==1024 && scale[0]==scale[1]);
+    return 0;
+}
+'''
+        self.compile_run(source, defines=("-DHALO_ANDROID=1",))
+
     def test_resize_retires_screen_targets_and_referenced_framebuffers_only(self):
         gl = (PORT / "d3d8_gl.c").read_text()
         source = r'''
@@ -235,7 +273,7 @@ int main(void) {
         build = function(menu, "static boolean device_settings_build(")
         copy = build[build.index("    static char const *const captions"):build.index("    static char const *const heading_names")]
         cycle = function(menu, "static double device_settings_cycle_choice(")
-        edit = menu[menu.index("#if HALO_DEVICE_HAS_RENDER_RESOLUTION\n    if (row == _device_setting_render_height)"):]
+        edit = menu[menu.index("    if (row == _device_setting_render_height)", menu.index("static boolean game_settings_event(")):]
         edit = edit[:edit.index("    if (row < _device_setting_menu_music")]
         source = r'''
 #include <assert.h>
@@ -265,7 +303,8 @@ int main(void) {
     assert(strstr(help[_device_setting_anti_aliasing],"Relaunch"));
 #else
     const short choices[]={-1,0,480,720,1080,1440,2160};
-    assert(device_settings_page_counts[_ds_video]==7 && device_settings_page_counts[_ds_timer]==5);
+    assert(device_settings_page_counts[_ds_video]==6 && device_settings_page_counts[_ds_timer]==7);
+    assert(device_settings_page_rows[_ds_video][5]==_device_setting_frame_limit);
 #endif
     draft.values[_device_setting_render_height]=choices[0];
     for(i=1;i<=NUMBEROF(choices);i++) { edit_height(&draft,_device_settings_next);assert(draft.values[_device_setting_render_height]==choices[i%NUMBEROF(choices)]); }
@@ -413,6 +452,7 @@ int main(void) {
         source = r'''
 #include <assert.h>
 #include <string.h>
+#include <time.h>
 #define WINAPI
 #define CONST const
 #define STREAM_BUFFER_SIZE 1024
@@ -433,6 +473,8 @@ static struct {
 static struct {
     unsigned long presents,draws,immediate_draws,clears,target_changes,skipped_no_program,skipped_no_target,skipped_link;
     unsigned long mirrored_bytes,streamed_bytes;
+    unsigned long frame_first_draw,most_draws;
+    unsigned long long longest_frame_ns;
 } stats;
 static struct { int statistics; } debug_settings;
 static unsigned stage,commits,swaps,events;
@@ -448,6 +490,8 @@ static void glBlitFramebuffer(GLint x0,GLint y0,GLint x1,GLint y1,GLint dx0,GLin
     (void)x0;(void)y0;(void)x1;(void)y1;(void)dx0;(void)dy0;(void)dx1;(void)dy1;(void)mask;(void)filter;
 }
 static void platform_video_swap(void) { assert(stage==0);stage=1;swaps++; }
+static void frame_pacing_wait(void) { assert(stage==1); }
+static void gl_frame_limit_wait(void) { assert(stage==1); }
 static void platform_pump_events(void) { assert(stage==(device.gl_ready ? 1U : 0U));stage=2;events++; }
 static long halo_screen_commit(void) { assert(stage==2);stage=3;commits++;return 640; }
 static int halo_interpolation_enabled(void) { return 1; }
@@ -481,21 +525,32 @@ int main(void) {
             self.skipTest("SDL3 headers required")
         source = CONFIG_HARNESS.split("int main(", 1)[0] + r'''
 int main(int argc,char **argv) {
-    long expected=atol(argv[1]);const char *key="display.render_height";double height=1080;
-    (void)argc;assert(config_integer(key)==expected);
-    assert(config_write_numbers(&key,&height,1));assert(config_integer(key)==1080);
+    const char *keys[]={"display.render_height","display.frame_limit","display.high_res_hud","display.interpolation"};
+    double choices[]={1080,0,0,0};
+    int fresh=atol(argv[1])==0;
+    (void)argc;
+    assert(config_integer(keys[0])==(fresh ? 0:1080));
+    assert(config_integer(keys[1])==(fresh ? 60:0));
+    assert(config_boolean(keys[2])==fresh && config_boolean(keys[3])==fresh);
+    assert(config_boolean("display.vsync"));
+#if !defined(HALO_ANDROID) || (defined(HALO_MACOS) && !defined(HALO_IOS))
+    assert(!config_boolean("display.fullscreen"));
+#endif
+    assert(config_world_texture_anisotropy()==1);
+    if(fresh) assert(config_write_numbers(keys,choices,4));
     return 0;
 }
 '''
-        # Since 0.7 every desktop draws at the native drawable by default.
-        for defines,expected in (((),"0"), (("-DHALO_MACOS=1","-DHALO_ANDROID=1"),"0")):
+        for defines in (("-DHALO_LINUX=1",), ("-DHALO_WINDOWS=1",), ("-DHALO_ANDROID=1",),
+                        ("-DHALO_MACOS=1","-DHALO_ANDROID=1"),
+                        ("-DHALO_IOS=1","-DHALO_MACOS=1","-DHALO_ANDROID=1")):
             with self.subTest(defines=defines),tempfile.TemporaryDirectory(prefix="halo-resolution-config-") as folder:
                 prefix=Path(folder)/"prefix.h";prefix.write_text(PREFIX)
                 env={key:value for key,value in os.environ.items() if not key.startswith("HALO_")}
                 env.update(HALO_SAVE_ROOT=folder,HALO_DATA_ROOT=folder)
                 inputs=("-pthread","-include",str(prefix),"-I",str(SDL/"include"),"-I",str(ROOT/"port/third_party/tomlc17"),
                         str(PORT/"port_config.c"),str(ROOT/"port/third_party/tomlc17/tomlc17.c"))
-                self.compile_run(source,defines=defines,inputs=inputs,arguments=(expected,),env=env)
+                self.compile_run(source,defines=defines,inputs=inputs,arguments=("0",),env=env)
                 self.compile_run(source,defines=defines,inputs=inputs,arguments=("1080",),env=env)
 
     def test_windows_and_linux_settings_from_0_6_move_to_native_unless_a_picture_was_chosen(self):
