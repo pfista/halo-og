@@ -107,6 +107,7 @@ static int GetFileTime(HANDLE file,FILETIME *changed,void *access,FILETIME *writ
 }
 void platform_show_message(char const *title,char const *message) { snprintf(shown,sizeof(shown),"%s: %s",title,message); }
 /* MAP HELPERS */
+uint32_t ogmap_map_size(HANDLE file,char const *path) { uint32_t high; (void)path; return GetFileSize(file,&high); }
 int halo_map_download_directory(char *out,unsigned long capacity) {
     if(!fixture_managed[0]) return 0;
     snprintf(out,capacity,"%s",fixture_managed);return 1;

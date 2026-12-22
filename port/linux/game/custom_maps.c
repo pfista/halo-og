@@ -6,11 +6,19 @@
 #include "halo_custom_maps.h"
 #include "halo_expanded_cache.h"
 #include "port_config.h"
+#include "forge_layout.h"
+#include "halo_ogmap.h"
 #include <xtl.h>
 
 static char *map_list[HALO_CUSTOM_MAP_LIMIT];
 static char custom_names[HALO_CUSTOM_MAP_LIMIT][HALO_CUSTOM_MAP_NAME_SIZE];
 static short map_count;
+static int newer_map_shown;
+/* A saved Forge layout is listed after its map, under the map's own name:
+   everything that takes a map from the list takes this one too. Only its
+   address, in here, tells the layout. */
+static struct native_map_layout map_layouts[HALO_MAP_LAYOUT_LIMIT];
+static int map_layout_count;
 
 static char const *stock_names[] = {
     "beavercreek", "sidewinder", "damnation", "ratrace", "prisoner",
@@ -76,9 +84,8 @@ int native_map_header_valid(unsigned char const *header, char const *filename)
     if (length < 2048 || length > HALO_PORT_MULTIPLAYER_CACHE_SIZE ||
         !cache_files_build_region(build)) return FALSE;
     name_length = (unsigned int)strlen(name);
-    if (!name_length || strlen(filename) != name_length + 4 ||
-        _strnicmp(filename, name, name_length) ||
-        _stricmp(filename + name_length, ".map")) return FALSE;
+    if (!name_length || _strnicmp(filename, name, name_length) ||
+        (_stricmp(filename + name_length, ".map") && _stricmp(filename + name_length, ".ogmap"))) return FALSE;
     for (i = 0; i < name_length; i++) {
         unsigned char c = (unsigned char)name[i];
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -88,39 +95,65 @@ int native_map_header_valid(unsigned char const *header, char const *filename)
     return TRUE;
 }
 
-struct digsite_map
-{
-    char const *id, *title;
-    int bsp_count;
-};
+/* What a map's .ogmap says of it, by name: the menus ask again every frame.
+   A map without one is remembered too, until the next look through the folders. */
+static struct { char map[HALO_CUSTOM_MAP_NAME_SIZE]; struct ogmap info; } details[HALO_CUSTOM_MAP_LIMIT];
+static int detail_count;
 
-static struct digsite_map const *digsite_entry(char const *map)
+void *native_map_open_ogmap(char const *map)
 {
-    static const struct digsite_map digsite[] = {
-#include "../../maps/digsite-mp.inc"
-    };
     char const *name = native_map_basename(map);
-    unsigned int i;
-    if (_strnicmp(name, "digsite_", 8)) return NULL;
-    for (i = 0; i < NUMBEROF(digsite); i++)
-        if (!_stricmp(name, digsite[i].id)) return &digsite[i];
-    return NULL;
+    char path[256];
+    HANDLE file = INVALID_HANDLE_VALUE;
+    int length;
+    if (!native_map_is_community(name)) return file;
+    length = snprintf(path, sizeof(path), "%s%s.ogmap", cache_files_map_directory(), name);
+    if (length > 0 && (unsigned int)length < sizeof(path))
+        file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    return file;
 }
 
-char const *native_map_digsite_title(char const *map)
+static struct ogmap const *map_details(char const *map)
 {
-    struct digsite_map const *entry = digsite_entry(map);
-    return entry ? entry->title : NULL;
+    static struct ogmap const none;
+    char const *name = native_map_basename(map);
+    HANDLE file;
+    int i;
+    if (!*name || strlen(name) >= HALO_CUSTOM_MAP_NAME_SIZE) return &none;
+    for (i = 0; i < detail_count; i++)
+        if (!_stricmp(details[i].map, name)) return &details[i].info;
+    if (detail_count == HALO_CUSTOM_MAP_LIMIT) return &none;
+    memset(&details[i], 0, sizeof(details[i]));
+    strcpy(details[i].map, name);
+    detail_count++;
+    file = native_map_open_ogmap(name);
+    if (file != INVALID_HANDLE_VALUE) {
+        ogmap_read(file, &details[i].info);
+        CloseHandle(file);
+    }
+    return &details[i].info;
 }
 
+char const *native_map_title(char const *map)
+{
+    char const *title = map_details(map)->title;
+    return *title ? title : NULL;
+}
+
+char const *native_map_pack(char const *map)
+{
+    char const *pack = map_details(map)->pack;
+    return *pack ? pack : NULL;
+}
+
+/* Packs stay together, each sorted by the title the player sees. */
 static int map_compare(void const *a, void const *b)
 {
     char const *left = *(char *const *)a, *right = *(char *const *)b;
-    char const *left_title = native_map_digsite_title(left), *right_title = native_map_digsite_title(right);
-    /* Keep each pack together and sort by the title the player sees. */
-    if (!left_title && !right_title) return _stricmp(left, right);
-    if (!left_title || !right_title) return left_title ? 1 : -1;
-    return _stricmp(left_title, right_title);
+    char const *left_title = native_map_title(left), *right_title = native_map_title(right);
+    int order = _stricmp(map_details(left)->pack, map_details(right)->pack);
+    if (!order) order = _stricmp(left_title ? left_title : left, right_title ? right_title : right);
+    return order ? order : _stricmp(left, right);
 }
 
 #ifdef HALO_MACOS
@@ -159,7 +192,10 @@ int native_map_get_path(char const *map, char *path, unsigned int capacity)
 int native_map_get_original_path(char const *map, char *path, unsigned int capacity)
 {
     char const *name = native_map_basename(map);
-    int length = snprintf(path, capacity, "%s%s.map", cache_files_map_directory(), name);
+    HANDLE packed = native_map_open_ogmap(name);
+    int length = snprintf(path, capacity, "%s%s.%s", cache_files_map_directory(), name,
+        packed == INVALID_HANDLE_VALUE ? "map" : "ogmap");
+    if (packed != INVALID_HANDLE_VALUE) CloseHandle(packed);
     if (length < 0 || (unsigned int)length >= capacity) return FALSE;
 #ifdef HALO_MACOS
     HANDLE file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -210,7 +246,7 @@ int native_map_download_pending(char const *map)
 #endif
 }
 
-static void discover_maps(char const *directory, int managed, int community, int digsite, int forge)
+static void discover_maps(char const *directory, char const *extension, int managed, int community, int digsite, int forge)
 {
     WIN32_FIND_DATAA entry;
     HANDLE search;
@@ -219,7 +255,7 @@ static void discover_maps(char const *directory, int managed, int community, int
 #ifndef HALO_MACOS
     (void)managed;
 #endif
-    snprintf(pattern, sizeof(pattern), "%s*.map", directory);
+    snprintf(pattern, sizeof(pattern), "%s*.%s", directory, extension);
     search = FindFirstFileA(pattern, &entry);
     if (search != INVALID_HANDLE_VALUE) {
         do {
@@ -227,7 +263,7 @@ static void discover_maps(char const *directory, int managed, int community, int
             unsigned long read;
             HANDLE file;
             char path[256];
-            struct digsite_map const *entry_info;
+            struct ogmap info = {0};
             int duplicate = FALSE;
             if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
                 strlen(entry.cFileName) + strlen(directory) >= sizeof(path))
@@ -237,13 +273,21 @@ static void discover_maps(char const *directory, int managed, int community, int
             if (file == INVALID_HANDLE_VALUE) continue;
             read = 0;
             if (!ReadFile(file, header, sizeof(header), &read, NULL)) read = 0;
+            if (ogmap_name(entry.cFileName) && (!ogmap_read(file, &info) || info.map_size < sizeof(header))) read = 0;
             CloseHandle(file);
+            if (info.newer && !newer_map_shown) {
+                char message[256];
+                void platform_show_message(char const *title, char const *text);
+                newer_map_shown = TRUE;
+                snprintf(message, sizeof(message), "%s was made for a newer version of Halo OG. Update the game to play it.",
+                    entry.cFileName);
+                platform_show_message("Newer map file", message);
+            }
             if (read != sizeof(header) || !native_map_header_valid(header, entry.cFileName)) continue;
-            entry_info = digsite_entry((char *)header + 0x20);
-            if (!(entry_info ? digsite : community)) continue;
-            /* Forge layouts target one BSP. Keep the runtime check for all
-               maps, including user files outside this known pack. */
-            if (forge && entry_info && entry_info->bsp_count != 1) continue;
+            if (!(!_stricmp(info.pack, HALO_DIGSITE_PACK) ? digsite : community)) continue;
+            /* Forge layouts target one BSP. It checks the map itself too, for
+               files that do not tell. */
+            if (forge && info.sections > 1) continue;
             /* Stock caches are represented by the retail list. Do not let a
                hidden stock set reappear through directory discovery. */
             if (!native_map_is_custom((char *)header + 0x20)) continue;
@@ -273,6 +317,78 @@ static void discover_maps(char const *directory, int managed, int community, int
     }
 }
 
+/* The picture and caption the Xbox menu has for one of its own maps, or -1. */
+int native_map_stock_index(char const *map)
+{
+    unsigned int i;
+    char const *name = native_map_basename(map);
+    for (i = 0; i < NUMBEROF(stock_names); i++)
+        if (!_stricmp(name, stock_names[i])) return (int)i;
+    return -1;
+}
+
+struct native_map_layout const *native_map_list_layout(char const *entry)
+{
+    int i;
+    for (i = 0; i < map_layout_count; i++)
+        if (entry == map_layouts[i].map) return &map_layouts[i];
+    return NULL;
+}
+
+static int layout_compare(void const *a, void const *b)
+{
+    struct native_map_layout const *left = a, *right = b;
+    int order = memcmp(left->base, right->base, sizeof(left->base));
+    return order ? order : left->slot - right->slot;
+}
+
+static void discover_layouts(void)
+{
+    WIN32_FIND_DATAA entry;
+    HANDLE search = FindFirstFileA("u:\\forge-*.name", &entry);
+    map_layout_count = 0;
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        struct native_map_layout found;
+        struct forge_layout layout;
+        if (!forge_named_map(entry.cFileName, found.base, found.map, HALO_CUSTOM_MAP_NAME_SIZE)) continue;
+        for (found.slot = 0; found.slot < FORGE_SLOT_COUNT; found.slot++) {
+            if (map_layout_count == HALO_MAP_LAYOUT_LIMIT) break;
+            if (!forge_load(&layout, found.base, found.slot) || !layout.count) continue;
+            found.objects = layout.count;
+            map_layouts[map_layout_count++] = found;
+        }
+    } while (FindNextFileA(search, &entry));
+    CloseHandle(search);
+    qsort(map_layouts, map_layout_count, sizeof(map_layouts[0]), layout_compare);
+}
+
+struct native_map_layout const *native_map_find_layout(char const *map, int slot)
+{
+    int i;
+    discover_layouts();
+    for (i = 0; i < map_layout_count; i++)
+        if (map_layouts[i].slot == slot && !_stricmp(map_layouts[i].map, native_map_basename(map))) return &map_layouts[i];
+    return NULL;
+}
+
+/* Each layout goes right after its map; one whose map is not listed stays out. */
+static void list_layouts(void)
+{
+    int i, k;
+    discover_layouts();
+    for (i = map_layout_count - 1; i >= 0; i--)
+        for (k = 0; k < map_count && map_count < HALO_CUSTOM_MAP_LIMIT; k++)
+            if (!native_map_list_layout(map_list[k]) &&
+                !_stricmp(native_map_basename(map_list[k]), map_layouts[i].map)) {
+                memmove(map_list + k + 2, map_list + k + 1, (map_count - k - 1) * sizeof(map_list[0]));
+                snprintf(map_layouts[i].map, sizeof(map_layouts[i].map), "%s", map_list[k]);
+                map_list[k + 1] = map_layouts[i].map;
+                map_count++;
+                break;
+            }
+}
+
 char **native_multiplayer_map_list(char **stock, short stock_count, int forge, short *count)
 {
     short i, visible_stock_count;
@@ -282,17 +398,20 @@ char **native_multiplayer_map_list(char **stock, short stock_count, int forge, s
        files are visible; no worker thread mutates these guest-side arrays. */
     map_count = config_boolean("maps.show_og") ? stock_count : 0;
     visible_stock_count = map_count;
+    detail_count = 0;
     for (i = 0; i < map_count; i++) map_list[i] = stock[i];
     /* These preferences affect this host selection menu only. The load/join
        and approved download paths above never consult map visibility. */
     if (community || digsite)
     {
-        discover_maps(cache_files_map_directory(), FALSE, community, digsite, forge);
+        /* Of the same map, its .ogmap goes first here and in the path above. */
+        discover_maps(cache_files_map_directory(), "ogmap", FALSE, community, digsite, forge);
+        discover_maps(cache_files_map_directory(), "map", FALSE, community, digsite, forge);
 #ifdef HALO_MACOS
         {
             char directory[1024];
             if (halo_map_download_directory(directory, sizeof(directory)))
-                discover_maps("m:\\", TRUE, community, digsite, forge);
+                discover_maps("m:\\", "map", TRUE, community, digsite, forge);
         }
 #endif
     }
@@ -304,6 +423,9 @@ char **native_multiplayer_map_list(char **stock, short stock_count, int forge, s
         map_count = stock_count;
         for (i = 0; i < stock_count; i++) map_list[i] = stock[i];
     }
+    /* Forge opens a map as it is; its own menu loads a layout. */
+    if (forge) map_layout_count = 0;
+    else list_layouts();
     *count = map_count;
     return map_list;
 }

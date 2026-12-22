@@ -9,6 +9,7 @@
 #include "halo_custom_maps.h"
 #include "halo_expanded_cache.h"
 #include "halo_expanded_cache_weapons.h"
+#include "halo_ogmap.h"
 #include "halo_sha256.h"
 #include "port_config.h"
 #include <xtl.h>
@@ -175,16 +176,16 @@ static int arsenal_path(char const *root, char const *physical, char const *exte
     int length = snprintf(path, capacity, "%sarsenal\\v1\\%s.%s", root, physical, extension);
     return length >= 0 && (unsigned)length < capacity;
 }
-static int file_hash(HANDLE file, unsigned char digest[32], unsigned long expected)
+static int file_hash(HANDLE file, unsigned char digest[32], unsigned long length, unsigned long expected)
 {
     struct sha256 hash;
     unsigned char bytes[16384];
     unsigned long size, total = 0;
     if (SetFilePointer(file, 0, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER) return FALSE;
     sha256_begin(&hash);
-    for (;;) {
-        if (!ReadFile(file, bytes, sizeof(bytes), &size, NULL) || size > sizeof(bytes) ||
-            size > HALO_PORT_MULTIPLAYER_CACHE_SIZE - total) return FALSE;
+    while (total < length) {
+        if (!ReadFile(file, bytes, length - total < sizeof(bytes) ? length - total : sizeof(bytes), &size, NULL) ||
+            size > sizeof(bytes) || size > HALO_PORT_MULTIPLAYER_CACHE_SIZE - total) return FALSE;
         if (!size) break;
         total += size; sha256_add(&hash, bytes, (int)size);
     }
@@ -211,7 +212,7 @@ static int original_hash(char const *path, unsigned char digest[32], struct arse
     original_cache.valid = FALSE;
     file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) return FALSE;
-    valid = file_hash(file, digest, 0);
+    valid = file_hash(file, digest, ogmap_map_size(file, path), 0);
     CloseHandle(file);
     if (!valid || !path_identity(path, &after) || memcmp(identity, &after, sizeof(after))) return FALSE;
     strcpy(original_cache.path, path); original_cache.identity = *identity;
@@ -397,7 +398,7 @@ static int arsenal_candidate(char const *root, char const *name, char const *phy
         !native_map_header_valid(header, filename)) goto failed;
     *reason = "The arsenal cache size or SHA-256 does not match its manifest.";
     if (cache_u32(header + 8) != manifest.declared_bytes ||
-        !file_hash(file, digest, manifest.file_bytes) || memcmp(digest, manifest.selection.sha256, 32)) goto failed;
+        !file_hash(file, digest, identities[2].low_size, manifest.file_bytes) || memcmp(digest, manifest.selection.sha256, 32)) goto failed;
     *reason = "The arsenal cache tag data is incomplete or has incompatible weapons or player references.";
     if (!arsenal_arena_valid(file, header, manifest.file_bytes)) goto failed;
     CloseHandle(file); file = INVALID_HANDLE_VALUE;

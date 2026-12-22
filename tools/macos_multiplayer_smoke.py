@@ -18,7 +18,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import forge_test_layout  # noqa: E402
 from macos_map_collection_smoke import map_faults  # noqa: E402
+from ogmap import map_bytes  # noqa: E402
 from primary_checkout import PRIMARY  # noqa: E402
 
 # The build is this checkout's; the game data exists once, in the primary checkout.
@@ -26,7 +28,8 @@ BUILD = ROOT / "build/macos"
 
 
 def prepare(folder, role, mode, seconds, host_address, client_address, variants, score,
-            map_name="bloodgulch", map_source=None, reference_profile=False, screenshot_every=0, coop_wipe=False):
+            map_name="bloodgulch", map_source=None, reference_profile=False, screenshot_every=0, coop_wipe=False,
+            layout=False):
     saves = folder / "saves"
     saves.mkdir(parents=True, exist_ok=True)
     if role == "host" and mode == "invite":
@@ -39,7 +42,7 @@ def prepare(folder, role, mode, seconds, host_address, client_address, variants,
         if path.is_file():
             (data / "maps" / path.name).symlink_to(path.resolve())
     if map_source:
-        target = data / "maps" / (map_name + ".map")
+        target = data / "maps" / (map_name + map_source.suffix)
         if target.exists():
             raise ValueError("A custom map must have its own filename; do not replace a stock map")
         target.symlink_to(map_source)
@@ -70,6 +73,9 @@ network_test_kill = {12 if variants != "coop" or coop_wipe else 0}.0
 test_input = "bot:{17 if role == 'host' else 42}"
 exit_after = {seconds}.0
 '''
+    if layout and role == "host":
+        config += "network_test_layout = 1\n"
+        forge_test_layout.write(map_source or data / "maps" / (map_name + ".map"), saves)
     if screenshot_every:
         frames = folder / "frames"
         frames.mkdir()
@@ -117,7 +123,10 @@ def main():
                         help="Score to win; use a small score for consecutive matches (0 keeps the default)")
     parser.add_argument("--map", default="bloodgulch", help="Stock or custom cache name (without .map)")
     parser.add_argument("--coop-wipe", action="store_true", help="Kill both campaign players once and require recovery")
-    parser.add_argument("--map-source", type=Path, help="Converted v5 cache; linked into isolated test data")
+    parser.add_argument("--map-source", type=Path, help="Converted v5 .map or .ogmap; linked into isolated test data")
+    parser.add_argument("--client-map-source", type=Path, help="Another file of the same map for the joining player")
+    parser.add_argument("--layout", action="store_true",
+                        help="Host a saved Forge layout with every kind of objective in it")
     parser.add_argument("--reference-profile", action="store_true", help="Original HUD, camera and 30 FPS presentation")
     parser.add_argument("--screenshot-every", type=int, default=0, help="Capture a frame every N simulation ticks")
     parser.add_argument("--output", type=Path, required=True)
@@ -189,8 +198,9 @@ def main():
             folders[role] = folder
             environment = prepare(folder, role, args.mode, args.seconds, host_address, client_address,
                                   args.variants, args.score, args.map,
-                                  None if args.download_client and role == "client" else map_source,
-                                  args.reference_profile, args.screenshot_every, args.coop_wipe)
+                                  None if args.download_client and role == "client" else
+                                  args.client_map_source.resolve() if args.client_map_source and role == "client" else map_source,
+                                  args.reference_profile, args.screenshot_every, args.coop_wipe, args.layout)
             if args.download_client and role == "client":
                 (folder / "saves/macos-settings.json").write_text(json.dumps({"community_downloads": True}))
             executable, guest = args.executable, args.guest
@@ -261,6 +271,13 @@ def main():
                     for lines in ticks.values())
         if args.mode == "invite":
             checks["encrypted_peer_connected"] = all("Internet play: connected to" in log for log in logs.values())
+        markers = {role: re.findall(r"Forge: (\d+) markers for this match, the map has (\d+)", log)
+                   for role, log in diagnostics.items()}
+        if args.layout:
+            pieces = {role: set(re.findall(r"Forge: playing (\d+) placements", log)) for role, log in diagnostics.items()}
+            checks["both_play_the_layout"] = pieces["host"] == pieces["client"] and any(int(n) for n in pieces["host"])
+        # Markers are made on each machine. Any difference would part the two games.
+        checks["same_objectives_on_both"] = markers["host"] == markers["client"]
         if args.download_client:
             managed = folders["client"] / "saves/Community Maps/maps" / (args.map.lower() + ".map")
             checks["client_started_without_custom_map"] = not (folders["client"] / "data/maps" / (args.map + ".map")).exists()
@@ -277,10 +294,11 @@ def main():
                 restarts[role] = sum(current < previous for previous, current in zip(times, times[1:]))
             checks["both_played_consecutive_matches"] = all(count >= expected_matches - 1 for count in restarts.values())
         result = {"mode": args.mode, "scope": "two real instances on one Mac",
-                  "map": args.map, "map_sha256": hashlib.sha256(map_source.read_bytes()).hexdigest() if map_source else None,
+                  "map": args.map, "map_sha256": hashlib.sha256(map_bytes(map_source)).hexdigest() if map_source else None,
                   "reference_profile": args.reference_profile,
                   "native_menu": args.native_menu,
                   "download_client": args.download_client,
+                  "forge_layout": args.layout, "markers": markers,
                   "variants": args.variants, "score_to_win": args.score,
                   "exit_codes": codes, "logged_ticks": {k: len(v) for k, v in ticks.items()},
                   "runtime_faults": faults,

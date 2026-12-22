@@ -137,7 +137,7 @@ picker uses the saved selection. **B** discards the draft.
 | --- | --- | --- | --- |
 | Original Xbox | `maps.show_og` | On | The 13 Xbox multiplayer maps |
 | Community | `maps.show_community` | On | Other installed maps, including earlier catalog imports |
-| Digsite MP | `maps.show_digsite` | Off | Local v5 conversions in the [Digsite MP index](../port/maps/digsite-mp.inc) |
+| Digsite MP | `maps.show_digsite` | On | Maps whose [`.ogmap`](community-maps.md#one-file-per-map-ogmap) names the pack Digsite MP |
 
 Forge lists only the 66 Digsite MP maps with a single structure BSP. All 75
 can appear in the multiplayer picker. The editor checks the actual map again

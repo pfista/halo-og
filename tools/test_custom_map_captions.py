@@ -26,7 +26,11 @@ PREFIX = r'''
 #define _strnicmp strncasecmp
 #endif
 typedef int boolean;
+#define native_map_title declared_title
+#define native_map_pack declared_pack
 #include "halo_custom_maps.h"
+#undef native_map_title
+#undef native_map_pack
 #define TRUE 1
 #define FALSE 0
 #define NONE (-1)
@@ -74,6 +78,12 @@ static int fixture_stricmp(const char *a, const char *b) {
     return tolower((unsigned char)*a)-tolower((unsigned char)*b);
 }
 #define _stricmp fixture_stricmp
+/* The lookups in the maps' own files. */
+static char const *native_map_title(char const *map) { return !strcmp(map,"digsite_chillout") ? "Chill Out" : NULL; }
+static char const *native_map_pack(char const *map) { return !strcmp(map,"digsite_chillout") ? "Digsite MP" : NULL; }
+static short map_picture_frame(char const *map) { (void)map; return 13; }
+static struct native_map_layout const *no_layout(char const *entry) { (void)entry; return NULL; }
+#define native_map_list_layout no_layout
 /* PRODUCTION */
 static void setup(void) {
     memset(&list,0,sizeof(list)); memset(rows,0,sizeof(rows));
@@ -184,7 +194,7 @@ def fixture_source():
                       maps.index("static unsigned long little_u32")]
     callback = "static void mp_level_select_list_update_displayed_items("
     production = "\n".join((identities,
-                            maps[maps.index("struct digsite_map"):maps.index("static int map_compare(")],
+                            c_block(maps, "int native_map_stock_index("),
                             c_block(widgets, "static void custom_map_text("),
                             c_block(widgets, "static void custom_map_title("),
                             c_block(widgets[widgets.rindex(callback):], callback)))

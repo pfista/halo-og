@@ -7,13 +7,32 @@
 /* -1 already means the tag's default string; -2 uses the widget's own text. */
 #define HALO_CUSTOM_MAP_TEXT (-2)
 
+/* A saved Forge layout in the map list. The entry is the map's name. */
+#define HALO_MAP_LAYOUT_LIMIT 96
+struct native_map_layout
+{
+    char map[64]; /* as the list has it: the Xbox's maps with their path */
+    unsigned char base[32];
+    int slot, objects;
+};
+/* NULL for a map; the entry must be the list's own pointer. */
+struct native_map_layout const *native_map_list_layout(char const *entry);
+/* The map's save in a slot, from 0: NULL if there is none. */
+struct native_map_layout const *native_map_find_layout(char const *map, int slot);
+int native_map_stock_index(char const *map);
+
 char **native_multiplayer_map_list(char **stock, short stock_count, int forge, short *count);
 int native_map_is_custom(char const *map);
 /* Not one of the Xbox's multiplayer maps, its menu or a campaign level. */
 int native_map_is_community(char const *map);
 char const *native_map_basename(char const *map);
-/* NULL for stock maps and other community imports. */
-char const *native_map_digsite_title(char const *map);
+/* The title and pack in the map's .ogmap; NULL without them. */
+char const *native_map_title(char const *map);
+char const *native_map_pack(char const *map);
+#define HALO_DIGSITE_PACK "Digsite MP"
+/* The map's own .ogmap in the maps folder, to read and close, or
+   INVALID_HANDLE_VALUE. Never asks for a download. */
+void *native_map_open_ogmap(char const *map);
 int native_map_header_valid(unsigned char const *header, char const *filename);
 /* User-supplied files take precedence over the read-only managed-map overlay. */
 int native_map_get_path(char const *map, char *path, unsigned int capacity);

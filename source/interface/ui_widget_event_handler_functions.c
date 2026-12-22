@@ -932,6 +932,7 @@ symbols in this file:
 #include "text/unicode.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "halo_custom_maps.h"
+#include "../../port/linux/game/forge.h"
 #include "halo_expanded_cache.h"
 #include "game/starting_equipment.h"
 #include "game/weapon_sets.h"
@@ -5822,6 +5823,11 @@ static boolean multiplayer_level_select(
 	main_set_multiplayer_map_name(map_name);
 	game_engine_override_map_name(map_name);
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	{
+		struct native_map_layout const *layout = native_map_list_layout(map_name);
+
+		forge_choose(map_name, layout ? layout->base : NULL, layout ? layout->slot : NONE);
+	}
 	for (level_index = 0; level_index < level_list->generated_count; level_index++)
 	{
 		char *listed_map = ((char **)level_list->generated_list)[level_index];

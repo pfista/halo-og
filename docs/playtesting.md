@@ -172,11 +172,18 @@ and choose one of six slots for this map. **Up** returns to play. To reopen the
 editor, use Pause again. On a fresh host, choose the same base map, enter
 Forge, back out of the palette and choose **Down → Load layout**.
 
+**Objectives** places flag stands, the ball, hills, Race checkpoints and
+teleporters. A game type with any placed objective uses those and leaves the
+map's own out. Hold a hill or teleporter and press **Down** for its size or link.
+Without any, a converted map that lacks an objective gets one made from its
+player starts. A saved layout is listed after its map when you host, and starts
+with the match.
+
 The palette depends on the map. Build with up to 128 placements, including
 up to 32 weapon and powerup pickups. Team starts supplement existing starts
 within the scenario limit. Static level geometry and existing objects stay
 in place. The layout contains only placement data, so everyone needs the
-same base map and a build that supports [OG Map V1](community-maps.md#og-map-v1).
+same base map and a build that supports the same [layout format](community-maps.md#layout-format).
 
 Once the host returns to play, join normally through System Link or an invite.
 The host sends the layout automatically and editing stays locked until every

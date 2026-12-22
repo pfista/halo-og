@@ -195,6 +195,7 @@ symbols in this file:
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "halo_custom_maps.h"
 #include "halo_expanded_cache.h"
+#include "halo_ogmap.h"
 #include "halo_sha256.h"
 #endif
 
@@ -566,7 +567,7 @@ static boolean native_cache_source_hash(char const *map_name, unsigned char dige
 {
 	static unsigned char bytes[262144];
 	struct sha256 hash;
-	unsigned long size, high = 0, after_size, after_high = 0, read, total = 0;
+	unsigned long file_size, size, high = 0, after_size, after_high = 0, read, total = 0;
 	FILETIME created, written, after_created, after_written;
 	char path[256];
 	HANDLE file;
@@ -576,8 +577,10 @@ static boolean native_cache_source_hash(char const *map_name, unsigned char dige
 	file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
 	if (file == INVALID_HANDLE_VALUE)
 		return FALSE;
-	size = GetFileSize(file, &high);
-	if (size == INVALID_FILE_SIZE || high != 0 || size < sizeof(struct cache_file_header) ||
+	file_size = GetFileSize(file, &high);
+	/* An .ogmap is known by the map in it, whatever else it says. */
+	size = ogmap_map_size(file, path);
+	if (file_size == INVALID_FILE_SIZE || high != 0 || size < sizeof(struct cache_file_header) ||
 		size > HALO_PORT_MULTIPLAYER_CACHE_SIZE ||
 		!GetFileTime(file, &created, NULL, &written))
 		goto finished;
@@ -592,11 +595,11 @@ static boolean native_cache_source_hash(char const *map_name, unsigned char dige
 	}
 	/* Reject truncation, appended bytes, and observable changes during hashing.
 	   Timestamps alone never authorize reuse at a map-load boundary. */
-	if (!ReadFile(file, bytes, 1, &read, NULL) || read != 0 ||
+	if ((size == file_size && (!ReadFile(file, bytes, 1, &read, NULL) || read != 0)) ||
 		!GetFileTime(file, &after_created, NULL, &after_written))
 		goto finished;
 	after_size = GetFileSize(file, &after_high);
-	if (after_size == INVALID_FILE_SIZE || after_high || after_size != size ||
+	if (after_size == INVALID_FILE_SIZE || after_high || after_size != file_size ||
 		memcmp(&created, &after_created, sizeof(created)) ||
 		memcmp(&written, &after_written, sizeof(written)))
 		goto finished;

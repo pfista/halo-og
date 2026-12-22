@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from tools import community_maps
 from tools import community_map_candidate
+from tools import ogmap
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK = ("beavercreek", "sidewinder", "damnation", "ratrace", "prisoner", "hangemhigh",
@@ -27,6 +28,13 @@ def header(name="downrush", version=5, kind=1, length=1024 * 1024, build="01.10.
     return result
 
 
+def packed(name, title="", pack="", sections=1, extra=(), **versions):
+    """An .ogmap around a synthetic map."""
+    data = bytes(header(name)) + b"map" * 100
+    info = ogmap.join_parts([ogmap.text_part({"id": name, "title": title, "pack": pack, "sections": sections}), *extra])
+    return data + info + ogmap.footer_for(info, len(data), **versions)
+
+
 XTL = r'''
 #include <stdio.h>
 typedef void *HANDLE;
@@ -38,6 +46,11 @@ typedef struct { unsigned long dwFileAttributes; char cFileName[260]; } WIN32_FI
 HANDLE CreateFileA(const char *, int, int, void *, int, int, void *);
 int ReadFile(HANDLE, void *, unsigned long, unsigned long *, void *);
 int CloseHandle(HANDLE);
+#define FILE_BEGIN 0
+#define INVALID_FILE_SIZE 0xffffffffUL
+#define INVALID_SET_FILE_POINTER 0xffffffffUL
+unsigned long SetFilePointer(HANDLE, long, long *, unsigned long);
+unsigned long GetFileSize(HANDLE, unsigned long *);
 HANDLE FindFirstFileA(const char *, WIN32_FIND_DATAA *);
 int FindNextFileA(HANDLE, WIN32_FIND_DATAA *);
 '''
@@ -92,6 +105,16 @@ HANDLE CreateFileA(const char *name, int access, int share, void *security, int 
 int ReadFile(HANDLE handle, void *data, unsigned long size, unsigned long *read, void *overlapped) {
     struct handle *h = handle; *read = fread(data, 1, size, h->file); return !ferror(h->file);
 }
+unsigned long SetFilePointer(HANDLE handle, long distance, long *high, unsigned long method) {
+    struct handle *h = handle; return fseek(h->file, distance, SEEK_SET) ? INVALID_SET_FILE_POINTER : (unsigned long)distance;
+}
+unsigned long GetFileSize(HANDLE handle, unsigned long *high) {
+    struct handle *h = handle; struct stat info; *high = 0;
+    return fstat(fileno(h->file), &info) ? INVALID_FILE_SIZE : (unsigned long)info.st_size;
+}
+static char message[512];
+void platform_show_message(const char *title, const char *text) { snprintf(message, sizeof(message), "%s: %s", title, text); }
+const char *shown_message(void) { return message; }
 int CloseHandle(HANDLE handle) {
     struct handle *h = handle; if (h->kind == 1) fclose(h->file); else closedir(h->dir); free(h); return 1;
 }
@@ -140,7 +163,8 @@ class NativeMapTests(unittest.TestCase):
         subprocess.run(["clang", "-shared", "-fPIC", "-Wall", "-Wextra", "-Wno-unused-parameter", "-DHALO_MACOS=1",
                         "-I", str(cls.folder), "-iquote", str(ROOT / "port/linux/include"),
                         "-include", str(ROOT / "port/linux/include/halo_port_capacity.h"),
-                        str(ROOT / "port/linux/game/custom_maps.c"), str(cls.folder / "harness.c"),
+                        *(str(ROOT / "port/linux/game" / name) for name in ("custom_maps.c", "ogmap.c", "forge_layout.c")),
+                        str(cls.folder / "harness.c"),
                         "-o", str(library)], check=True, capture_output=True)
         cls.lib = ctypes.CDLL(str(library))
         cls.lib.native_map_header_valid.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
@@ -154,6 +178,9 @@ class NativeMapTests(unittest.TestCase):
         cls.lib.set_private_cache.argtypes = [ctypes.c_char_p]
         cls.lib.native_map_get_path.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint]
         cls.lib.native_map_download_pending.argtypes = [ctypes.c_char_p]
+        for name in ("native_map_title", "native_map_pack"):
+            getattr(cls.lib, name).argtypes, getattr(cls.lib, name).restype = [ctypes.c_char_p], ctypes.c_char_p
+        cls.lib.shown_message.restype = ctypes.c_char_p
 
     @classmethod
     def tearDownClass(cls):
@@ -308,42 +335,89 @@ class NativeMapTests(unittest.TestCase):
             self.assertEqual(self.map_list(), stock)
 
 
-    def test_forge_excludes_known_multi_bsp_levels_without_hiding_them_in_multiplayer(self):
+    def test_forge_leaves_out_maps_with_more_than_one_section(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            for name in ("digsite_abyss", "digsite_chillout"):
-                (base / (name + ".map")).write_bytes(header(name))
+            (base / "digsite_abyss.ogmap").write_bytes(packed("digsite_abyss", "Abyss", "Digsite MP", 2))
+            (base / "digsite_chillout.ogmap").write_bytes(packed("digsite_chillout", "Chill Out", "Digsite MP"))
             self.lib.set_directory(str(base).encode())
             self.lib.set_map_sets(0, 0)
             self.lib.set_digsite(1)
             self.assertEqual(self.map_list(forge=True), [b"digsite_chillout"])
             self.assertEqual(self.map_list(), [b"digsite_abyss", b"digsite_chillout"])
-            (base / "digsite_chillout.map").unlink()
+            (base / "digsite_chillout.ogmap").unlink()
             self.assertEqual(self.map_list(forge=True), [name.encode() for name in STOCK])
-            self.assertEqual(self.map_list(), [b"digsite_abyss"])
 
-    def test_digsite_is_independent_of_community_and_sorted_by_title(self):
+    def test_packs_are_independent_and_sorted_by_the_title_shown(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            for name in ("digsite_as", "digsite_albatross", "chillout_dig", "digsite_unrelated"):
-                (base / (name + ".map")).write_bytes(header(name))
+            (base / "digsite_as.ogmap").write_bytes(packed("digsite_as", "Ancient Sanctuary", "Digsite MP"))
+            (base / "digsite_z.ogmap").write_bytes(packed("digsite_z", "Albatross", "Digsite MP"))
+            (base / "chillout_dig.map").write_bytes(header("chillout_dig"))
+            (base / "alone.ogmap").write_bytes(packed("alone", "Zenith"))
+            (base / "other.ogmap").write_bytes(packed("other", "Another", "Winter Maps"))
             self.lib.set_directory(str(base).encode())
-            self.lib.set_overlay(b"")
             self.lib.set_map_sets(0, 1)
-            self.assertEqual(self.map_list(), [b"chillout_dig", b"digsite_unrelated"])
+            self.assertEqual(self.map_list(), [b"chillout_dig", b"alone", b"other"])
             self.lib.set_digsite(1)
             self.lib.set_map_sets(0, 0)
-            self.assertEqual(self.map_list(), [b"digsite_albatross", b"digsite_as"])
+            self.assertEqual(self.map_list(), [b"digsite_z", b"digsite_as"])
+            self.assertEqual(self.lib.native_map_title(b"digsite_as"), b"Ancient Sanctuary")
+            self.assertEqual(self.lib.native_map_pack(b"other"), b"Winter Maps")
+            self.assertIsNone(self.lib.native_map_title(b"chillout_dig"))
+            self.assertIsNone(self.lib.native_map_pack(b"alone"))
             self.lib.set_map_sets(1, 1)
             for i in range(120):
-                name = f"test_{i}"
-                (base / (name + ".map")).write_bytes(header(name))
-            self.assertEqual(len(self.map_list()), len(STOCK) + 124)
-            self.lib.set_map_sets(0, 0)
-            (base / "digsite_as.map").unlink()
-            (base / "digsite_albatross.map").unlink()
-            self.assertEqual(self.map_list(), [value.encode() for value in STOCK])
+                (base / f"test_{i}.map").write_bytes(header(f"test_{i}"))
+            self.assertEqual(len(self.map_list()), len(STOCK) + 125)
 
+    def test_an_ogmap_goes_before_the_map_of_the_same_name(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_map_sets(0, 1)
+            path = ctypes.create_string_buffer(256)
+            (base / "atlas.map").write_bytes(header("atlas"))
+            (base / "atlas.ogmap").write_bytes(packed("atlas", "Atlas II"))
+            (base / "bloodgulch.ogmap").write_bytes(packed("bloodgulch", "Not Blood Gulch"))
+            self.assertEqual(self.map_list(), [b"atlas"])
+            self.assertEqual(self.lib.native_map_title(b"atlas"), b"Atlas II")
+            self.assertTrue(self.lib.native_map_get_path(b"atlas", path, len(path)))
+            self.assertEqual(path.value, str(base / "atlas.ogmap").encode())
+            self.assertTrue(self.lib.native_map_get_path(b"bloodgulch", path, len(path)))
+            self.assertEqual(path.value, str(base / "bloodgulch.map").encode())
+
+    def test_schema_changes_keep_old_and_new_files_apart(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_map_sets(0, 1)
+            # A later schema that this version can still play, with a part and
+            # a part version it does not know.
+            (base / "later.ogmap").write_bytes(packed("later", "Later", extra=[
+                ("NEWS", 1, b"anything"), ("TEXT", 9, b"title=Wrong\n")], schema=5, reader=2))
+            self.assertEqual(self.map_list(), [b"later"])
+            self.assertEqual(self.lib.native_map_title(b"later"), b"Later")
+            self.assertEqual(self.lib.shown_message(), b"")
+            (base / "future.ogmap").write_bytes(packed("future", "Future", schema=5, reader=5))
+            self.assertEqual(self.map_list(), [b"later"])
+            self.assertIn(b"future.ogmap was made for a newer version", self.lib.shown_message())
+
+    def test_damaged_ogmaps_are_not_listed(self):
+        good = packed("atlas", "Atlas")
+        changed = bytearray(good)
+        changed[-60] ^= 1
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_map_sets(0, 1)
+            for data in (good[:-1], good + b"x", bytes(changed), bytes(header("atlas")), good[:-48], b""):
+                (base / "atlas.ogmap").write_bytes(data)
+                self.assertEqual(self.map_list(), [name.encode() for name in STOCK])
+            (base / "atlas.ogmap").write_bytes(good)
+            self.assertEqual(self.map_list(), [b"atlas"])
+            (base / "atlas.ogmap").rename(base / "other.ogmap")
+            self.assertEqual(self.map_list(), [name.encode() for name in STOCK])
 
 
 class ImportBoundaryTests(unittest.TestCase):

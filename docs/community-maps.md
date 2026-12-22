@@ -7,33 +7,104 @@ conversion targets Xbox NTSC v5 build `01.10.12.2276`. Follow the
 The current download path supplies complete playable `.map` files; the local
 package-reconstruction experiment has been set aside.
 
-## OG Map V1
+## One file per map: .ogmap
 
-A `.ogmap` is a playable Forge layout for one exact, locally installed
-multiplayer cache. We continue to distribute tested Xbox v5 maps. Their
-geometry, collision, textures, sounds, scripts and original placements stay
-in the base. A layout carries only additions. The [in-game editor](playtesting.md#forge-prototype)
-uses the same file for private saves, live joins and optional public downloads.
+An `.ogmap` is a whole map in one file. Players need nothing else for it: no
+separate `.map`, no asset pack.
+
+```text
+map            the converted Xbox v5 .map, byte for byte
+information    parts: 4-character name, u16 part version, u16 zero, u32 size, bytes
+footer         48 bytes, below
+```
+
+| Part | Contents |
+| --- | --- |
+| `TEXT` 1 | `name=value` lines: `id`, `title`, `pack`, `author`, `sections` (structure BSPs) and `map_sha256` |
+| `PICT` 1 | The map list's picture, a 41,088-byte `.dds` from `tools/map_pictures.py` |
+| `PLAY` 1 | Reserved for the map's own Forge layouts |
+
+| Footer offset | Contents |
+| --- | --- |
+| 0 | SHA-256 of the information |
+| 32, 36 | Sizes of the map and of the information, 32 bits each |
+| 40 | ASCII `OGMP` |
+| 44 | The schema the file was written in, one byte |
+| 45 | The oldest schema whose readers can play it, one byte |
+| 46 | Zero, 16 bits |
+
+Integers are little-endian. The title and the pack are up to 31 printable
+ASCII characters, what the menu's font can draw. Files are named by the map's
+`id`, the name inside the Xbox cache; players see the title.
+
+The game knows a map by the SHA-256 of its map part alone. A new title,
+picture or schema therefore leaves saved layouts, weapon caches and joins
+working, and a host with the `.ogmap` can play a guest with the plain `.map`
+of the same bytes. Plain `.map` files keep working; an `.ogmap` of the same
+name in the same folder is taken first.
+
+### Changing the schema
+
+The file name stays `.ogmap` in every schema, and so do the footer and the way
+parts are laid out. The rest can change:
+
+- **A new part, or a new `TEXT` line:** older games skip what they do not know.
+- **A part that has to change:** give it a new version. Older games skip that
+  version; a file can carry both.
+- **A change older games cannot play:** raise the footer's oldest-reader byte.
+  They leave the map out of the list and say once that a newer version of the
+  game is needed.
+
+The current schema is 2 (`OGMAP_SCHEMA` in `port/linux/include/halo_ogmap.h`
+and `SCHEMA` in `tools/ogmap.py`). A game reads every schema up to its own.
+`python3 tools/ogmap.py migrate FOLDER` brings files to the newest one with the
+steps in its `MIGRATIONS` table; it never touches the map part.
+
+### Making the files
+
+```sh
+python3 tools/ogmap.py pack chillout_new.map --title "Chill Out" --author "Name" \
+  --picture chillout_new.dds --output maps/
+python3 tools/ogmap.py pack-all tools/map_packs/digsite-mp.json \
+  --maps CONVERTED --pictures PICTURES --output maps/
+python3 tools/ogmap.py show maps/chillout_new.ogmap      # also checks the map in it
+python3 tools/ogmap.py unpack maps/chillout_new.ogmap --output chillout_new.map
+```
+
+A pack's names live in `tools/map_packs/`. Pictures come from the game itself:
+`tools/map_pictures.py take` photographs maps from several places, `sheet` puts
+them side by side, and `make` turns the chosen ones into `.dds` files.
+
+Shared asset packs between maps are not supported. Each map carries its own
+assets, as Xbox caches do, so an update to one map cannot break another.
+
+## Forge layouts
+
+A layout is what a player builds on a map in the [Forge editor](playtesting.md#forge-prototype).
+It is a small private file of its own (schema 1, `OGMP` at the start), bound to
+one exact map. Geometry, collision, textures, sounds, scripts and original
+placements stay in the map; a layout carries only additions. Live joins send
+the same bytes.
 
 The map author chooses a location, team, game type and pickup interval.
 An exact pickup stays pinned. A weapon role resolves to a definition the
-base already contains, then goes through the host's native weapon-set rules.
+map already contains, then goes through the host's native weapon-set rules.
 Power roles start at 120 seconds, other pickups at 30. The countdown starts
 when a pickup is taken or removed. Carrying an item never deletes it on respawn.
 These timers apply only to Forge additions. Fiesta starting loadouts and
 original item collections keep their own rules.
 
-The editor checks starts, flag homes, ball spawns, hill points and Race
-checkpoints separately. These checks help authors find missing markers.
-Only playtesting can establish fairness or scoring behavior. Objectives
-remain authored in the base. Added team starts use the engine's normal
-mode filtering. Changing the editor filter leaves match rules alone.
+Flag stands, the ball, hills and Race checkpoints can be placed too. A mode
+with any placed objective uses those instead of the map's own; the other modes
+keep the map's. The editor lists what a mode still misses. Only playtesting can
+establish fairness or scoring behavior. Changing the editor filter leaves match
+rules alone. Saved layouts are listed after their map when hosting.
 
-### File format
+### Layout format
 
 All integers are little-endian. The first 40 bytes contain ASCII `OGMP`,
 version 1 as a 16-bit integer, the 16-bit placement count (0–128) and
-the 32-byte SHA-256 of the installed cache. Each placement takes 20 bytes.
+the 32-byte SHA-256 of the map. Each placement takes 20 bytes.
 
 | Offset | Contents |
 | --- | --- |
@@ -42,34 +113,36 @@ the 32-byte SHA-256 of the installed cache. Each placement takes 20 bytes.
 | 14 | 0 for all types, 1 CTF, 2 Slayer, 3 Oddball, 4 King, 5 Race |
 | 15 | Pickup respawn in seconds, 0 for 30 or 15–180 in increments of 15 |
 | 16–18 | Yaw, pitch and roll in 15° steps from 0 to 23 |
-| 19 | Zero |
+| 19 | A hill's size in half units, 0 for 4, or a teleporter's link number; zero for the rest |
 
 IDs `fff0`–`fff3` select explosive power, precision power, close-range
 specialist and standard automatic weapons. IDs `fffe` and `ffff` add red
-and blue starts. Scenery applies to every mode. Only pickups have timers.
-The last 32 bytes are the SHA-256 of the preceding bytes. The checksum
-detects damage. Each peer still verifies the base, catalog, bounds, valid
+and blue starts. `ffe0`–`ffe6` are the red
+and blue flag stands, ball start, hill, Race checkpoint, teleporter entrance and
+exit. Scenery applies to every mode. Only pickups have
+timers. The last 32 bytes are the SHA-256 of the preceding bytes. The checksum
+detects damage. Each peer still verifies the map, catalog, bounds, valid
 placement space and budgets. Empty drafts save locally. Live transfers
 require at least one placement. The local prototype's `.hogf` slots remain
-readable, with all new writes in OG Map V1.
+readable.
 
 ### Import and distribution
 
 Keep raw Custom Edition and MCC caches as inputs to the
 [offline importer](map-conversion-pipeline.md). A converted map needs
-validation before distribution. Create a Forge layout against that tested
-base. A different conversion changes the base digest, even for the same
-map name. Revalidate placements and role resolutions against the new base
-before migrating a layout. V1 cannot supply a missing weapon or load a raw
-MCC map. Future shared asset packs need versioned dependencies and a
-resolved asset list agreed by every peer before joining.
+validation before it is packed and distributed. A layout belongs to the exact
+map it was made on: a different conversion is a different map, even under the
+same name. A layout cannot supply a weapon the map lacks.
+
+The [managed downloads](#managed-storage-and-downloads) still carry plain `.map`
+files.
 
 ## Runtime support for compatible v5 maps
 
-Place a compatible v5 multiplayer cache in the active data root's `maps/`
+Place an `.ogmap`, or a compatible v5 `.map`, in the active data root's `maps/`
 directory and restart. [Map Packs](native-settings.md#map-packs) filters the host and Forge lists.
 Discovery keeps the original 13 maps in order, then appends Community and
-Digsite MP, sorted within each pack, up to 256 entries total. Headers must have
+Digsite MP, sorted by title within each pack, up to 256 entries total. Headers must have
 a recognized regional build, multiplayer type and a name matching the filename,
 ignoring case. Names are 1–31 ASCII letters, numbers, spaces, underscores or
 hyphens; stock-name duplicates are skipped. Native disk caches are bounded at

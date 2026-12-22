@@ -10,6 +10,7 @@ January-derived UI widget tag-definition prefix.
 
 /* ---------- headers */
 
+#include <stddef.h>
 #include "tag_files/tag_groups.h"
 #include "integer_math.h"
 
@@ -43,11 +44,18 @@ struct ui_widget_definition
 	rectangle2d bounds;                 /* 0x024 */
 	byte unknown02C[0x28];              /* 0x02C */
 	struct tag_block event_handlers;    /* 0x054 */
-	byte unknown060[0xF0];              /* 0x060 */
+	byte unknown060[0x8C];              /* 0x060 */
+	struct tag_reference text_label_string_list; /* 0x0EC */
+	byte unknown0FC[0x54];              /* 0x0FC */
 	long list_flags;                    /* 0x150 */
 	byte unknown154[0x28C];             /* 0x154 */
 	long child_count;                   /* 0x3E0, tag-block count */
 	byte unknown3E4[8];                 /* 0x3E4, remainder of tag block */
 };
+
+typedef char verify_shared_ui_widget_definition_text_label_string_list_offset[
+	offsetof(struct ui_widget_definition, text_label_string_list) == 0xEC ? 1 : -1];
+typedef char verify_shared_ui_widget_definition_list_flags_offset[
+	offsetof(struct ui_widget_definition, list_flags) == 0x150 ? 1 : -1];
 
 #endif // __UI_WIDGET_DEFINITIONS_H

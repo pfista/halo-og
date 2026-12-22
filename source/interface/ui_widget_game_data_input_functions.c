@@ -363,6 +363,7 @@ symbols in this file:
 #include "network_coop.h"
 #include "online_coop_menu.h"
 #include "halo_custom_maps.h"
+#include "../../port/linux/game/forge.h"
 #include "game/performance_variant.h"
 #include "game/weapon_sets.h"
 #include "cache/cache_files.h"
@@ -798,8 +799,33 @@ static void custom_map_text(struct widget_instance *widget, char const *caption,
 
 static void custom_map_title(struct widget_instance *widget, char const *map)
 {
-    char const *title = native_map_digsite_title(map);
+    char const *title = native_map_title(map);
     custom_map_text(widget, title ? title : native_map_basename(map), title != NULL);
+}
+
+/* The host's lobby names the layout with the map. Its players see the map:
+   the layout reaches them as the match starts. */
+static boolean forge_map_title(struct widget_instance *widget, char const *map)
+{
+	wchar_t text[HALO_CUSTOM_MAP_NAME_SIZE + 16];
+	wchar_t title[HALO_CUSTOM_MAP_NAME_SIZE];
+	long strings = ui_widget_definition_get(widget->definition_tag_index)->text_label_string_list.index;
+	long stock = native_map_stock_index(map);
+	int slot = global_network_game_server_get() ? forge_choice(map, NULL) : 0;
+
+	if (!slot || (stock != NONE && strings == NONE)) return FALSE;
+	if (stock != NONE)
+		ustrncpy(title, unicode_string_list_get_string(strings, stock), NUMBEROF(title) - 1);
+	else
+	{
+		custom_map_title(widget, map);
+		if (!widget->parameters.text_box.text) return FALSE;
+		ustrncpy(title, widget->parameters.text_box.text, NUMBEROF(title) - 1);
+	}
+	title[NUMBEROF(title) - 1] = 0;
+	usnprintf(text, NUMBEROF(text), L"%s - Forge %d", title, slot);
+	campaign_text(widget, text);
+	return TRUE;
 }
 #endif
 
@@ -2674,6 +2700,8 @@ static void multiplayer_game_set_text_box_for_map_name(
 	{
 		map_name = game->map.name;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+		if (forge_map_title(widget, map_name))
+			return;
 		if (native_map_is_custom(map_name))
 		{
 			custom_map_title(widget, map_name);
@@ -4725,11 +4753,24 @@ static void mp_level_select_list_update_displayed_items(
 		/* Community entries can start at index zero when stock maps are hidden.
 		   Classify the selected map name, not its position in the filtered list. */
 		char *map = ((char **)list_widget->parameters.list.list_items)[displayed_item_indices[item_index]];
+		struct native_map_layout const *layout = native_map_list_layout(map);
 		if (native_map_is_custom(map))
 		{
 			custom_map_title(map_name, map);
-			custom_map_text(map_description, native_map_digsite_title(map) ? "Digsite MP" : "Community Map", TRUE);
+			custom_map_text(map_description, native_map_pack(map) ? native_map_pack(map) : "Community Map", TRUE);
 			map_bitmap->animation.current_frame_index = 13;
+		}
+		else
+		{
+			map_name->parameters.text_box.string_list_index = map_description->parameters.text_box.string_list_index =
+				map_bitmap->animation.current_frame_index = (short)native_map_stock_index(map);
+		}
+		if (layout)
+		{
+			char text[HALO_CUSTOM_MAP_NAME_SIZE];
+			snprintf(text, sizeof(text), "Forge %d - %d object%s", layout->slot + 1, layout->objects,
+				layout->objects == 1 ? "" : "s");
+			custom_map_text(map_description, text, TRUE);
 		}
 #endif
 	}

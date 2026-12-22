@@ -13,6 +13,8 @@ Automated system link sessions for testing the netcode without the menus
 - "host:a10:coop" hosts a two-machine campaign game (any stock mission).
 - "join:coop" looks only for campaign games. "join" searches for competitive games and joins the first it finds, as picking it in
   the system link list does.
+- debug.network_test_layout hosts the map with one of its saved Forge layouts
+  (docs/community-maps.md);
 - debug.network_test_team selects Red (0) or Blue (1) through the normal
   lobby request; -1 retains the original host/opposite-client setup.
 - debug.network_test_team_view lets a test host select the saved Team View
@@ -38,6 +40,7 @@ Called from the main loop every frame (main.c).
 
 #include "cseries.h"
 #include "halo_custom_maps.h"
+#include "forge.h"
 #include "main/main.h"
 #include "interface/player_ui.h"
 #include "interface/ui_widget.h"
@@ -1065,6 +1068,18 @@ void network_test_update(
 				else
 					snprintf(path, sizeof(path), "levels\\test\\%s\\%s", network_test.map_name, network_test.map_name);
 				network_game_server_change_map_name(global_network_game_server_get(), path);
+				/* debug.network_test_layout: the map's saved Forge layout, as
+				picking it in the map list does */
+				if (config_integer("debug.network_test_layout") > 0)
+				{
+					struct native_map_layout const *layout = native_map_find_layout(path,
+						(int)config_integer("debug.network_test_layout") - 1);
+
+					if (layout)
+						forge_choose(path, layout->base, layout->slot);
+					platform_log("network test: %s Forge layout %d", layout ? "with" : "cannot find",
+						(int)config_integer("debug.network_test_layout"));
+				}
 				/* the variant, as picking the game settings does */
 				{
 					char variant_name[64];

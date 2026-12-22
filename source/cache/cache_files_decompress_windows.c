@@ -226,6 +226,9 @@ symbols in this file:
 #include "memory/zlib/zlib.h"
 
 #include <xtl.h>
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+#include "halo_ogmap.h"
+#endif
 
 /* ---------- constants */
 
@@ -745,7 +748,12 @@ static void cache_copy_initialize_file_data(
 		OPEN_EXISTING,
 		FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED,
 		NULL);
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	/* port: an .ogmap has more after the map */
+	self->read_bytes_left = ogmap_map_size(self->source_file, self->src_name);
+#else
 	self->read_bytes_left = GetFileSize(self->source_file, NULL);
+#endif
 	self->read_file_size = self->read_bytes_left;
 	self->async_read_bytes_left = self->read_bytes_left;
 

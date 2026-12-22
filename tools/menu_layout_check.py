@@ -21,6 +21,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
+import forge_test_layout  # noqa: E402
 from primary_checkout import PRIMARY  # noqa: E402
 
 BUILD = ROOT / "build/macos"
@@ -263,6 +264,10 @@ def main():
                         "game's 480-line units, so this only sets how sharp the pictures are")
     parser.add_argument("--screen-width", default=None, help="Logical width, such as 640 for 4:3; default follows the window")
     parser.add_argument("--port", type=int, default=2390)
+    parser.add_argument("--map", type=Path, action="append", default=[], dest="maps", metavar="FILE",
+                        help="Add a community map; repeatable")
+    parser.add_argument("--forge-layout", action="store_true", help="Save a Forge layout for each added map")
+    parser.add_argument("--build", type=Path, default=BUILD, help="Folder with halo and halo_guest.elf")
     parser.add_argument("--host", metavar="MAP", help="With --steps: host a game on this map first, to reach Pause")
     parser.add_argument("--game-type", default="slayer", help="With --host: the game type to host, such as ctf")
     parser.add_argument("--pause-layout", type=int, choices=(0, 2, 4), default=0,
@@ -270,7 +275,7 @@ def main():
     parser.add_argument("--steps", help="Instead of a tour: comma-separated press:<button>, expect:<name>, "
                         "shot:<name>, wait:<seconds>, run:<console command>; prints the top screen after each press")
     args = parser.parse_args()
-    executable, guest = BUILD / "halo", BUILD / "halo_guest.elf"
+    executable, guest = args.build / "halo", args.build / "halo_guest.elf"
     if not executable.exists() or not guest.exists():
         sys.exit("Build the Mac game first: python3 tools/macos_build.py --build-only")
     if not (PRIMARY / "assets/maps/ui.map").exists():
@@ -288,6 +293,10 @@ def main():
                               args.host if args.steps else IN_GAME.get(tour),
                               args.pause_layout if args.steps else PAUSE_LAYOUT.get(tour, 0),
                               args.game_type if args.steps else "slayer")
+        for cache in args.maps:
+            (folder / "data/maps" / cache.name).symlink_to(cache.resolve(strict=True))
+            if args.forge_layout:
+                forge_test_layout.write(cache, folder / "saves")
         if args.screen_width:
             environment["HALO_SCREEN_WIDTH"] = args.screen_width
         console = Console(args.port + index)
