@@ -69,6 +69,16 @@ the upload, add `--publish`, `--credential-file` and, after the first time,
 To try a catalog before it is public, run `tools/macos_multiplayer_smoke.py`
 with `--download-client --prepared-catalog NEW_FOLDER`.
 
+The first `.ogmap` catalog was published on 2026-12-21: the 75 Digsite MP maps,
+3,421,066,058 bytes in all. Its SHA-256 is
+`a8d5dfd0fdfd768bb8b0165ad6fb8f3fcca693af357ae6042d98252c5002bc9e`.
+Every map was verified through R2 and public HTTPS before the catalog went up,
+and the 45-map catalog was not changed. The Mac downloader then fetched
+`digsite_abyss` and `digsite_zerohour` from the public site, byte for byte the
+same as the published files. A Windows or Linux download from the public site
+has not been tried. Players need a build that knows this catalog; released
+versions up to that date do not read it.
+
 ## Distribution scope
 
 The publisher allowlist covers 45 complete converted community maps.
