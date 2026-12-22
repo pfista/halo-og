@@ -1537,9 +1537,16 @@ struct network_game_server *network_game_server_create(
 		}
 		else
 		{
+			int i;
+
 			error(
 				_error_silent,
 				"failed to create the server connection");
+			/* port: another copy of the game can have the port. No machine
+			has joined; a cleared slot reads as machine 0, whose connection
+			there is not one of to close */
+			for (i = 0; i < MAXIMUM_NETWORK_MACHINE_COUNT; i++)
+				server->client_machines[i].machine_index = NONE;
 			network_game_server_dispose(server);
 			server = NULL;
 		}
