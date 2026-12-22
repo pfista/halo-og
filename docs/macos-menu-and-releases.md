@@ -276,9 +276,7 @@ Update hosting is set in the non-secret checked-in file
 | `download_base_url` | `https://dl.oghalo.com/updates`; a release's DMG is `mac/<build>/Halo-OG-<version>.dmg` beneath it |
 
 Updates share the community maps' R2 account, bucket and public origin from
-`tools/map-publisher.json`; an object's key is its public URL path. No release
-has been published to this feed yet. No new application environment variables
-or committed credentials are needed.
+`tools/map-publisher.json`. An object's key is its public URL path.
 
 Sparkle orders updates by build number (`CFBundleVersion`). CI uses the macOS
 DMG workflow's run number and attempt, such as `512.1`, which only increases.
@@ -313,8 +311,11 @@ The same command signs and publishes the
 The feed offers the same DMG as the GitHub release. After the
 [testing prerelease](#manual-testing-prerelease) for a tag is published, and
 with the user's explicit instruction to release it, dispatch the GitHub Actions
-workflow (`.github/workflows/publish-updates.yml`), which uses the repository's
-`HALO_SPARKLE_PRIVATE_KEY` and `CLOUDFLARE_R2_API_TOKEN` Actions secrets:
+workflow (`.github/workflows/publish-updates.yml`). Only the repository owner
+can start or rerun this job on `main`. It uses the same
+[Namespace Mac profile](apple-build.md#who-can-start-the-mac-jobs) as the
+Apple builds. GitHub supplies the repository's `HALO_SPARKLE_PRIVATE_KEY`
+and `CLOUDFLARE_R2_API_TOKEN` secrets to the signing and upload steps.
 
 ```sh
 gh workflow run publish-updates.yml --repo pfista/halo-og -f tag=v0.7.2 -f dry_run=true

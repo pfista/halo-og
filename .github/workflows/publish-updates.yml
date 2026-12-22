@@ -31,12 +31,17 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner }}
-    runs-on: macos-latest
+    # The same owner-only Namespace Mac profile as the DMG and iOS builds.
+    runs-on: namespace-profile-macos
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Ensure the GitHub CLI is available for release downloads
+        run: |
+          command -v gh >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install gh
+          gh --version
       - uses: actions/cache@v4
         with:
           path: build/macos/downloads

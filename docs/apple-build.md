@@ -266,10 +266,10 @@ account. This repository is public, so they are set up to start only for the
 owner. Linux, Windows and Android jobs still run on GitHub's own runners, for
 everyone.
 
-Three jobs use the Mac runner: `dmg` in `macos-dmg.yml`, `ipa` in `ios-ipa.yml`,
-and the Mac leg of the matrix in `community-toolchain.yml`, a workflow that runs
-only when started by hand. Each has the same condition, and starts only when all
-of these hold:
+The DMG and iOS builds, the Mac leg of the manual community toolchain
+workflow and [signed desktop updates](macos-menu-and-releases.md#publishing-a-mac-update)
+use this profile. Update signing also requires a manual dispatch on `main`.
+All four jobs require the following conditions.
 
 - the repository is `pfista/halo-og`, so a fork's own Actions do not wait for
   a runner they do not have;
