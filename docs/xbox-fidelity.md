@@ -141,6 +141,12 @@ before.
   function is compiled for a flat, volume or cube texture, so the Metal renderer
   leaves out a draw that holds another shape and logs it once, where it used to
   end the game. Every other unsupported state still does.
+- **Pictures in the map list.** The Xbox shows a question mark for a map it has
+  no picture of. A community map shows a photograph of itself, taken in the game
+  and drawn in the Xbox's frame at the Xbox's size. The 13 original pictures are
+  untouched.
+- **King of the Hill with one hill.** Choosing the next hill read an unset value
+  when a map had no second one. The hill now stays.
 
 ## November 17 fog and audio fixes
 

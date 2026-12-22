@@ -1478,6 +1478,7 @@ static boolean ui_check_for_pause_game(
 #include "native_pause_frame.inc"
 #include "native_multiplayer_pause.inc"
 #include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/map_pictures.h"
 #include "performance_pause_menu.inc"
 #include "forge_home_menu.inc"
 #include "game_settings_menu.inc"
@@ -2051,7 +2052,11 @@ void main_menu_active(
 {
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 	if (active) forge_home_restore();
-	else forge_home_release();
+	else
+	{
+		forge_home_release();
+		map_pictures_release();
+	}
 #endif
 	we_are_at_the_main_menu = active;
 
@@ -6328,6 +6333,27 @@ static void widget_instance_render_recursive(
 				modulate_pixel32_by_real_alpha(0xFFFFFFFF, alpha_modifier), NULL, FALSE, &source);
 		}
 	}
+#endif
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+	/* A community map's own picture, where the Xbox's are in their bitmap. */
+	if (widget->animation.current_frame_index >= MAP_PICTURE_FRAMES)
+	{
+		struct bitmap_data *picture = map_picture_bitmap(widget->animation.current_frame_index);
+
+		if (picture)
+		{
+			short left = definition->bounds.x0 + offset.x, top = definition->bounds.y0 + offset.y;
+			rectangle2d source = {0, 0, picture->height, picture->width};
+			rectangle2d dest = {top, left, top + MAP_PICTURE_HEIGHT, left + MAP_PICTURE_WIDTH};
+
+			draw_bitmap_region_in_rect(picture, &dest, &source, clip_rect,
+				modulate_pixel32_by_real_alpha(0xFFFFFFFF, alpha_modifier), NULL, FALSE, &source);
+			bitmap = NULL;
+		}
+		else
+			bitmap = bitmap_group_get_bitmap_from_sequence(definition->background_bitmap.index, 0, MAP_PICTURE_UNKNOWN);
+	}
+	else
 #endif
 	bitmap = bitmap_group_get_bitmap_from_sequence(
 		definition->background_bitmap.index,

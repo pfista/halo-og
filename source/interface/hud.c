@@ -86,6 +86,7 @@ symbols in this file:
 #include "../../port/linux/game/performance_options.h"
 #include "game/spawn_predictions.h"
 #include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/map_view.h"
 #endif
 #include "game/game_globals.h"
 #include "game/players.h"
@@ -1139,6 +1140,11 @@ void hud_draw_screen(
 	if (forge_editing())
 	{
 		forge_draw();
+		rasterizer_hud_end();
+		return;
+	}
+	if (map_view_showing())
+	{
 		rasterizer_hud_end();
 		return;
 	}

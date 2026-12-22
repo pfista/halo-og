@@ -121,6 +121,7 @@ symbols in this file:
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/map_view.h"
 #endif
 #include "camera_scripting.h"
 #include "dead_camera.h"
@@ -324,7 +325,7 @@ director_perspective director_get_perspective(
 	struct director *camera;
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-	if (forge_editing()) return _director_perspective_neutral;
+	if (forge_editing() || map_view_showing()) return _director_perspective_neutral;
 #endif
 	camera = director_get(local_player_index);
 
@@ -1031,7 +1032,7 @@ void director_update(
 			}
 
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-			if (forge_camera(local_player_index, time_delta_sec, &command))
+			if (forge_camera(local_player_index, time_delta_sec, &command) || map_view_camera(&command))
 				director->camera_change_pause = 0.f;
 #endif
 			if (TEST_FLAG(command.flags, _observer_command_valid_bit))

@@ -364,6 +364,7 @@ symbols in this file:
 #include "online_coop_menu.h"
 #include "halo_custom_maps.h"
 #include "../../port/linux/game/forge.h"
+#include "../../port/linux/game/map_pictures.h"
 #include "game/performance_variant.h"
 #include "game/weapon_sets.h"
 #include "cache/cache_files.h"
@@ -1409,7 +1410,7 @@ static void server_list_menu_update(
 				map_name = server->map_name;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 				if (native_map_is_custom(map_name))
-					map_bitmap->animation.current_frame_index = 13;
+					map_bitmap->animation.current_frame_index = map_picture_frame(map_name);
 				else
 #endif
 				if (strstr(map_name, "beavercreek"))
@@ -1446,6 +1447,8 @@ static void server_list_menu_update(
 				map_name_text->parameters.text_box.string_list_index =
 					map_bitmap->animation.current_frame_index;
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+				if (map_name_text->parameters.text_box.string_list_index > MAP_PICTURE_UNKNOWN)
+					map_name_text->parameters.text_box.string_list_index = MAP_PICTURE_UNKNOWN;
 				if (native_map_is_custom(map_name))
 					custom_map_title(map_name_text, map_name);
 #endif
@@ -2979,7 +2982,7 @@ static void multiplayer_game_set_bitmap_for_map(
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 		if (native_map_is_custom(map_name))
 		{
-			widget->animation.current_frame_index = 13;
+			widget->animation.current_frame_index = map_picture_frame(map_name);
 			return;
 		}
 #endif
@@ -4758,7 +4761,7 @@ static void mp_level_select_list_update_displayed_items(
 		{
 			custom_map_title(map_name, map);
 			custom_map_text(map_description, native_map_pack(map) ? native_map_pack(map) : "Community Map", TRUE);
-			map_bitmap->animation.current_frame_index = 13;
+			map_bitmap->animation.current_frame_index = map_picture_frame(map);
 		}
 		else
 		{

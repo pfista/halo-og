@@ -64,6 +64,7 @@ symbols in this file:
 #include "math/real_math.h"
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
 #include "../../port/linux/game/performance_options.h"
+#include "../../port/linux/game/map_view.h"
 #include "game/game_engine.h"
 #include "saved games/playlist_profile.h"
 #include "../../port/linux/game/performance_sound.h"
@@ -231,8 +232,10 @@ void console_warning(
 which walk the real menus with scripted presses of controller 1:
   press up|down|left|right|a|b|x|y|ls|rs|start|back
   ui    the screen on top, the focused item, and the presses still pending
-"ui" answers on the script console only: a line on screen would be in the
-pictures the check takes. */
+and for the map list's pictures (tools/map_pictures.py, map_view.h):
+  view [n]   find the map's best views, or look from one
+"ui" and "view" answer on the script console only: a line on screen would be
+in the pictures the tools take. */
 boolean console_process_menu_check_command(char const *command)
 {
 	if (!strncmp(command, "press ", 6))
@@ -250,6 +253,14 @@ boolean console_process_menu_check_command(char const *command)
 
 		snprintf(reply, sizeof(reply), "ui: %s | focus %d %s | presses %d\r\n", screen, focus_index, focus,
 			test_input_presses_pending());
+		telnet_console_print(reply);
+		return TRUE;
+	}
+	if (!strcmp(command, "view") || !strncmp(command, "view ", 5))
+	{
+		char reply[256];
+
+		map_view_command(command + (command[4] ? 5 : 4), reply, sizeof(reply));
 		telnet_console_print(reply);
 		return TRUE;
 	}
