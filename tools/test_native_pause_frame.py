@@ -70,7 +70,7 @@ struct tag_iterator {int unused;};
 /* The frame's three textures, the plasma map and the 256 by 32 selection box. */
 static struct bitmap_data bitmaps[5]={{16,256},{4,256},{16,256},{64,64},{256,32}};
 static struct bitmap_group plasma={{1,&bitmaps[3]}};
-static struct {long tag;const char *name;void *definition;} registry[32];
+static struct {long tag;const char *name;void *definition;} registry[64];
 static unsigned registry_count,generation,quad_count;
 static short missing_bitmap=NONE;
 static struct {
@@ -95,7 +95,7 @@ static long cache_files_register_runtime_ui_tag(long group,const char *name,void
  for(unsigned i=0;i<registry_count;i++)if(!strcmp(name,registry[i].name)) {
   assert(definition==registry[i].definition);return registry[i].tag;
  }
- assert(registry_count<32);unsigned i=registry_count++;
+ assert(registry_count<64);unsigned i=registry_count++;
  registry[i].tag=1000+generation*100+i;registry[i].name=name;registry[i].definition=definition;
  (void)group;return registry[i].tag;
 }

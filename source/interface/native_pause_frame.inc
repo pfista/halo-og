@@ -39,7 +39,7 @@ enum
 	NATIVE_PAUSE_BOX_HEIGHT = 27,
 	NATIVE_PAUSE_BOX_END = 16,
 	NATIVE_PAUSE_BOX_CAP = 10,
-	NATIVE_PAUSE_MAXIMUM_FRAMES = 16
+	NATIVE_PAUSE_MAXIMUM_FRAMES = 48 /* Forge alone shows over a dozen sizes */
 };
 
 struct native_pause_style
