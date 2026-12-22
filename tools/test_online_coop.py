@@ -1,4 +1,4 @@
-"""Run the campaign allowlist and two-machine admission checks on a host C compiler."""
+"""Exercise Multiplayer menu labels and campaign admission on a host C compiler."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -96,7 +96,52 @@ int main(void)
 '''
 
 
+def menu_label_fixture():
+    menu = (ROOT / "source/interface/online_coop_menu.inc").read_text()
+    text = (ROOT / "source/text/text_group.c").read_text()
+    return "\n".join([block(menu, "enum { _coop_label") + ";", r'''
+#include <stddef.h>
+#define NONE (-1)
+struct string_list_entry { struct { long size; void *address; } string; };
+static struct string_list_entry entries[_coop_string_count];
+static struct string_list { struct { long count; struct string_list_entry *address; } strings; }
+    labels = {{_coop_string_count, entries}};
+#define unicode_string_list_definition_get(index) (&labels)
+#define TAG_BLOCK_GET_ELEMENT(block, index, type) (&(block)->address[index])
+#define fallback_string(tag, index) NULL
+static size_t ustrlen(const wchar_t *text) {
+    size_t size = 0;
+    while (text[size]) size++;
+    return size;
+}
+''', block(menu, "static void online_coop_initialize_labels("),
+        block(text, "wchar_t *unicode_string_list_get_string("), r'''
+int main(void)
+{
+    const wchar_t *expected[] = { L"ONLINE CO-OP", L"=VIEW", L"" };
+    _Static_assert(sizeof(expected) / sizeof(*expected) == _coop_string_count, "check every co-op label");
+    online_coop_initialize_labels(entries);
+    for (short i = 0; i < _coop_string_count; i++) {
+        size_t size = ustrlen(expected[i]) + 1;
+        if (entries[i].string.size != (long)(size * sizeof(wchar_t))) return 1;
+        /* The actual text lookup terminates the label in place, even if empty. */
+        wchar_t *label = unicode_string_list_get_string(0, i);
+        for (size_t j = 0; j < size; j++)
+            if (label[j] != expected[i][j]) return 2;
+    }
+    return 0;
+}
+'''])
+
+
 class OnlineCoopTests(unittest.TestCase):
+    def test_multiplayer_menu_labels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exe = Path(temp) / "labels.exe"
+            subprocess.run(["clang", "-std=c11", "-fshort-wchar", "-Wall", "-Werror",
+                            "-x", "c", "-", "-o", str(exe)], input=menu_label_fixture(), text=True, check=True)
+            subprocess.run([str(exe)], cwd=temp, check=True)
+
     def test_campaign_and_roster(self):
         main = (ROOT / "source/main/main.c").read_text()
         coop = (ROOT / "port/linux/game/network_coop.c").read_text()

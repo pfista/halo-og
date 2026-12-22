@@ -230,6 +230,8 @@ jobs:
     # loses a player's saves, or a release made from the wrong files.
     # - test_network_v11: the layout of what machines send each other, and
     #   that the network version follows the game's version;
+    # - test_multiplayer_menu_labels: the game can read every Online Co-op
+    #   label when it draws Multiplayer, without needing a player's maps;
     # - test_release_discovery, test_desktop_update_records,
     #   test_update_install: which release a build offers, the signed record
     #   of what it may install, and that an update replaces a game folder
@@ -258,6 +260,7 @@ jobs:
       - name: Network protocol, updates, saves, release tooling and vision guardrails
         run: >-
           python -m unittest tools.test_network_v11
+          tools.test_online_coop.OnlineCoopTests.test_multiplayer_menu_labels
           tools.test_release_discovery tools.test_desktop_update_records tools.test_update_install
           tools.test_save_migration
           tools.test_testing_release tools.test_release_changelog tools.test_macos_release_publish
@@ -267,15 +270,17 @@ jobs:
           tools.test_macos_renderer_build tools.test_linux_link_check
 
   checks-windows:
-    # The two of those with code of Windows' own: the update notice and the
-    # save folders.
+    # Exercise the same label lookup on Windows and the Windows-specific
+    # update notice and save folders.
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
-      - name: Updates and saves
-        run: python -m unittest tools.test_release_discovery tools.test_save_migration
+      - name: Multiplayer menu, updates and saves
+        run: >-
+          python -m unittest tools.test_release_discovery tools.test_save_migration
+          tools.test_online_coop.OnlineCoopTests.test_multiplayer_menu_labels
 
   release:
     # The six builds as a release, tagged build-<run number> and marked latest

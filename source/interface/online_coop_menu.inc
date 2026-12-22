@@ -36,10 +36,17 @@ boolean ui_online_coop_browsing(void)
 	return online_coop.browsing;
 }
 
-static void online_coop_label(short row, wchar_t const *text)
+static void online_coop_initialize_labels(struct string_list_entry *entries)
 {
-	online_coop.entries[row].string.address = (void *)text;
-	online_coop.entries[row].string.size = (ustrlen(text) + 1) * sizeof(wchar_t);
+	/* unicode_string_list_get_string writes the trailing NUL on every lookup. */
+	static wchar_t labels[_coop_string_count][32] = { L"ONLINE CO-OP", L"=VIEW", L"" };
+	short row;
+
+	for (row = 0; row < _coop_string_count; row++)
+	{
+		entries[row].string.address = labels[row];
+		entries[row].string.size = (ustrlen(labels[row]) + 1) * sizeof(wchar_t);
+	}
 }
 
 /* Use the split-screen pregame's console, controllers, nameplates, game
@@ -143,7 +150,6 @@ static boolean online_coop_build_lobby(long strings)
 
 static boolean online_coop_build(struct ui_widget_definition const *stock)
 {
-	static wchar_t const *const labels[] = { L"ONLINE CO-OP", L"=VIEW", L"" };
 	static short const buttons[] = { _gamepad_analog_button_a, _gamepad_binary_button_start };
 	struct ui_widget_child_reference const *children;
 	long levels = tag_loaded(UI_WIDGET_DEFINITION_TAG, COOP_LEVELS "solo_level_select_screen");
@@ -163,8 +169,7 @@ static boolean online_coop_build(struct ui_widget_definition const *stock)
 	if (online_coop.list.child_widgets.count != 4)
 		return FALSE;
 	children = online_coop.list.child_widgets.address;
-	for (i = 0; i < _coop_string_count; i++)
-		online_coop_label(i, labels[i]);
+	online_coop_initialize_labels(online_coop.entries);
 	performance_pause_block(&online_coop.strings.strings, _coop_string_count, online_coop.entries);
 	strings = cache_files_register_runtime_ui_tag(UNICODE_STRING_LIST_TAG, COOP_UI "strings", &online_coop.strings);
 	if (strings == NONE) return FALSE;
