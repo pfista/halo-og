@@ -230,6 +230,15 @@ int halo_linux_mouse_aiming(short gamepad_index)
 	return aiming;
 }
 
+/* whether A is held on the keyboard, where it jumps, and not on a controller:
+Forge flies up with the one and takes hold with the other */
+static BOOL keyboard_jump;
+
+int halo_linux_keyboard_jump(short gamepad_index)
+{
+	return gamepad_index == 0 && keyboard_jump;
+}
+
 /* collects the motion the game has not asked for yet; motion that nobody
 consumes for a few polls (menus, cutscenes) is dropped so it cannot jerk
 the view later */
@@ -975,6 +984,7 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 			keyboard_gamepad(&input, &state->Gamepad);
 			keyboard_navigation_gamepad(&input, &navigation);
 		}
+		keyboard_jump = state->Gamepad.bAnalogButtons[XINPUT_GAMEPAD_A] != 0;
 		if (count > 0)
 		{
 			XINPUT_GAMEPAD physical = {0};

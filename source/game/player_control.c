@@ -1096,6 +1096,34 @@ static void player_control_apply_look_acceleration(
 	}
 }
 
+#ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
+/* The turn a look stick asks for, at a player's own rates and with the game's
+ * response, for a camera that is not a player's (Forge's). */
+void player_control_look(
+	short local_player_index,
+	real yaw,
+	real pitch,
+	real time_delta_sec,
+	real_euler_angles2d *delta)
+{
+	struct game_globals_player_control *constants = TAG_BLOCK_GET_ELEMENT(
+		&scenario_get_game_globals()->player_control,
+		0,
+		struct game_globals_player_control);
+
+	delta->yaw = evaluate_piecewise_linear_function(
+		constants->look_function.count,
+		constants->look_function.address,
+		yaw) * DEGREES_TO_RADIANS(player_look_yaw_rate[local_player_index]) * time_delta_sec;
+	delta->pitch = evaluate_piecewise_linear_function(
+		constants->look_function.count,
+		constants->look_function.address,
+		pitch) * DEGREES_TO_RADIANS(player_look_pitch_rate[local_player_index]) * time_delta_sec;
+	player_control_apply_look_acceleration(player_control_get(local_player_index),
+		constants, yaw, time_delta_sec, delta);
+}
+#endif
+
 static void get_local_player_input_blob(
 	short local_player_index,
 	real time_delta_sec,
@@ -1113,11 +1141,11 @@ static void get_local_player_input_blob(
 
 		/* UI events use the raw controller state. Keep that state available to
 		 * menus while producing no movement, look or actions for their player. */
-		if (
 #ifdef HALO_PORT_MAXIMUM_NETWORK_PLAYERS
-			forge_editing() ||
+		/* the sticks fly the camera (player_control_look) */
+		if (forge_editing()) return;
 #endif
-			ui_widgets_inhibit_player_input(local_player_index))
+		if (ui_widgets_inhibit_player_input(local_player_index))
 		{
 			control->look_acceleration_time = 0.f;
 			return;

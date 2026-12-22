@@ -120,7 +120,7 @@ def main():
         press("a")
         wait_for(server, host, "Forge: editor opened", 5)
         shot("palette")
-        press("a rb")
+        press("a rb:250 lt+right lt+rsl:700 lt+rsu:900 lt+lsr:600")
         shot("holding")
         press("rt left right")
         wait_for(server, host, "Forge: Redone", 4)
@@ -129,7 +129,7 @@ def main():
         press("left")
         wait_for(server, host, r"Forge: Undone \(1 placements\)", 4)
         # Rise before placing a pickup so it is clear of the boulder.
-        press("a a a")
+        press("rb:400")
         press("x right a right down right right down right a rt x right a right right rt")
         wait_for(server, host, r"Forge: placed Red Spawn \(3 placements\)", 4)
         shot("placed")

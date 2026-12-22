@@ -151,14 +151,22 @@ with one structure BSP, and no connected guests. The match clock keeps running.
 | Browse objects and change category | Left stick or D-pad | WASD or arrows |
 | Choose or go back | A or B | Enter or Backspace |
 | Fly and look | Left and right sticks | WASD and mouse |
-| Rise, descend, fly faster | A, left stick click, right stick click | Space, crouch, middle mouse |
-| Open palette, grab or place | X, right trigger | E, left click |
+| Rise, descend | Right bumper, left bumper | Space, crouch |
+| Fly faster | Hold left trigger with empty hands, or right stick click | Hold right mouse, or middle mouse |
+| Open palette, grab or place | X, A or right trigger | E, left click |
 | Duplicate or stamp another | Y | Tab |
 | Cancel or delete a held piece | B or X | Backspace or E |
 | Change reach, ground, grid for scenery | Left/right, hold up, down | Left/right, hold up, down |
 | Edit a held pickup or spawn | Down, left/right to adjust, A to apply | Down, left/right to adjust, Enter to apply |
-| Turn, tilt, roll | Hold left trigger and use left/right, up/down, bumpers | Hold right mouse and use arrows, then X and L on Mac or X and Q on Windows/Linux for roll |
+| Turn, tilt, roll a held object | Hold left trigger and use the look stick, then left/right on the other stick | Hold right mouse and move it, then A and D |
+| Push or pull a held object | Hold left trigger and use forward/back | Hold right mouse and use W and S |
+| Turn one step at a time | Hold left trigger and use the D-pad and bumpers | Hold right mouse and use the arrows |
 | Undo, redo, tools, play while empty-handed | Left, right, down, up | Arrow keys |
+
+Flying follows your stick layout, inverted look and look sensitivity. A light
+push moves slowly for exact work. The camera slides along walls and ground, and
+a held object rests on the first surface you point it at. Up always tilts the
+far end of an object up, whichever way you face.
 
 Choose **Pickups** for a fixed item or **Weapon roles** for a slot affected by
 the host's weapon set. Hold an item and press **Down** to set a game type

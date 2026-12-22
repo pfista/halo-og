@@ -13,12 +13,14 @@ struct forge_editor
 	int active, initialized, holding, valid, target, source;
 	int page, row, category, asset, slot, grid, confirm, rotating;
 	int sharing, wait_for_rise_release, filter, private_game;
+	int boosting; /* the trigger that turns a held piece, pressed without one */
 	int slots[FORGE_SLOT_COUNT];
 	int order, order_before; /* the held checkpoint's or hill's place among its kind */
 	unsigned held;
 	real reach, notice_seconds, repeat;
 	char notice[80];
 	struct forge_flight view;
+	real turned, raised, leaned; /* towards the held piece's next step */
 	struct forge_piece piece, before_properties;
 };
 

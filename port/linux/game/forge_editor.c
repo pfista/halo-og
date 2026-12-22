@@ -4,6 +4,7 @@
 #include "camera/observer.h"
 #include "game/game_engine.h"
 #include "input/input.h"
+#include "input/input_abstraction.h"
 #include "interface/ui_widget.h"
 #include "networking/network_game_globals.h"
 #include "physics/collisions.h"
@@ -12,6 +13,9 @@
 #include "../src/game_directory.h"
 
 extern int halo_linux_mouse_look(short gamepad_index, real *yaw, real *pitch);
+extern int halo_linux_keyboard_jump(short gamepad_index);
+extern void player_control_look(short local_player_index, real yaw, real pitch, real time_delta_sec,
+	real_euler_angles2d *delta);
 void platform_log(char const *format, ...);
 
 enum
@@ -28,8 +32,8 @@ enum
 	DOWN = FLAG(_gamepad_binary_button_dpad_down),
 	LEFT = FLAG(_gamepad_binary_button_dpad_left),
 	RIGHT = FLAG(_gamepad_binary_button_dpad_right),
-	DESCEND = FLAG(_gamepad_binary_button_left_thumb),
-	FAST = FLAG(_gamepad_binary_button_right_thumb),
+	CROUCH = FLAG(_gamepad_binary_button_left_thumb),
+	ZOOM = FLAG(_gamepad_binary_button_right_thumb),
 	HISTORY = 16
 };
 
@@ -488,12 +492,26 @@ static int coordinate(real value)
 	return (int)floor(value * FORGE_UNITS / unit + 0.5f) * unit;
 }
 
+static int solid(real_point3d const *point, real_vector3d const *way, real_vector3d *normal, real *t)
+{
+	struct collision_result hit;
+	if (!collision_test_vector(FLAG(_collision_test_front_facing_surfaces_bit) |
+		FLAG(_collision_test_structure_bit), point, way, NONE, &hit)) return FALSE;
+	*normal = hit.plane.n;
+	*t = hit.t;
+	return TRUE;
+}
+
 static void place(int ground)
 {
 	struct collision_result hit;
 	real_point3d pos;
-	real_vector3d down = {0.f, 0.f, -1.f};
-	point_from_line3d(&edit.view.eye, &edit.view.forward, edit.reach, &pos);
+	real_vector3d down = {0.f, 0.f, -1.f}, way, normal;
+	real reach = edit.reach, t;
+	/* What is held rests against a wall or the ground, never behind it. */
+	scale_vector3d(&edit.view.forward, reach, &way);
+	if (solid(&edit.view.eye, &way, &normal, &t)) reach = MAX(0.f, reach * t - 0.02f);
+	point_from_line3d(&edit.view.eye, &edit.view.forward, reach, &pos);
 	edit.piece.x = coordinate(pos.x);
 	edit.piece.y = coordinate(pos.y);
 	edit.piece.z = coordinate(pos.z);
@@ -507,15 +525,40 @@ static void place(int ground)
 	if (!edit.valid) forge_clear_preview();
 }
 
-static void rotate(unsigned char *angle, int amount)
-{
-	*angle = (*angle + amount + FORGE_TURN) % FORGE_TURN;
-}
-
 static int stands(struct forge_piece const *p)
 {
 	int category = forge_lookup(p->asset)->category;
 	return category == FORGE_SPAWN || category == FORGE_GOAL;
+}
+
+/* Turn the held piece in steps, as seen from the camera. */
+static void rotate(int turn, int raise, int lean)
+{
+	edit.piece.yaw = (edit.piece.yaw + turn + FORGE_TURN) % FORGE_TURN;
+	if (!stands(&edit.piece))
+		forge_tip(edit.view.look.yaw, raise, lean, FORGE_TURN, &edit.piece.pitch, &edit.piece.roll);
+}
+
+static int whole_steps(real *amount)
+{
+	real step = 2.f * _pi / FORGE_TURN;
+	int steps = (int)(*amount / step);
+	*amount -= steps * step;
+	return steps;
+}
+
+/* The sticks or the mouse turn the held piece while the trigger is down, one
+   way at a time, and move it nearer or further. */
+static void manipulate(real yaw, real pitch, real lean, real ahead, real dt)
+{
+	real most;
+	lean *= 2.f * dt;
+	most = MAX(fabs(yaw), MAX(fabs(pitch), fabs(lean)));
+	if (fabs(yaw) == most) edit.turned += yaw;
+	else if (fabs(pitch) == most) edit.raised += pitch;
+	else edit.leaned += lean;
+	rotate(whole_steps(&edit.turned), whole_steps(&edit.raised), whole_steps(&edit.leaned));
+	edit.reach = MAX(0.5f, MIN(32.f, edit.reach * (1.f + 1.5f * ahead * dt)));
 }
 
 static void take_out(struct forge_layout *draft, int piece)
@@ -563,21 +606,13 @@ static void holding(unsigned pressed, unsigned held)
 		release();
 		return;
 	}
-	edit.rotating = !!(held & ROTATE);
 	if (edit.rotating)
-	{
-		rotate(&edit.piece.yaw, !!(pressed & LEFT) - !!(pressed & RIGHT));
-		if (!stands(&edit.piece))
-		{
-			rotate(&edit.piece.pitch, !!(pressed & UP) - !!(pressed & DOWN));
-			rotate(&edit.piece.roll, !!(pressed & RIGHT_BUMPER) - !!(pressed & LEFT_BUMPER));
-		}
-	}
+		rotate(!!(pressed & LEFT) - !!(pressed & RIGHT), !!(pressed & UP) - !!(pressed & DOWN),
+			!!(pressed & RIGHT_BUMPER) - !!(pressed & LEFT_BUMPER));
 	else
 	{
 		real distance = edit.reach + 0.5f * (!!(pressed & RIGHT) - !!(pressed & LEFT));
 		edit.reach = MAX(0.5f, MIN(32.f, distance));
-		rotate(&edit.piece.yaw, !!(pressed & LEFT_BUMPER) - !!(pressed & RIGHT_BUMPER));
 		if (pressed & DOWN)
 		{
 			if (forge_property_at(edit.piece.asset, 0) == NONE)
@@ -607,27 +642,57 @@ static void holding(unsigned pressed, unsigned held)
 	}
 }
 
-static real axis(short value)
+/* The player's own stick layout, inverted look and sensitivity. */
+static void read_sticks(short local, struct gamepad_state const *pad, real dt, real *ahead, real *left,
+	real_euler_angles2d *turn)
 {
-	real amount = value / 32768.f;
-	if (amount > 0.15f) return (amount - 0.15f) / 0.85f;
-	if (amount < -0.15f) return (amount + 0.15f) / 0.85f;
-	return 0.f;
+	struct game_input_preferences preferences;
+	point2d const *sticks = pad->sticks;
+	real x[2], y[2];
+	int layout; /* Default, Southpaw, Legacy, Legacy Southpaw */
+	input_abstraction_get_local_player_preferences(local, &preferences);
+	layout = preferences.joystick_controls;
+	forge_stick(sticks[_gamepad_stick_left].x, sticks[_gamepad_stick_left].y, &x[0], &y[0]);
+	forge_stick(sticks[_gamepad_stick_right].x, sticks[_gamepad_stick_right].y, &x[1], &y[1]);
+	*ahead = y[layout == 1 || layout == 3];
+	*left = -x[layout == 1 || layout == 2];
+	player_control_look(local, -x[layout == 0 || layout == 3],
+		(preferences.invert_look ? -1.f : 1.f) * y[layout == 0 || layout == 2], dt, turn);
 }
 
-static void fly(struct gamepad_state const *pad, unsigned pressed, unsigned held, real dt, real yaw, real pitch)
+static void fly(short local, struct gamepad_state const *pad, unsigned pressed, unsigned held, real dt,
+	real yaw, real pitch)
 {
-	real_point3d next = edit.view.eye;
-	real speed = (held & FAST ? 14.f : 3.5f) * dt;
-	forge_look(&edit.view, yaw - 2.8f * dt * axis(pad->sticks[_gamepad_stick_right].x),
-		pitch + 2.2f * dt * axis(pad->sticks[_gamepad_stick_right].y));
-	point_from_line3d(&next, &edit.view.forward, speed * axis(pad->sticks[_gamepad_stick_left].y), &next);
-	point_from_line3d(&next, &edit.view.left, -speed * axis(pad->sticks[_gamepad_stick_left].x), &next);
+	static struct forge_space const space = {forge_point_valid, solid};
+	int keyboard = halo_linux_keyboard_jump(local), rise;
+	real_euler_angles2d turn;
+	real ahead, left;
+	read_sticks(local, pad, dt, &ahead, &left, &turn);
+	/* As in Halo's own Forge: bumpers rise and descend, a trigger goes faster,
+	   or with something in hand turns it. A keyboard jumps and crouches. */
 	if (!(held & ACCEPT)) edit.wait_for_rise_release = FALSE;
-	next.z += speed * ((!edit.wait_for_rise_release && (held & ACCEPT)) - !!(held & DESCEND));
-	if (forge_point_valid(&next)) edit.view.eye = next;
+	rise = !!(held & RIGHT_BUMPER) - !!(held & (LEFT_BUMPER | CROUCH)) +
+		(keyboard && (held & ACCEPT) && !edit.wait_for_rise_release);
+	if (!(held & ROTATE)) edit.rotating = edit.boosting = FALSE;
+	else if (pressed & ROTATE)
+	{
+		edit.rotating = edit.holding;
+		edit.boosting = !edit.holding;
+		edit.turned = edit.raised = edit.leaned = 0.f;
+	}
+	if (edit.rotating)
+	{
+		/* slower than a look around, to stop on the wanted step */
+		manipulate(yaw + 0.5f * turn.yaw, pitch + 0.8f * turn.pitch, -left, ahead, dt);
+		ahead = left = 0.f;
+		rise = 0;
+	}
+	else forge_look(&edit.view, yaw + turn.yaw, pitch + turn.pitch);
+	forge_fly(&edit.view, ahead, left, (real)MAX(-1, MIN(1, rise)),
+		edit.boosting || (held & ZOOM) ? 18.f : 4.5f, dt, &space);
+	if (!edit.holding) edit.target = aim();
+	if ((pressed & ACCEPT) && !keyboard && (edit.holding || edit.target != NONE)) pressed |= PLACE;
 	if (edit.holding) { holding(pressed, held); return; }
-	edit.target = aim();
 	if (pressed & PICK) palette(0);
 	else if (pressed & (DOWN | BACK)) { edit.page = TOOLS; edit.row = PLAY; }
 	else if (pressed & UP) play();
@@ -682,9 +747,10 @@ int forge_camera(short local, float dt, struct observer_command *command)
 		}
 		edit.held = held;
 		edit.notice_seconds -= dt;
-		if (edit.page == FLY) fly(pad, pressed, held, dt, yaw, pitch);
+		if (edit.page == FLY) fly(local, pad, pressed, held, dt, yaw, pitch);
 		else
 		{
+			memset(&edit.view.velocity, 0, sizeof(edit.view.velocity));
 			menu(pressed);
 			/* Accepting an object with A must not also move it upward. */
 			if (edit.page == FLY) edit.wait_for_rise_release = TRUE;

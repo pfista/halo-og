@@ -297,13 +297,13 @@ void forge_draw(void)
 		if (e->rotating)
 		{
 			int category = forge_lookup(e->piece.asset)->category;
-			line1 = category == FORGE_SPAWN || category == FORGE_GOAL ? "Left / Right   Turn" :
-				"Left / Right   Turn        Up / Down   Tilt        LB / RB   Roll";
+			line1 = category == FORGE_SPAWN || category == FORGE_GOAL ? "Look  Turn        Forward / Back  Reach" :
+				"Look  Turn & tilt    Strafe  Roll    Forward / Back  Reach";
 			line2 = "Release LT / Right mouse to fly";
 		}
 		else if (e->holding)
 		{
-			line1 = "RT/Click  Place    Y/Tab  Stamp    LT/R-click  Rotate";
+			line1 = "A/Click  Place    Y/Tab  Stamp    Hold LT/R-click  Turn";
 			line2 = forge_property_at(e->piece.asset, 0) != NONE ?
 				"Down  Properties     Up  Ground     X  Delete     B  Cancel" :
 				e->source == NONE ? "Left/Right  Reach    Up  Ground    Down  Grid    B  Cancel" :
@@ -311,8 +311,8 @@ void forge_draw(void)
 		}
 		else
 		{
-			line1 = focus ? "RT / Click   Move       Y / Tab   Duplicate       X / E   Objects" :
-				"X/E  Objects    A/Space  Rise    LS/Crouch  Descend";
+			line1 = focus ? "A / Click   Grab       Y / Tab   Duplicate       X / E   Objects" :
+				"X/E  Objects   RB/Space  Up   LB/Crouch  Down   LT/R-click  Fast";
 			line2 = "Down  Tools & save    Up  Play    Left/Right  Undo/Redo";
 		}
 	}
