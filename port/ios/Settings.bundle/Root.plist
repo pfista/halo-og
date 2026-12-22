@@ -13,7 +13,7 @@
             <key>Type</key><string>PSToggleSwitchSpecifier</string>
             <key>Title</key><string>Download Community Maps</string>
             <key>Key</key><string>community_downloads</string>
-            <key>DefaultValue</key><false/>
+            <key>DefaultValue</key><true/>
         </dict>
     </array>
 </dict>

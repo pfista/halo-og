@@ -126,7 +126,7 @@ jobs:
               "Connect your device to your Mac by USB. In Finder, select your device under Locations and click Files.\n"
               "Drag your original Xbox Halo: Combat Evolved (USA NTSC) .iso or .xiso onto Halo OG in the app list. Wait for the copy to finish.\n"
               "Tap Choose Disc Image, then Browse → On My iPhone or On My iPad → Halo OG and select the file. Keep Halo OG open while it imports the maps.\n"
-              "Tap Download Maps for optional community maps over Wi-Fi (about 1.1 GB), or Skip. Change this in Settings → Apps → Halo OG.\n"
+              "Community maps download over Wi-Fi while you play (about 4.5 GB). To turn that off, use Settings → Apps → Halo OG.\n"
               "No game maps, disc images, personal certificates or provisioning profiles are included.\n"
               f"Setup, controls and joining games: https://github.com/pfista/halo-og/blob/{os.environ['GITHUB_SHA']}/docs/setup-ios.md\n\n"
               + build_info

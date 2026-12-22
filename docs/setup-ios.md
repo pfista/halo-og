@@ -48,9 +48,9 @@ already in Files, go to step 3.
 
 1. In Halo OG, tap **Choose Disc Image**. Tap **Browse → On My iPad** or
    **On My iPhone**, then **Halo OG** and select the file. If you saved it elsewhere, select it there.
-2. Keep Halo OG open while it imports the maps. Tap **Download Maps** for
-   optional community maps over Wi-Fi (about 1.1 GB), or **Skip**.
-   You can play either way.
+2. Keep Halo OG open while it imports the maps. Community maps then download
+   over Wi-Fi while you play (about 4.5 GB). To turn that off, use
+   **Settings → Apps → Halo OG**.
 
 Timer recordings, high-resolution HUD and menu graphics, fonts and controller
 icons are included. Community maps download while the app is open. Reopen the

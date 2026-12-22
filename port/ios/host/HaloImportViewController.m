@@ -5,8 +5,6 @@
 
 @interface HaloImportViewController : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic, strong) NSURL *destination;
-@property(nonatomic) BOOL communityChoice;
-@property(nonatomic) BOOL downloadsEnabled;
 @property(nonatomic, strong) UIStackView *choices;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, strong) UIProgressView *progress;
@@ -45,25 +43,18 @@
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.view.backgroundColor = [UIColor colorWithRed:0.035 green:0.065 blue:0.11 alpha:1];
     self.view.tintColor = UIColor.systemCyanColor;
-    NSString *heading = self.communityChoice ? @"Download community maps?" : @"Import game data";
-    NSString *body = self.communityChoice
-        ? @"Add about 1.1 GB of multiplayer maps. Halo OG downloads new maps automatically over Wi-Fi while you play."
-        : @"In Files, select your original Xbox Halo disc image (.iso or .xiso) or your extracted maps folder.";
-    NSString *hint = self.communityChoice
-        ? [NSString stringWithFormat:@"Change this anytime in Settings → Apps → %@.",
-           [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]]
-        : @"Allow about 2 GB of free space for the maps.";
-    UILabel *title = [self label:heading style:UIFontTextStyleTitle1];
-    UILabel *detail = [self label:body style:UIFontTextStyleBody];
+    NSString *hint = [NSString stringWithFormat:@"Allow about 2 GB of free space. Another 4.5 GB of community maps "
+        "downloads over Wi-Fi while you play; turn that off in Settings → Apps → %@.",
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]];
+    UILabel *title = [self label:@"Import game data" style:UIFontTextStyleTitle1];
+    UILabel *detail = [self label:@"In Files, select your original Xbox Halo disc image (.iso or .xiso) or your extracted maps folder."
+                            style:UIFontTextStyleBody];
     detail.textColor = UIColor.secondaryLabelColor;
     self.status = [self label:hint style:UIFontTextStyleFootnote];
     self.status.textColor = UIColor.secondaryLabelColor;
     self.progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     self.progress.hidden = YES;
-    NSArray *actions = self.communityChoice ? @[
-        [self action:@"Download Maps" symbol:@"arrow.down.circle" selector:@selector(downloadMaps) secondary:NO],
-        [self action:@"Skip" symbol:@"arrow.right" selector:@selector(skipMaps) secondary:YES]
-    ] : @[
+    NSArray *actions = @[
         [self action:@"Choose Disc Image" symbol:@"opticaldisc" selector:@selector(chooseDisc) secondary:NO],
         [self action:@"Choose Maps Folder" symbol:@"folder" selector:@selector(chooseFolder) secondary:YES]
     ];
@@ -98,8 +89,6 @@
     ]];
 }
 
-- (void)downloadMaps { self.downloadsEnabled = YES; self.ready = YES; }
-- (void)skipMaps { self.ready = YES; }
 - (void)chooseFolder { [self choose:YES]; }
 - (void)chooseDisc { [self choose:NO]; }
 - (void)choose:(BOOL)folder {
@@ -201,15 +190,10 @@ void HaloStartCommunityMaps(NSURL *data, NSURL *support) {
         return;
     }
 
-    // Ask once for both new imports and upgrades with existing compatible maps.
+    // On unless the player turned it off, here in Settings or when older versions asked.
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *key = @"community_downloads";
-    if (![defaults objectForKey:key]) {
-        HaloImportViewController *choice = [HaloImportViewController new];
-        choice.communityChoice = YES;
-        runSetup(choice);
-        if (choice.ready) [defaults setBool:choice.downloadsEnabled forKey:key];
-    }
+    [defaults registerDefaults:@{key: @YES}];
     [downloads activateForHost];
     [downloads startEnabled:[defaults boolForKey:key]];
     // Reuse verified maps offline even when automatic transfers are disabled.
