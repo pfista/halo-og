@@ -187,7 +187,8 @@ int main(void) {
             "static unsigned controller_physical_axis_mask(",
             "static SHORT stick(", "static inline void merge_gamepad_state(",
             "static void merge_button(", "static void sdl_gamepad_state(",
-            "static int controller_port(", "unsigned halo_controller_physical_axes(",
+            "static int controller_port(", "int halo_linux_keyboard_jump(",
+            "unsigned halo_controller_physical_axes(",
             "int halo_menu_navigation_read(",
             "DWORD WINAPI XInputGetState("))
         # Use the actual look-axis hook and transform in the backend fixture too.
@@ -216,6 +217,7 @@ typedef struct { DWORD dwPacketNumber;XINPUT_GAMEPAD Gamepad; } XINPUT_STATE,*PX
 struct controller { BOOL open;DWORD packet_number;XINPUT_GAMEPAD previous; };
 static struct controller controllers[4];
 static unsigned controller_physical_axis_flags[4];
+static BOOL keyboard_jump;
 static struct halo_menu_navigation_state menu_navigation_states[4];
 static BOOL menu_navigation_valid[4];
 static pthread_mutex_t mouse_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -297,6 +299,13 @@ int main(void) {
         (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_UP));
     assert(halo_menu_navigation_read(0,&navigation) && navigation.dpad==XINPUT_GAMEPAD_DPAD_UP);
     input.keys[SDL_SCANCODE_LEFT]=0;buttons[SDL_GAMEPAD_BUTTON_DPAD_UP]=false;
+    /* Both are A. Forge has to tell the space bar from a controller. */
+    buttons[SDL_GAMEPAD_BUTTON_SOUTH]=true;pad=poll();
+    assert(pad.bAnalogButtons[XINPUT_GAMEPAD_A]==255 && !halo_linux_keyboard_jump(0));
+    input.keys[SDL_SCANCODE_SPACE]=1;pad=poll();
+    assert(pad.bAnalogButtons[XINPUT_GAMEPAD_A]==255 && halo_linux_keyboard_jump(0) && !halo_linux_keyboard_jump(1));
+    input.keys[SDL_SCANCODE_SPACE]=0;buttons[SDL_GAMEPAD_BUTTON_SOUTH]=false;poll();
+    assert(!halo_linux_keyboard_jump(0));
     /* Controller settings cannot alter W+D's established keyboard diagonal. */
     memset(axes,0,sizeof(axes));memset(input.keys,0,sizeof(input.keys));
     input.keys[SDL_SCANCODE_W]=input.keys[SDL_SCANCODE_D]=1;

@@ -230,15 +230,6 @@ int halo_linux_mouse_aiming(short gamepad_index)
 	return aiming;
 }
 
-/* whether A is held on the keyboard, where it jumps, and not on a controller:
-Forge flies up with the one and takes hold with the other */
-static BOOL keyboard_jump;
-
-int halo_linux_keyboard_jump(short gamepad_index)
-{
-	return gamepad_index == 0 && keyboard_jump;
-}
-
 /* collects the motion the game has not asked for yet; motion that nobody
 consumes for a few polls (menus, cutscenes) is dropped so it cannot jerk
 the view later */
@@ -937,6 +928,15 @@ static int controller_port(HANDLE device)
 			return port;
 	}
 	return -1;
+}
+
+/* whether A is held on the keyboard, where it jumps, and not on a controller:
+Forge flies up with the one and takes hold with the other */
+static BOOL keyboard_jump;
+
+int halo_linux_keyboard_jump(short gamepad_index)
+{
+	return gamepad_index == 0 && keyboard_jump;
 }
 
 unsigned halo_controller_physical_axes(short gamepad_index)
