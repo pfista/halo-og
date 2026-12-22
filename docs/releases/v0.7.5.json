@@ -1,0 +1,11 @@
+{
+  "summary": "Halo OG v0.7.5 lets you play the campaign online with a friend, build your own multiplayer layouts and compete on weekly leaderboards. You can also practice spawns in Team Slayer and choose which map packs appear when you host.",
+  "highlights": [
+    "Online Co-op is an experimental two-player campaign mode under Multiplayer. Both players need the same build and original campaign maps. Press X in the lobby to turn on Partner View.",
+    "Forge opens a private session from the main menu. Place weapons, player starts, flags, hills and teleporters, then save the layout. When you host it, players with a compatible build and the same base map receive your layout as they join.",
+    "Weekly standings cover five locked Pro game types marked with a blue check, including a separate Team Slayer Pro doubles board. Link Discord under Game Settings → Multiplayer on Mac, Windows or Linux. Play to the target with matching results from the linked host and an opponent on another machine.",
+    "Map Packs lets you choose Original Xbox, Community and Digsite MP maps in Game Settings. The 75 Digsite maps can download in the background on supported platforms. Community maps now show their own pictures in the list.",
+    "Spawn Odds shows likely teammate and enemy spawns in Team Slayer practice. Host an unlocked game alone or with two players per team and turn it on under Performance Options.",
+    "Video starts with native resolution, Upres assets, Smooth Motion and a 60 FPS limit on new installations. Desktop starts windowed with VSync on, and Mac adds FXAA. Pause keeps Audio, Video and Controller handy, with Return selected when Performance Options is read-only."
+  ]
+}
