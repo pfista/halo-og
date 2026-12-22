@@ -17,6 +17,8 @@ import tempfile
 import tomllib
 import unittest
 
+from tools import ogmap
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "port/linux/src/community_maps_download.c"
 MAX_MAP = 512 * 1024 * 1024
@@ -97,6 +99,12 @@ int desktop_test_fsync(int file) {
 int update_download_limited(const char *url, const char *target, unsigned long long cap,
     update_progress_proc progress, void *context, char *error, int error_size) {
     char source[2048], name[128], raced[2048]; int catalog = strstr(url, "/catalogs/testing/current.json") != NULL;
+    if (strstr(url, "/catalogs/testing/ogmaps.json")) {
+        if (cap != 1048576) abort();
+        snprintf(source, sizeof(source), "%s/ogmaps.json", fixtures);
+        if (copy(source, target, cap, NULL, NULL, 0)) return 1;
+        snprintf(error, error_size, "HTTP 404"); return 0;
+    }
     calls++;
     if (strncmp(url, "https://dl.oghalo.com/", strlen("https://dl.oghalo.com/")) || !cap) abort();
     if (catalog) {
@@ -215,6 +223,82 @@ class DesktopMapDownloadTests(unittest.TestCase):
         self.assertEqual((self.data / "maps/authored.map").read_bytes(), self.map)
         self.assertEqual((self.data / "maps/authored map.map").read_bytes(), named)
         self.assertIn("Restart Halo OG", result.stderr)
+
+    def ogmap(self, name, title, reader=2, **changes):
+        """An .ogmap to download, and its catalog entry."""
+        data = cache(name)
+        info = ogmap.join_parts([ogmap.text_part({"id": name, "title": title})])
+        data += info + ogmap.footer_for(info, len(data))
+        sha = hashlib.sha256(data).hexdigest()
+        (self.fixtures / (name + ".ogmap")).write_bytes(data)
+        return data, {"id": name, "title": title, "pack": "Some Pack", "sha256": sha, "file_bytes": len(data),
+                      "info_sha256": data[-48:-16].hex(), "reader": reader, "replaces": [],
+                      "object_key": f"maps/sha256/{sha}/{name}.ogmap", **changes}
+
+    def serve(self, *entries, **changes):
+        (self.fixtures / "ogmaps.json").write_text(json.dumps(
+            {"schema_version": 1, "profile": "stock-xbox-ntsc", "maps": entries, **changes}))
+
+    def test_ogmaps_come_from_their_own_catalog_which_may_grow(self):
+        data, item = self.ogmap("abyss_new", "Abyss", later_field={"a": [1, "two\\\"", None, -1.5]})
+        _, future = self.ogmap("future_new", "Future", reader=ogmap.SCHEMA + 1)
+        self.serve(item, future, news=[{"later": True}])
+        result = self.run_fixture()
+        self.assertIn("maps=2", result.stdout)
+        self.assertEqual((self.data / "maps/abyss_new.ogmap").read_bytes(), data)
+        self.assertEqual((self.data / "maps/authored.map").read_bytes(), self.map)
+        self.assertFalse((self.data / "maps/future_new.ogmap").exists())
+        result = self.run_fixture()
+        self.assertIn("maps=0", result.stdout)
+        self.assertIn("2 verified", result.stderr)
+
+    def test_each_catalog_works_without_the_other(self):
+        data, item = self.ogmap("abyss_new", "Abyss")
+        self.serve(item)
+        self.assertIn("maps=1", self.run_fixture(raw=b"{}").stdout)
+        self.assertEqual((self.data / "maps/abyss_new.ogmap").read_bytes(), data)
+        (self.fixtures / "ogmaps.json").write_bytes(b"{")
+        self.assertIn("maps=1", self.run_fixture().stdout)
+        self.assertEqual((self.data / "maps/authored.map").read_bytes(), self.map)
+
+    def test_a_new_edition_replaces_only_an_earlier_one(self):
+        target = self.data / "maps/abyss_new.ogmap"
+        old, before = self.ogmap("abyss_new", "First")
+        self.serve(before)
+        self.run_fixture()
+        self.assertEqual(target.read_bytes(), old)
+        new, after = self.ogmap("abyss_new", "Second")
+        self.serve(after)
+        self.assertIn("preserved, no download", self.run_fixture().stderr)
+        self.assertEqual(target.read_bytes(), old)
+        self.serve({**after, "replaces": [before["info_sha256"]]})
+        (self.fixtures / "abyss_new.ogmap").write_bytes(new[:-1] + b"x")
+        self.assertIn("failed exact", self.run_fixture().stderr)
+        self.assertEqual(target.read_bytes(), old)
+        (self.fixtures / "abyss_new.ogmap").write_bytes(new)
+        self.assertIn("updating abyss_new", self.run_fixture().stderr)
+        self.assertEqual(target.read_bytes(), new)
+
+    def test_of_a_map_in_both_catalogs_only_the_ogmap_comes(self):
+        data, item = self.ogmap("authored", "Authored")
+        self.serve(item)
+        self.assertIn("maps=1", self.run_fixture().stdout)
+        self.assertEqual((self.data / "maps/authored.ogmap").read_bytes(), data)
+        self.assertFalse((self.data / "maps/authored.map").exists())
+
+    def test_unsafe_ogmap_catalogs_and_files_are_refused(self):
+        data, item = self.ogmap("abyss_new", "Abyss")
+        for changes in ({"id": "../abyss"}, {"id": "ui"}, {"sha256": "bad"}, {"info_sha256": "0" * 63}, {"file_bytes": MAX_MAP + 1},
+                        {"file_bytes": "2048"}, {"reader": 1}, {"object_key": item["object_key"] + "x"}, {"replaces": ["bad"]}, {"replaces": 1}):
+            with self.subTest(changes=changes):
+                self.serve({**item, **changes})
+                self.assertIn("catalog rejected", self.run_fixture().stderr)
+        self.serve(item, item)
+        self.assertIn("catalog rejected", self.run_fixture().stderr)
+        # Its bytes are the catalog's, but its footer names another edition.
+        self.serve({**item, "info_sha256": "0" * 64})
+        self.assertIn("abyss_new failed exact", self.run_fixture().stderr)
+        self.assertFalse((self.data / "maps/abyss_new.ogmap").exists())
 
     def test_existing_bytes_case_alias_and_exact_replay_never_download(self):
         target = self.data / "maps/AUTHORED.MAP"

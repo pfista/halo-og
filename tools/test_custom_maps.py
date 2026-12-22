@@ -387,6 +387,35 @@ class NativeMapTests(unittest.TestCase):
             self.assertTrue(self.lib.native_map_get_path(b"bloodgulch", path, len(path)))
             self.assertEqual(path.value, str(base / "bloodgulch.map").encode())
 
+    def test_a_downloaded_ogmap_shows_its_title_and_gives_way_to_the_players_own_map(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base, overlay = Path(temporary) / "user", Path(temporary) / "downloads"
+            base.mkdir(); overlay.mkdir()
+            self.lib.set_directory(str(base).encode())
+            self.lib.set_overlay(str(overlay).encode())
+            self.lib.set_map_sets(0, 0)
+            self.lib.set_digsite(1)
+            self.lib.set_download_status(1)
+            path = ctypes.create_string_buffer(256)
+            (overlay / "digsite_abyss.ogmap").write_bytes(packed("digsite_abyss", "Abyss", "Digsite MP", 2))
+            self.assertEqual(self.map_list(), [b"digsite_abyss"])
+            self.assertEqual(self.lib.native_map_title(b"digsite_abyss"), b"Abyss")
+            self.assertTrue(self.lib.native_map_get_path(b"levels\\test\\Digsite_Abyss", path, len(path)))
+            self.assertEqual(path.value, b"m:\\digsite_abyss.ogmap")
+            self.assertEqual(self.lib.native_map_download_pending(b"digsite_abyss"), 0)
+            # Not before the host has checked it.
+            self.lib.set_download_status(2)
+            self.assertEqual(self.map_list(), [name.encode() for name in STOCK])
+            self.assertIsNone(self.lib.native_map_title(b"digsite_abyss"))
+            self.assertEqual(self.lib.native_map_download_pending(b"digsite_abyss"), 2)
+            self.lib.set_download_status(1)
+            (base / "digsite_abyss.map").write_bytes(header("digsite_abyss"))
+            self.lib.set_map_sets(0, 1)
+            self.assertEqual(self.map_list(), [b"digsite_abyss"])
+            self.assertIsNone(self.lib.native_map_title(b"digsite_abyss"))
+            self.assertTrue(self.lib.native_map_get_path(b"digsite_abyss", path, len(path)))
+            self.assertEqual(path.value, str(base / "digsite_abyss.map").encode())
+
     def test_schema_changes_keep_old_and_new_files_apart(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

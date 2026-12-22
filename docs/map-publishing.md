@@ -45,6 +45,30 @@ A failed public read can leave a published catalog; inspect its state before
 retrying. This publisher does not delete objects or automatically roll back.
 Run `python3 tools/publish_map_catalog.py --help` for the current CLI contract.
 
+## .ogmap files
+
+`.ogmap` files have a catalog of their own,
+[testing/ogmaps.json](https://dl.oghalo.com/catalogs/testing/ogmaps.json),
+because released games refuse the first one if anything in it is new to them.
+[`ogmap-publisher.json`](../tools/ogmap-publisher.json) has its destination and
+its reviewed maps, now the 75 of the Digsite MP pack. The same publisher takes
+both:
+
+```sh
+curl -o live.json https://dl.oghalo.com/catalogs/testing/ogmaps.json
+python3 tools/ogmap.py catalog FOLDER_OF_OGMAPS --previous live.json --output NEW_FOLDER
+python3 tools/publish_map_catalog.py --prepared NEW_FOLDER --config tools/ogmap-publisher.json
+```
+
+Give the live catalog as `--previous`. It makes a changed map an update for
+players who have the earlier edition; without it they keep what they have. The
+new catalog replaces the old one, so pass every map that should stay in it. For
+the upload, add `--publish`, `--credential-file` and, after the first time,
+`--expect-catalog-sha256` as above.
+
+To try a catalog before it is public, run `tools/macos_multiplayer_smoke.py`
+with `--download-client --prepared-catalog NEW_FOLDER`.
+
 ## Distribution scope
 
 The publisher allowlist covers 45 complete converted community maps.

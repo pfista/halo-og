@@ -22,8 +22,8 @@ Already have extracted Xbox maps? Choose **Choose Maps Folder**. **Copy and
 Manage** keeps a separate copy in Halo OG's data folder; **Use This Folder**
 keeps your external folder selected. Your original files stay in place.
 
-All 40 community maps download in the background once compatible original data
-is available, about **863 MiB** total. You can play stock maps while they download.
+All 120 community maps download in the background once compatible original data
+is available, about **4.5 GB** total. You can play stock maps while they download.
 Check progress in **Halo OG → Settings…**, or use **Check Maps / Retry**.
 Reopen map selection after downloads finish; restart if the new maps are absent.
 If you previously turned downloads off, enable **Download approved community

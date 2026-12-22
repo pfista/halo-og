@@ -100,17 +100,68 @@ int native_map_header_valid(unsigned char const *header, char const *filename)
 static struct { char map[HALO_CUSTOM_MAP_NAME_SIZE]; struct ogmap info; } details[HALO_CUSTOM_MAP_LIMIT];
 static int detail_count;
 
-void *native_map_open_ogmap(char const *map)
+#ifdef HALO_MACOS
+static int map_can_download(char const *map)
+{
+    unsigned int i;
+    unsigned int length = (unsigned int)strlen(map);
+    if (!native_map_is_custom(map) || !length || length >= HALO_CUSTOM_MAP_NAME_SIZE) return FALSE;
+    for (i = 0; i < NUMBEROF(retail_names); i++)
+        if (!_stricmp(map, retail_names[i])) return FALSE;
+    for (i = 0; i < length; i++) {
+        unsigned char c = (unsigned char)map[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ' ')) return FALSE;
+    }
+    return TRUE;
+}
+
+/* The host's folder of downloaded maps, by the lowercase name it gives them. */
+static HANDLE open_managed(char const *map, char const *extension, char *path, unsigned int capacity)
+{
+    int i, length = snprintf(path, capacity, "m:\\%s.%s", map, extension);
+    if (length < 0 || (unsigned int)length >= capacity) return INVALID_HANDLE_VALUE;
+    for (i = 0; i < length; i++)
+        if (path[i] >= 'A' && path[i] <= 'Z') path[i] += 'a' - 'A';
+    return CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+}
+#endif
+
+/* The .ogmap the game plays for a map, and where it is. A file the player put
+   in the maps folder goes before a downloaded one. */
+static HANDLE open_ogmap(char const *map, char *path, unsigned int capacity)
 {
     char const *name = native_map_basename(map);
-    char path[256];
-    HANDLE file = INVALID_HANDLE_VALUE;
+    HANDLE file;
     int length;
-    if (!native_map_is_community(name)) return file;
-    length = snprintf(path, sizeof(path), "%s%s.ogmap", cache_files_map_directory(), name);
-    if (length > 0 && (unsigned int)length < sizeof(path))
-        file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (!native_map_is_community(name)) return INVALID_HANDLE_VALUE;
+    length = snprintf(path, capacity, "%s%s.ogmap", cache_files_map_directory(), name);
+    if (length < 0 || (unsigned int)length >= capacity) return INVALID_HANDLE_VALUE;
+    file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+#ifdef HALO_MACOS
+    if (file == INVALID_HANDLE_VALUE && map_can_download(name)) {
+        char directory[1024];
+        HANDLE own;
+        snprintf(path, capacity, "%s%s.map", cache_files_map_directory(), name);
+        own = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (own != INVALID_HANDLE_VALUE) CloseHandle(own);
+        else if (halo_map_download_directory(directory, sizeof(directory))) {
+            file = open_managed(name, "ogmap", path, capacity);
+            /* The host has checked its bytes. */
+            if (file != INVALID_HANDLE_VALUE && halo_map_download_request(name) != 1) {
+                CloseHandle(file);
+                file = INVALID_HANDLE_VALUE;
+            }
+        }
+    }
+#endif
     return file;
+}
+
+void *native_map_open_ogmap(char const *map)
+{
+    char path[256];
+    return open_ogmap(map, path, sizeof(path));
 }
 
 static struct ogmap const *map_details(char const *map)
@@ -156,23 +207,6 @@ static int map_compare(void const *a, void const *b)
     return order ? order : _stricmp(left, right);
 }
 
-#ifdef HALO_MACOS
-static int map_can_download(char const *map)
-{
-    unsigned int i;
-    unsigned int length = (unsigned int)strlen(map);
-    if (!native_map_is_custom(map) || !length || length >= HALO_CUSTOM_MAP_NAME_SIZE) return FALSE;
-    for (i = 0; i < NUMBEROF(retail_names); i++)
-        if (!_stricmp(map, retail_names[i])) return FALSE;
-    for (i = 0; i < length; i++) {
-        unsigned char c = (unsigned char)map[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ' ')) return FALSE;
-    }
-    return TRUE;
-}
-#endif
-
 int native_map_get_path(char const *map, char *path, unsigned int capacity)
 {
     char const *name = native_map_basename(map);
@@ -192,10 +226,13 @@ int native_map_get_path(char const *map, char *path, unsigned int capacity)
 int native_map_get_original_path(char const *map, char *path, unsigned int capacity)
 {
     char const *name = native_map_basename(map);
-    HANDLE packed = native_map_open_ogmap(name);
-    int length = snprintf(path, capacity, "%s%s.%s", cache_files_map_directory(), name,
-        packed == INVALID_HANDLE_VALUE ? "map" : "ogmap");
-    if (packed != INVALID_HANDLE_VALUE) CloseHandle(packed);
+    HANDLE packed = open_ogmap(name, path, capacity);
+    int length;
+    if (packed != INVALID_HANDLE_VALUE) {
+        CloseHandle(packed);
+        return TRUE;
+    }
+    length = snprintf(path, capacity, "%s%s.map", cache_files_map_directory(), name);
     if (length < 0 || (unsigned int)length >= capacity) return FALSE;
 #ifdef HALO_MACOS
     HANDLE file = CreateFileA(path, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
@@ -204,21 +241,15 @@ int native_map_get_original_path(char const *map, char *path, unsigned int capac
         return TRUE;
     }
     if (map_can_download(name)) {
-        char directory[1024], overlay[256], canonical[HALO_CUSTOM_MAP_NAME_SIZE];
-        unsigned int i;
-        for (i = 0; name[i]; i++)
-            canonical[i] = name[i] >= 'A' && name[i] <= 'Z' ? name[i] + ('a' - 'A') : name[i];
-        canonical[i] = 0;
+        char directory[1024], overlay[256];
         if (halo_map_download_directory(directory, sizeof(directory)) &&
-            halo_map_download_request(canonical) == 1) {
-            length = snprintf(overlay, sizeof(overlay), "m:\\%s.map", canonical);
-            if (length > 0 && (unsigned int)length < sizeof(overlay) &&
-                (unsigned int)length < capacity) {
-                file = CreateFileA(overlay, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
-                if (file != INVALID_HANDLE_VALUE) {
-                    CloseHandle(file);
-                    memcpy(path, overlay, (unsigned int)length + 1);
-                }
+            halo_map_download_request(name) == 1) {
+            /* It may have become ready since the look for an .ogmap above. */
+            file = open_managed(name, "ogmap", overlay, sizeof(overlay));
+            if (file == INVALID_HANDLE_VALUE) file = open_managed(name, "map", overlay, sizeof(overlay));
+            if (file != INVALID_HANDLE_VALUE) {
+                CloseHandle(file);
+                if (strlen(overlay) < capacity) strcpy(path, overlay);
             }
         }
     }
@@ -410,8 +441,10 @@ char **native_multiplayer_map_list(char **stock, short stock_count, int forge, s
 #ifdef HALO_MACOS
         {
             char directory[1024];
-            if (halo_map_download_directory(directory, sizeof(directory)))
+            if (halo_map_download_directory(directory, sizeof(directory))) {
+                discover_maps("m:\\", "ogmap", TRUE, community, digsite, forge);
                 discover_maps("m:\\", "map", TRUE, community, digsite, forge);
+            }
         }
 #endif
     }

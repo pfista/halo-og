@@ -6,6 +6,7 @@
     python3 tools/ogmap.py show FILE.ogmap ...
     python3 tools/ogmap.py unpack FILE.ogmap --output FILE.map
     python3 tools/ogmap.py migrate FILE.ogmap|FOLDER ...
+    python3 tools/ogmap.py catalog FILE.ogmap|FOLDER ... --output NEW_FOLDER [--previous LIVE_CATALOG.json]
 
 The file is the converted Xbox v5 map unchanged, the information about it, and
 a 48-byte footer. Everything is little-endian.
@@ -26,20 +27,27 @@ or migrating it to a later schema, leaves saved layouts and joins working.
 To change the schema: add a part, a line of TEXT or a new version of a part,
 raise SCHEMA here and OGMAP_SCHEMA in halo_ogmap.h, and add a step to
 MIGRATIONS. Raise OLDEST_READER only when older games cannot play the result.
+
+`catalog` makes what tools/publish_map_catalog.py uploads. Installed games get a
+new edition of a map when its entry's "replaces" names the edition they have:
+give the live catalog as --previous and it does. Games skip entry fields they
+do not know, so new ones are fine; those there now must keep their meaning.
 """
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
 import zlib
 
 if __package__:
-    from .map_catalog import validate_map
+    from .map_catalog import MAX_CATALOG_BYTES, MAX_MAPS, publish_directory, validate_map
 else:
-    from map_catalog import validate_map
+    from map_catalog import MAX_CATALOG_BYTES, MAX_MAPS, publish_directory, validate_map
 
 SCHEMA = OLDEST_READER = 2
 INFO_LIMIT = 1 << 20
@@ -97,7 +105,7 @@ def read(path):
         info = stream.read(info_size)
     if hashlib.sha256(info).digest() != digest:
         raise Damaged(f"{path} is damaged")
-    return {"map_size": map_size, "schema": schema, "reader": reader, "parts": split_parts(info)}
+    return {"map_size": map_size, "schema": schema, "reader": reader, "info_sha256": digest.hex(), "parts": split_parts(info)}
 
 
 def map_bytes(path):
@@ -222,6 +230,59 @@ def migrate(path):
     return True
 
 
+def catalog_entry(path, replaces=()):
+    """What the download catalog tells of one file."""
+    header, found = validate_map(path, ".ogmap"), read(path)
+    text = text_of(found["parts"])
+    if text.get("map_sha256") != map_digest(path, found["map_size"]):
+        raise Damaged(f"The map in {path} is damaged")
+    name = header["name"]
+    if name != name.lower() or text.get("id") != name:
+        raise ValueError(f"{path} needs a lowercase name to be downloaded")
+    return {"id": name, "title": text.get("title", ""), "pack": text.get("pack", ""), "sha256": header["sha256"],
+            "file_bytes": header["file_bytes"], "map_sha256": text["map_sha256"], "info_sha256": found["info_sha256"],
+            "reader": found["reader"], "object_key": f"maps/sha256/{header['sha256']}/{name}.ogmap",
+            "replaces": list(replaces)}
+
+
+def prepare_catalog(files, output, previous=None):
+    """A new folder with catalog.json and the files under the names they are served by."""
+    if output.exists():
+        raise ValueError(f"{output} exists")
+    live = {entry["id"]: entry for entry in previous["maps"]} if previous else {}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix=f".{output.name}-", dir=output.parent))
+    try:
+        entries = {}
+        for path in files:
+            entry = catalog_entry(path)
+            if entry["id"] in entries:
+                raise ValueError(f"{entry['id']} is there twice")
+            if old := live.get(entry["id"]):
+                editions = [old["info_sha256"], *old["replaces"]]
+                entry["replaces"] = [edition for edition in editions if edition != entry["info_sha256"]]
+            entries[entry["id"]] = entry
+            target = staged / entry["object_key"]
+            target.parent.mkdir(parents=True)
+            try:
+                os.link(path, target)  # gigabytes; write() never changes a file in place
+            except OSError:
+                shutil.copyfile(path, target)
+        data = (json.dumps({"schema_version": 1, "profile": "stock-xbox-ntsc",
+                            "maps": [entries[name] for name in sorted(entries)]}, indent=1) + "\n").encode("ascii")
+        if not 1 <= len(entries) <= MAX_MAPS or len(data) > MAX_CATALOG_BYTES:
+            raise ValueError(f"The game takes 1 to {MAX_MAPS} maps in a catalog of up to 1 MiB")
+        (staged / "catalog.json").write_bytes(data)
+        publish_directory(staged, output)
+        return entries, sorted(live.keys() - entries.keys())
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+
+
+def ogmaps_in(paths):
+    return [file for path in paths for file in (sorted(path.glob("*.ogmap")) if path.is_dir() else [path])]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -244,6 +305,10 @@ def main():
     back.add_argument("--output", type=Path, required=True)
     newer = commands.add_parser("migrate", help="Bring files to the newest schema, in place")
     newer.add_argument("paths", type=Path, nargs="+")
+    listed = commands.add_parser("catalog", help="Prepare files for tools/publish_map_catalog.py")
+    listed.add_argument("paths", type=Path, nargs="+")
+    listed.add_argument("--output", type=Path, required=True, help="A new folder")
+    listed.add_argument("--previous", type=Path, help="The catalog games have now, so they update to new editions")
     args = parser.parse_args()
     try:
         if args.command == "pack":
@@ -264,8 +329,13 @@ def main():
                 raise ValueError(f"{args.output} exists")
             with args.file.open("rb") as stream, args.output.open("xb") as out:
                 out.write(stream.read(found["map_size"]))
+        elif args.command == "catalog":
+            previous = json.loads(args.previous.read_text()) if args.previous else None
+            entries, dropped = prepare_catalog(ogmaps_in(args.paths), args.output, previous)
+            print(f"{len(entries)} maps, {sum(entry['file_bytes'] for entry in entries.values()):,} bytes, in {args.output}")
+            print("Nothing is uploaded." + (f" No longer in the catalog: {', '.join(dropped)}" if dropped else ""))
         else:
-            files = [file for path in args.paths for file in (sorted(path.glob("*.ogmap")) if path.is_dir() else [path])]
+            files = ogmaps_in(args.paths)
             changed = sum(migrate(file) for file in files)
             print(f"{changed} of {len(files)} files brought to schema {SCHEMA}")
     except (OSError, ValueError) as error:

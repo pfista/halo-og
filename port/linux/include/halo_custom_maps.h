@@ -30,8 +30,8 @@ char const *native_map_basename(char const *map);
 char const *native_map_title(char const *map);
 char const *native_map_pack(char const *map);
 #define HALO_DIGSITE_PACK "Digsite MP"
-/* The map's own .ogmap in the maps folder, to read and close, or
-   INVALID_HANDLE_VALUE. Never asks for a download. */
+/* The map's own .ogmap, to read and close, or INVALID_HANDLE_VALUE. Never asks
+   for a download of a map that is not there. */
 void *native_map_open_ogmap(char const *map);
 int native_map_header_valid(unsigned char const *header, char const *filename);
 /* User-supplied files take precedence over the read-only managed-map overlay. */

@@ -1,4 +1,6 @@
 """The .ogmap files tools/ogmap.py writes, from synthetic maps."""
+import hashlib
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -106,6 +108,44 @@ class OgmapTests(unittest.TestCase):
         ogmap.write(output, self.source, found["map_size"], found["parts"], schema=9, reader=9)
         with self.assertRaisesRegex(ValueError, "newer version of Halo OG"):
             ogmap.read(output)
+
+    def test_a_catalog_tells_games_which_editions_a_file_replaces(self):
+        first = self.pack()
+        made, dropped = ogmap.prepare_catalog([first], self.folder / "one")
+        entry = made["atlas"]
+        self.assertEqual((self.folder / "one" / entry["object_key"]).read_bytes(), first.read_bytes())
+        self.assertEqual(json.loads((self.folder / "one/catalog.json").read_text())["maps"], [entry])
+        self.assertEqual((entry["title"], entry["pack"], entry["reader"], entry["replaces"], dropped),
+                         ("Atlas", "Digsite MP", ogmap.OLDEST_READER, [], []))
+        self.assertEqual(entry["info_sha256"], first.read_bytes()[-48:-16].hex())
+        self.assertEqual(entry["map_sha256"], hashlib.sha256(self.source.read_bytes()).hexdigest())
+        with self.assertRaisesRegex(ValueError, "exists"):
+            ogmap.prepare_catalog([first], self.folder / "one")
+
+        live = {"maps": [entry, {**entry, "id": "gone"}]}
+        same, dropped = ogmap.prepare_catalog([first], self.folder / "same", live)
+        self.assertEqual((same["atlas"], dropped), (entry, ["gone"]))
+        second = self.pack(author="Somebody")
+        made, _ = ogmap.prepare_catalog([second], self.folder / "two", live)
+        self.assertEqual(made["atlas"]["replaces"], [entry["info_sha256"]])
+        self.assertEqual(made["atlas"]["map_sha256"], entry["map_sha256"])
+        third = self.pack(author="Another")
+        made, _ = ogmap.prepare_catalog([third], self.folder / "three", {"maps": [made["atlas"]]})
+        self.assertEqual(len(made["atlas"]["replaces"]), 2)
+        # The object made for the first catalog did not change with the file.
+        self.assertEqual(hashlib.sha256((self.folder / "one" / entry["object_key"]).read_bytes()).hexdigest(), entry["sha256"])
+
+    def test_a_catalog_refuses_damaged_and_repeated_maps(self):
+        path = self.pack()
+        with self.assertRaisesRegex(ValueError, "twice"):
+            ogmap.prepare_catalog([path, path], self.folder / "out")
+        data = bytearray(path.read_bytes())
+        data[2500] ^= 1
+        path.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            ogmap.prepare_catalog([path], self.folder / "out")
+        self.assertFalse((self.folder / "out").exists())
+        self.assertFalse(list(self.folder.glob(".out-*")))
 
 
 if __name__ == "__main__":

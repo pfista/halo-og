@@ -505,6 +505,8 @@ int update_download_limited(const char *url, const char *target, unsigned long l
     (void)progress; (void)ctx; (void)err; (void)err_sz;
     char source[2048];
     int catalog = strstr(url, "/catalogs/testing/current.json") != NULL;
+    /* There is no .ogmap catalog here. */
+    if (strstr(url, "/catalogs/testing/ogmaps.json")) return 0;
     calls++;
     if (catalog) snprintf(source, sizeof(source), "%s/catalog.json", fixtures);
     else { map_calls++; snprintf(source, sizeof(source), "%s/%s", fixtures, strrchr(url, '/') + 1); }

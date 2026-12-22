@@ -6,6 +6,7 @@
 #include <assert.h>
 #include "../../linux/include/halo_expanded_cache.h"
 #include "../../linux/include/halo_port_capacity.h"
+#include "../../linux/include/halo_ogmap.h"
 
 static NSMutableDictionary<NSString *, NSData *> *responses;
 static unsigned requests;
@@ -344,6 +345,136 @@ static void testArsenals(NSURL *root, NSURL *game, NSDictionary *config) {
     puts("Fiesta HTTPS fixtures: strict catalog/pin/identity/bounds, demand-only exact-SHA pairs, disabled offline reuse, partial completion, link/conflict preservation, cancellation and retry passed");
 }
 
+/* A synthetic map with the information after it that tools/ogmap.py writes. */
+static NSData *fixtureOgmap(NSString *name, NSString *title, unsigned char reader) {
+    NSMutableData *file = [fixtureMap(name, @"01.10.12.2276") mutableCopy];
+    NSData *text = [[NSString stringWithFormat:@"id=%@\ntitle=%@\n", name, title] dataUsingEncoding:NSASCIIStringEncoding];
+    uint32_t mapSize = (uint32_t)file.length, partSize = (uint32_t)text.length, infoSize = 12 + partSize;
+    unsigned char digest[32], tail[4] = {OGMAP_SCHEMA, reader, 0, 0}, version[4] = {1, 0, 0, 0};
+    NSMutableData *info = [NSMutableData dataWithBytes:"TEXT" length:4];
+    [info appendBytes:version length:4]; [info appendBytes:&partSize length:4]; [info appendData:text];
+    CC_SHA256(info.bytes, (CC_LONG)info.length, digest);
+    [file appendData:info]; [file appendBytes:digest length:32];
+    [file appendBytes:&mapSize length:4]; [file appendBytes:&infoSize length:4];
+    [file appendBytes:"OGMP" length:4]; [file appendBytes:tail length:4];
+    return file;
+}
+static NSString *editionOf(NSData *ogmap) {
+    const unsigned char *footer = (const unsigned char *)ogmap.bytes + ogmap.length - OGMAP_FOOTER;
+    NSMutableString *result = [NSMutableString string];
+    for (unsigned i = 0; i < 32; i++) [result appendFormat:@"%02x", footer[i]];
+    return result;
+}
+static NSDictionary *ogmapEntry(NSString *name, NSData *file, NSArray *replaces) {
+    return @{@"id":name, @"title":@"Shown", @"pack":@"Some Pack", @"sha256":hash(file), @"file_bytes":@(file.length),
+        @"info_sha256":editionOf(file), @"reader":@2, @"replaces":replaces,
+        @"object_key":[NSString stringWithFormat:@"maps/sha256/%@/%@.ogmap", hash(file), name]};
+}
+static void serveOgmaps(NSArray *entries, NSArray<NSData *> *files) {
+    @synchronized(FixtureHTTPS.class) {
+        responses[@"/ogmaps.json"] = [NSJSONSerialization dataWithJSONObject:@{@"schema_version":@1, @"profile":@"stock-xbox-ntsc",
+            @"news":@{@"later":@[@1, @"two"]}, @"maps":entries} options:0 error:nil];
+        for (NSUInteger i = 0; i < files.count; i++) responses[[@"/" stringByAppendingString:entries[i][@"object_key"]]] = files[i];
+    }
+}
+static BOOL holds(HaloMapDownloads *downloads, NSString *file, NSData *bytes) {
+    return [[NSData dataWithContentsOfURL:[downloads.mapsDirectory URLByAppendingPathComponent:file]] isEqual:bytes];
+}
+static void testOgmaps(NSURL *root, NSURL *game, NSDictionary *mapsOnly) {
+    NSMutableDictionary *config = [mapsOnly mutableCopy];
+    config[@"ogmap_catalog_url"] = @"https://evil.test/ogmaps.json"; assert(!HaloDownloadConfigurationIsValid(config));
+    config[@"ogmap_catalog_url"] = @"https://maps.test/ogmaps.json"; assert(HaloDownloadConfigurationIsValid(config));
+    NSData *plain = fixtureMap(@"downrush", @"01.10.12.2276"), *old = fixtureOgmap(@"abyss_new", @"First", 2);
+    NSData *fresh = fixtureOgmap(@"abyss_new", @"Second", 2), *both = fixtureOgmap(@"downrush", @"Downrush", 2);
+    NSDictionary *plainEntry = entry(@"downrush", plain), *oldEntry = ogmapEntry(@"abyss_new", old, @[]);
+    @synchronized(FixtureHTTPS.class) {
+        responses[@"/catalog.json"] = catalog(@[plainEntry]);
+        responses[[@"/" stringByAppendingString:plainEntry[@"object_key"]]] = plain;
+        [responses removeObjectForKey:@"/ogmaps.json"];
+    }
+
+    /* Unknown fields are fine, a map for a later version is left out, and
+       anything unsafe refuses the catalog. */
+    NSError *error = nil;
+    NSData *(^one)(NSDictionary *) = ^(NSDictionary *changes) {
+        NSMutableDictionary *item = [oldEntry mutableCopy]; [item addEntriesFromDictionary:changes];
+        return [NSJSONSerialization dataWithJSONObject:@{@"schema_version":@1, @"profile":@"stock-xbox-ntsc", @"maps":@[item]} options:0 error:nil];
+    };
+    assert(HaloValidateOgmapCatalog(one(@{@"later_field":@[@{@"a":@1}]}), config, &error).count == 1);
+    NSDictionary *left = HaloValidateOgmapCatalog(one(@{@"reader":@(OGMAP_SCHEMA + 1), @"file_bytes":@"another shape"}), config, &error);
+    assert(left && !left.count);
+    for (NSDictionary *changes in @[@{@"id":@"../abyss"}, @{@"id":@"ui"}, @{@"id":@"Abyss_New"}, @{@"sha256":@"bad"}, @{@"info_sha256":@"bad"},
+        @{@"object_key":@"maps/abyss_new.ogmap"}, @{@"file_bytes":@((uint64_t)HALO_PORT_MULTIPLAYER_CACHE_SIZE + 1)}, @{@"reader":@"2"}, @{@"replaces":@[@"bad"]}])
+        assert(!HaloValidateOgmapCatalog(one(changes), config, &error));
+
+    /* The first catalog's maps do not wait for a second one that is missing. */
+    NSURL *support = folder(root, @"ogmaps");
+    HaloMapDownloads *first = manager(support, game, config);
+    [first startEnabled:YES];
+    waitFor(^BOOL{ return [first requestMap:@"downrush"] == HALO_MAP_DOWNLOAD_READY; });
+    assert(![first.statusText containsString:@"unavailable"]);
+    assert([first requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_UNAVAILABLE);
+    serveOgmaps(@[oldEntry], @[old]);
+    [first checkForMaps];
+    waitFor(^BOOL{ return [first requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_READY; });
+    assert(holds(first, @"abyss_new.ogmap", old) && holds(first, @"downrush.map", plain));
+    [first setDownloadsEnabled:NO];
+
+    /* The next edition: the old one plays until the new one takes its place.
+       A map in both catalogs comes as its .ogmap. */
+    serveOgmaps(@[ogmapEntry(@"abyss_new", fresh, @[oldEntry[@"info_sha256"]]), ogmapEntry(@"downrush", both, @[])], @[fresh, both]);
+    HaloMapDownloads *second = manager(support, game, config);
+    [second startEnabled:YES];
+    waitFor(^BOOL{ int state = [second requestMap:@"abyss_new"];
+        assert(state == HALO_MAP_DOWNLOAD_READY || state == HALO_MAP_DOWNLOAD_PENDING);
+        return holds(second, @"abyss_new.ogmap", fresh) && holds(second, @"downrush.ogmap", both); });
+    waitFor(^BOOL{ return [second requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_READY && [second requestMap:@"downrush"] == HALO_MAP_DOWNLOAD_READY; });
+    assert(holds(second, @"downrush.map", plain));
+    [second setDownloadsEnabled:NO];
+    unsigned before = requests;
+    HaloMapDownloads *offline = manager(support, game, config);
+    [offline startEnabled:NO];
+    waitFor(^BOOL{ return [offline requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_READY; });
+    assert(requests == before);
+
+    /* An update that arrives damaged leaves the earlier edition, playable. */
+    NSDictionary *damaged = ogmapEntry(@"abyss_new", old, @[editionOf(fresh)]);
+    NSMutableData *wrong = [old mutableCopy]; ((unsigned char *)wrong.mutableBytes)[2500] ^= 1;
+    serveOgmaps(@[damaged], @[wrong]);
+    HaloMapDownloads *third = manager(support, game, config);
+    [third startEnabled:YES];
+    waitFor(^BOOL{ return [third.statusText containsString:@"abyss_new"] && [third.statusText containsString:@"failed its size"]; });
+    assert([third requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_READY && holds(third, @"abyss_new.ogmap", fresh));
+    [third setDownloadsEnabled:NO];
+
+    /* A player's file under the name stays, and so does a file that is no
+       edition the catalog knows. */
+    HaloMapDownloads *own = manager(folder(root, @"ogmaps-own"), game, config);
+    folder(folder(root, @"ogmaps-own/Community Maps"), @"maps");
+    NSData *theirs = fixtureOgmap(@"abyss_new", @"Theirs", 2);
+    assert([theirs writeToURL:[own.mapsDirectory URLByAppendingPathComponent:@"abyss_new.ogmap"] atomically:YES]);
+    serveOgmaps(@[ogmapEntry(@"abyss_new", fresh, @[oldEntry[@"info_sha256"]])], @[fresh]);
+    [own startEnabled:YES];
+    waitFor(^BOOL{ return [own requestMap:@"abyss_new"] == HALO_MAP_DOWNLOAD_FAILED; });
+    assert(holds(own, @"abyss_new.ogmap", theirs));
+    [own setDownloadsEnabled:NO];
+
+    /* Already in the game's own maps folder: nothing to download. */
+    NSURL *full = folder(root, @"ogmaps-game"), *fullMaps = folder(full, @"maps");
+    assert([fixtureMap(@"ui", @"01.10.12.2276") writeToURL:[fullMaps URLByAppendingPathComponent:@"ui.map"] atomically:YES]);
+    assert([fresh writeToURL:[fullMaps URLByAppendingPathComponent:@"abyss_new.ogmap"] atomically:YES]);
+    HaloMapDownloads *installed = manager(folder(root, @"ogmaps-installed"), full, config);
+    NSUInteger from = requestPaths.count;
+    [installed startEnabled:YES];
+    waitFor(^BOOL{ return [installed requestMap:@"downrush"] == HALO_MAP_DOWNLOAD_READY && [installed.statusText containsString:@"ready"]; });
+    [installed checkForMaps];
+    waitFor(^BOOL{ return [installed.statusText containsString:@"2 approved maps available"]; });
+    @synchronized(FixtureHTTPS.class) {
+        for (NSUInteger i = from; i < requestPaths.count; i++) assert(![requestPaths[i] hasSuffix:@"abyss_new.ogmap"]);
+    }
+    [installed setDownloadsEnabled:NO];
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         assert(argc == 3);
@@ -353,6 +484,7 @@ int main(int argc, const char **argv) {
         NSMutableDictionary *config = [unconfigured mutableCopy];
         config[@"catalog_url"] = @"https://maps.test/catalog.json";
         config[@"arsenal_catalog_url"] = @"https://maps.test/arsenals.json";
+        [config removeObjectForKey:@"ogmap_catalog_url"]; // testOgmaps has it
         config[@"objects_base_url"] = @"https://maps.test/";
         config[@"allowed_origins"] = @[@"https://maps.test"];
         assert(HaloDownloadConfigurationIsValid(config));
@@ -645,6 +777,7 @@ int main(int argc, const char **argv) {
         waitFor(^BOOL{ return [rapidRetry requestMap:@"downrush"] == HALO_MAP_DOWNLOAD_READY; });
         holdMapResponses = NO;
         testArsenals(root, game, config);
+        testOgmaps(root, game, config);
         puts("Native HTTPS fixtures: forty-map launch downloads despite prefetch=false, demand priority without duplicate transfers, disabled-network gating, async pending/ready, catalog bounds, SHA/header checks, atomic install, offline reuse, collision preservation, retry and PAL gating passed");
     }
     return 0;

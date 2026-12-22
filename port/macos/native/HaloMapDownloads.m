@@ -1,6 +1,7 @@
 #import "HaloMapDownloads.h"
 #include "../../linux/include/halo_expanded_cache.h"
 #include "../../linux/include/halo_port_capacity.h"
+#include "../../linux/include/halo_ogmap.h"
 #include <CommonCrypto/CommonDigest.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -53,14 +54,19 @@ BOOL HaloDownloadConfigurationIsValid(NSDictionary *config) {
         !numberInRange(config[@"max_catalog_bytes"], 1048576) || !numberInRange(config[@"max_map_bytes"], HALO_PORT_MULTIPLAYER_CACHE_SIZE) ||
         !numberInRange(config[@"max_cache_bytes"], HALO_PORT_MULTIPLAYER_CACHE_SIZE) || !numberInRange(config[@"max_tag_bytes"], 23068672) ||
         !numberInRange(config[@"max_maps"], 115)) return NO;
-    id catalog = config[@"catalog_url"], base = config[@"objects_base_url"], arsenal = config[@"arsenal_catalog_url"];
+    id catalog = config[@"catalog_url"], base = config[@"objects_base_url"];
+    NSMutableArray *optional = [NSMutableArray array];
+    for (NSString *key in @[@"arsenal_catalog_url", @"ogmap_catalog_url"])
+        if (config[key] && config[key] != NSNull.null) [optional addObject:config[key]];
     if (!catalog || catalog == NSNull.null) return (!base || base == NSNull.null) &&
-        (!arsenal || arsenal == NSNull.null) && [config[@"allowed_origins"] count] == 0;
+        !optional.count && [config[@"allowed_origins"] count] == 0;
     if (![catalog isKindOfClass:NSString.class] || ![base isKindOfClass:NSString.class]) return NO;
     NSURL *catalogURL = [NSURL URLWithString:catalog], *baseURL = [NSURL URLWithString:base];
-    NSURL *arsenalURL = [arsenal isKindOfClass:NSString.class] ? [NSURL URLWithString:arsenal] : nil;
-    return allowedURL(catalogURL, config) && allowedURL(baseURL, config) && !catalogURL.query && !baseURL.query &&
-        (!arsenal || arsenal == NSNull.null || (arsenalURL && allowedURL(arsenalURL, config) && !arsenalURL.query));
+    for (id value in optional) {
+        NSURL *url = [value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil;
+        if (!url || !allowedURL(url, config) || url.query) return NO;
+    }
+    return allowedURL(catalogURL, config) && allowedURL(baseURL, config) && !catalogURL.query && !baseURL.query;
 }
 NSDictionary *HaloValidateMapCatalog(NSData *data, NSDictionary *config, NSError **error) {
     if (!HaloDownloadConfigurationIsValid(config) || data.length > [config[@"max_catalog_bytes"] unsignedLongLongValue]) {
@@ -91,8 +97,58 @@ NSDictionary *HaloValidateMapCatalog(NSData *data, NSDictionary *config, NSError
     }
     return entries;
 }
+/* The .ogmap maps have a catalog of their own, because released versions refuse
+   the other one whole if it says anything new. This one can grow: a reader
+   skips fields it does not know, and maps that need a later version. */
+NSDictionary *HaloValidateOgmapCatalog(NSData *data, NSDictionary *config, NSError **error) {
+    id catalog = HaloDownloadConfigurationIsValid(config) && data.length <= [config[@"max_catalog_bytes"] unsignedLongLongValue] ?
+        [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    BOOL valid = [catalog isKindOfClass:NSDictionary.class] && [catalog[@"schema_version"] isEqual:@1] &&
+        [catalog[@"profile"] isEqual:config[@"profile"]] && [catalog[@"maps"] isKindOfClass:NSArray.class] &&
+        [catalog[@"maps"] count] <= [config[@"max_maps"] unsignedIntegerValue];
+    NSMutableDictionary *entries = [NSMutableDictionary dictionary];
+    for (id entry in valid ? catalog[@"maps"] : @[]) {
+        NSString *name = [entry isKindOfClass:NSDictionary.class] ? entry[@"id"] : nil;
+        if (!mapNameIsValid(name) || !numberInRange(entry[@"reader"], UINT32_MAX) || [entry[@"reader"] intValue] < 2) { valid = NO; break; }
+        if ([entry[@"reader"] unsignedIntValue] > OGMAP_SCHEMA) continue;
+        id replaces = entry[@"replaces"] ?: @[];
+        valid = [name isEqual:name.lowercaseString] && !entries[name] && hashIsValid(entry[@"sha256"]) && hashIsValid(entry[@"info_sha256"]) &&
+            numberInRange(entry[@"file_bytes"], [config[@"max_map_bytes"] unsignedLongLongValue]) &&
+            [entry[@"file_bytes"] unsignedLongLongValue] >= 2048 + OGMAP_FOOTER && [replaces isKindOfClass:NSArray.class] &&
+            [entry[@"object_key"] isEqual:[NSString stringWithFormat:@"maps/sha256/%@/%@.ogmap", entry[@"sha256"], name]];
+        for (id edition in valid ? replaces : @[]) valid = valid && hashIsValid(edition);
+        if (!valid) break;
+        entries[name] = @{@"id":name, @"sha256":entry[@"sha256"], @"file_bytes":entry[@"file_bytes"], @"object_key":entry[@"object_key"],
+            @"cache_build":config[@"cache_build"], @"info_sha256":entry[@"info_sha256"], @"replaces":replaces};
+    }
+    if (!valid && error) *error = downloadError(@"The .ogmap catalog is damaged or incompatible with this build.");
+    return valid ? entries : nil;
+}
+static NSString *mapFileName(NSDictionary *entry) {
+    return [entry[@"id"] stringByAppendingPathExtension:entry[@"info_sha256"] ? @"ogmap" : @"map"];
+}
 static uint32_t little32(const unsigned char *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+/* What the footer of an .ogmap says its information is: this tells one edition
+   of a map from another. Nil for a file that is cut off or is something else. */
+static NSString *ogmapEdition(NSURL *file, unsigned long long *size) {
+    int descriptor = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    struct stat info; unsigned char footer[OGMAP_FOOTER];
+    BOOL valid = descriptor >= 0 && !fstat(descriptor, &info) && S_ISREG(info.st_mode) && info.st_size > OGMAP_FOOTER &&
+        pread(descriptor, footer, sizeof(footer), info.st_size - OGMAP_FOOTER) == (ssize_t)sizeof(footer) && !memcmp(footer + 40, "OGMP", 4) &&
+        little32(footer + 36) <= OGMAP_INFO_LIMIT &&
+        (uint64_t)little32(footer + 32) + little32(footer + 36) + OGMAP_FOOTER == (uint64_t)info.st_size;
+    if (descriptor >= 0) close(descriptor);
+    if (!valid) return nil;
+    if (size) *size = (unsigned long long)info.st_size;
+    NSMutableString *result = [NSMutableString string];
+    for (unsigned i = 0; i < 32; i++) [result appendFormat:@"%02x", footer[i]];
+    return result;
+}
+static BOOL isEarlierEdition(NSURL *file, NSDictionary *entry) {
+    NSString *edition = entry[@"info_sha256"] ? ogmapEdition(file, NULL) : nil;
+    return edition && [entry[@"replaces"] containsObject:edition];
 }
 BOOL HaloVerifyDownloadedMap(NSURL *file, NSDictionary *entry, NSDictionary *config, NSError **error) {
     int descriptor = open(file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
@@ -130,12 +186,14 @@ BOOL HaloVerifyDownloadedMap(NSURL *file, NSDictionary *entry, NSDictionary *con
         valid = valid && [hash isEqual:entry[@"sha256"]];
     }
     if (descriptor >= 0) close(descriptor);
+    if (valid && entry[@"info_sha256"]) valid = [ogmapEdition(file, NULL) isEqual:entry[@"info_sha256"]];
     if (!valid && error) *error = downloadError(@"The downloaded map failed its size, SHA-256 or Xbox v5 compatibility check.");
     return valid;
 }
 
 @interface HaloMapTransfer : NSObject
 @property(nonatomic) BOOL catalog;
+@property(nonatomic) BOOL ogmaps; // of the two catalogs, the second
 @property(nonatomic) BOOL accepted;
 @property(nonatomic, strong) NSDictionary *entry;
 @property(nonatomic, strong) NSMutableData *data;
@@ -742,7 +800,9 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     dispatch_group_t _initGroup;
     NSMutableDictionary<NSNumber *, HaloMapTransfer *> *_transfers;
     NSDictionary<NSString *, NSDictionary *> *_entries;
-    NSDictionary<NSString *, NSDictionary *> *_localEntries;
+    NSDictionary<NSString *, NSDictionary *> *_localEntries, *_mapEntries, *_ogmapEntries;
+    NSMutableSet<NSString *> *_updates; // playable, with a new edition to get; only on _work
+    NSURL *_gameMaps;
     NSMutableDictionary<NSString *, NSNumber *> *_states;
     NSMutableDictionary<NSString *, NSString *> *_failures;
     NSMutableDictionary<NSString *, NSDictionary *> *_verifiedStats;
@@ -774,7 +834,8 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         _transfers = [NSMutableDictionary dictionary];
         _requests = [NSMutableOrderedSet orderedSet];
         _entries = @{};
-        _localEntries = @{};
+        _localEntries = _mapEntries = _ogmapEntries = @{};
+        _updates = [NSMutableSet set];
         NSOperationQueue *delegates = [[NSOperationQueue alloc] init];
         delegates.maxConcurrentOperationCount = 1;
 #ifdef HALO_IOS
@@ -822,6 +883,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         if ([file.lastPathComponent.lowercaseString isEqual:@"maps"]) maps = file;
     for (NSURL *file in maps ? [NSFileManager.defaultManager contentsOfDirectoryAtURL:maps includingPropertiesForKeys:nil options:0 error:nil] : @[])
         if ([file.lastPathComponent.lowercaseString isEqual:@"ui.map"]) ui = file;
+    _gameMaps = maps;
     NSFileHandle *file = [NSFileHandle fileHandleForReadingFromURL:ui error:nil];
     NSData *header = [file readDataUpToLength:2048 error:nil];
     [file closeFile];
@@ -947,17 +1009,9 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         }
         [self loadVerifiedStats];
         [self loadLocalMaps];
-        NSDictionary *cachedEntries = nil;
-        NSURL *cached = [self->_library URLByAppendingPathComponent:@"catalog.json"];
-        NSData *bytes = [NSData dataWithContentsOfURL:cached options:NSDataReadingMappedIfSafe error:nil];
-        if (bytes) {
-            NSDictionary *record = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
-            if ([record isKindOfClass:NSDictionary.class] && [record[@"catalog_url"] isEqual:self->_configuration[@"catalog_url"]]) {
-                NSData *catalog = [NSJSONSerialization dataWithJSONObject:record[@"catalog"] ?: @{} options:0 error:nil];
-                cachedEntries = HaloValidateMapCatalog(catalog, self->_configuration, nil);
-            }
-        }
-        [self acceptCatalog:cachedEntries ?: @{}];
+        self->_mapEntries = [self cachedCatalog:NO];
+        self->_ogmapEntries = [self cachedCatalog:YES];
+        [self acceptCatalogs];
         if (self.enabled && self->_configured) [self fetchCatalog];
         @synchronized(self) { self->_initializing = NO; }
         dispatch_group_leave(group);
@@ -1044,10 +1098,35 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     });
     return HALO_MAP_DOWNLOAD_PENDING;
 }
-- (void)acceptCatalog:(NSDictionary *)entries {
-    NSMutableDictionary *combined = [entries mutableCopy];
+- (id)catalogURL:(BOOL)ogmaps { return _configuration[ogmaps ? @"ogmap_catalog_url" : @"catalog_url"]; }
+- (NSURL *)cachedCatalogURL:(BOOL)ogmaps {
+    return [_library URLByAppendingPathComponent:ogmaps ? @"ogmap-catalog.json" : @"catalog.json"];
+}
+- (NSDictionary *)validateCatalog:(NSData *)data ogmaps:(BOOL)ogmaps error:(NSError **)error {
+    return ogmaps ? HaloValidateOgmapCatalog(data, _configuration, error) : HaloValidateMapCatalog(data, _configuration, error);
+}
+- (NSDictionary *)cachedCatalog:(BOOL)ogmaps {
+    NSData *bytes = [NSData dataWithContentsOfURL:[self cachedCatalogURL:ogmaps] options:NSDataReadingMappedIfSafe error:nil];
+    NSDictionary *record = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
+    if (![record isKindOfClass:NSDictionary.class] || ![record[@"catalog_url"] isEqual:[self catalogURL:ogmaps]] ||
+        ![record[@"catalog"] isKindOfClass:NSDictionary.class]) return @{};
+    NSData *catalog = [NSJSONSerialization dataWithJSONObject:record[@"catalog"] options:0 error:nil];
+    return [self validateCatalog:catalog ogmaps:ogmaps error:nil] ?: @{};
+}
+/* The same edition in the game's own maps folder, where the game looks first. */
+- (BOOL)isInGameData:(NSDictionary *)entry {
+    unsigned long long size = 0;
+    NSURL *file = [_gameMaps URLByAppendingPathComponent:mapFileName(entry)];
+    return entry[@"info_sha256"] && file && [ogmapEdition(file, &size) isEqual:entry[@"info_sha256"]] &&
+        size == [entry[@"file_bytes"] unsignedLongLongValue];
+}
+- (void)acceptCatalogs {
+    /* Of a map in more than one: rebuilt on this device, then the .ogmap. */
+    NSMutableDictionary *combined = [_mapEntries mutableCopy];
+    [combined addEntriesFromDictionary:_ogmapEntries];
     [combined addEntriesFromDictionary:_localEntries];
-    entries = combined;
+    NSDictionary *entries = combined;
+    [_updates removeAllObjects];
     BOOL statsChanged = NO;
     @synchronized(self) {
         _entries = entries;
@@ -1064,7 +1143,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     }
     for (NSString *name in entries) {
         NSDictionary *entry = entries[name];
-        NSURL *file = [_mapsDirectory URLByAppendingPathComponent:[entry[@"id"] stringByAppendingPathExtension:@"map"]];
+        NSURL *file = [_mapsDirectory URLByAppendingPathComponent:mapFileName(entry)];
         struct stat info, after;
         if (!lstat(file.fileSystemRepresentation, &info)) {
             if ([self stat:&info matchesVerified:name entry:entry]) {
@@ -1072,6 +1151,10 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
                     _states[name] = @(HALO_MAP_DOWNLOAD_READY);
                     [_failures removeObjectForKey:name];
                 }
+            } else if (isEarlierEdition(file, entry)) {
+                /* It plays until the new one is here. */
+                @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_READY); [_failures removeObjectForKey:name]; }
+                if (self.enabled) { [_updates addObject:name]; [_requests addObject:name]; }
             } else {
                 NSError *error = nil;
                 BOOL valid = HaloVerifyDownloadedMap(file, entry, _configuration, &error);
@@ -1116,7 +1199,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         }
         // Enabled launches fetch the whole approved collection. READY maps
         // and conflicts above still preserve existing bytes.
-        if (self.enabled) [self requestMap:name prioritize:NO];
+        if (self.enabled && ![self isInGameData:entry]) [self requestMap:name prioritize:NO];
     }
     if (statsChanged) [self saveVerifiedStats];
 }
@@ -1214,19 +1297,22 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     });
 }
 - (void)fetchCatalog {
-    if (_catalogPending || _cancelled || !self.enabled) return;
+    if (!_catalogPending && !_cancelled && self.enabled) [self startCatalog:NO];
+}
+- (void)startCatalog:(BOOL)ogmaps {
     NSError *error = nil;
     if (![self prepareDirectories:&error]) {
-        @synchronized(self) { _catalogFailed = YES; }
+        @synchronized(self) { _catalogFailed = YES; _catalogPending = NO; }
         [self status:error.localizedDescription]; return;
     }
     @synchronized(self) { _catalogPending = YES; }
     [self status:@"Checking approved community maps…"];
     HaloMapTransfer *transfer = [[HaloMapTransfer alloc] init];
     transfer.catalog = YES;
+    transfer.ogmaps = ogmaps;
     transfer.descriptor = -1;
     transfer.data = [NSMutableData data];
-    NSURLSessionDataTask *task = [_session dataTaskWithURL:[NSURL URLWithString:_configuration[@"catalog_url"]]];
+    NSURLSessionDataTask *task = [_session dataTaskWithURL:[NSURL URLWithString:[self catalogURL:ogmaps]]];
     transfer.task = task;
     _transfers[@(task.taskIdentifier)] = transfer;
     [task resume];
@@ -1242,12 +1328,13 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         @synchronized(self) { [_states removeObjectForKey:name]; }
         [self nextMap]; return;
     }
-    @synchronized(self) { if (_states[name].intValue == HALO_MAP_DOWNLOAD_READY) { [self nextMap]; return; } }
+    BOOL update = [_updates containsObject:name];
+    @synchronized(self) { if (!update && _states[name].intValue == HALO_MAP_DOWNLOAD_READY) { [self nextMap]; return; } }
     NSError *error = nil;
     if (![self prepareDirectories:&error]) { [self failMap:name message:error.localizedDescription]; return; }
-    NSURL *destination = [_mapsDirectory URLByAppendingPathComponent:[entry[@"id"] stringByAppendingPathExtension:@"map"]];
+    NSURL *destination = [_mapsDirectory URLByAppendingPathComponent:mapFileName(entry)];
     struct stat info;
-    if (!lstat(destination.fileSystemRepresentation, &info)) {
+    if (!update && !lstat(destination.fileSystemRepresentation, &info)) {
         if ([self stat:&info matchesVerified:name entry:entry] ||
             HaloVerifyDownloadedMap(destination, entry, _configuration, &error)) {
             @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_READY); }
@@ -1269,7 +1356,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     NSURL *url = [[NSURL URLWithString:_configuration[@"objects_base_url"]] URLByAppendingPathComponent:entry[@"object_key"]];
     if (!allowedURL(url, _configuration)) { close(transfer.descriptor); unlink(transfer.partial.fileSystemRepresentation); [self failMap:name message:@"The map URL is not an approved HTTPS origin."]; return; }
     _mapPending = YES;
-    @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_PENDING); }
+    if (!update) @synchronized(self) { _states[name] = @(HALO_MAP_DOWNLOAD_PENDING); }
     [self status:[NSString stringWithFormat:@"Downloading %@…", entry[@"id"]]];
     NSURLSessionDataTask *task = [_session dataTaskWithURL:url];
     transfer.task = task;
@@ -1280,8 +1367,11 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
     NSString *failure = [NSString stringWithFormat:@"%@: %@ Use Check Maps to retry.", name, message];
     @synchronized(self) {
         if (_localEntries[name] && _states[name].intValue == HALO_MAP_DOWNLOAD_READY) { [self nextMap]; return; }
-        _states[name] = @(HALO_MAP_DOWNLOAD_FAILED); _failures[name] = failure;
+        /* Without its new edition the earlier one still plays. */
+        if (![_updates containsObject:name]) _states[name] = @(HALO_MAP_DOWNLOAD_FAILED);
+        _failures[name] = failure;
     }
+    [_updates removeObject:name];
     [self status:failure];
     [self nextMap];
 }
@@ -1332,22 +1422,33 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
         [self->_transfers removeObjectForKey:@(task.taskIdentifier)];
         NSError *error = transfer.cancelled ? downloadError(@"Download cancelled.") : transfer.failure ?: networkError;
         if (transfer.catalog) {
-            @synchronized(self) { self->_catalogPending = NO; }
-            NSDictionary *entries = !error && transfer.accepted ? HaloValidateMapCatalog(transfer.data, self->_configuration, &error) : nil;
+            /* Still pending between the two: a map may be in the second. */
+            BOOL more = !transfer.ogmaps && !transfer.cancelled && [[self catalogURL:YES] isKindOfClass:NSString.class];
+            @synchronized(self) { self->_catalogPending = more; }
+            NSDictionary *entries = !error && transfer.accepted ? [self validateCatalog:transfer.data ogmaps:transfer.ogmaps error:&error] : nil;
             if (entries) {
                 NSDictionary *catalog = [NSJSONSerialization JSONObjectWithData:transfer.data options:0 error:nil];
-                NSData *cached = [NSJSONSerialization dataWithJSONObject:@{@"catalog_url":self->_configuration[@"catalog_url"], @"catalog":catalog} options:0 error:&error];
-                if (cached && [cached writeToURL:[self->_library URLByAppendingPathComponent:@"catalog.json"] options:NSDataWritingAtomic error:&error]) {
-                    @synchronized(self) { self->_catalogFailed = NO; [self->_failures removeObjectForKey:@"_catalog"]; }
-                    [self acceptCatalog:entries];
-                    [self status:[NSString stringWithFormat:@"%lu approved maps available. Missing maps download when needed.", (unsigned long)entries.count]];
+                NSData *cached = [NSJSONSerialization dataWithJSONObject:@{@"catalog_url":[self catalogURL:transfer.ogmaps], @"catalog":catalog} options:0 error:&error];
+                if (cached && [cached writeToURL:[self cachedCatalogURL:transfer.ogmaps] options:NSDataWritingAtomic error:&error]) {
+                    if (transfer.ogmaps) self->_ogmapEntries = entries;
+                    else {
+                        self->_mapEntries = entries;
+                        @synchronized(self) { self->_catalogFailed = NO; [self->_failures removeObjectForKey:@"_catalog"]; }
+                    }
+                    [self acceptCatalogs];
+                    [self status:[NSString stringWithFormat:@"%lu approved maps available. Missing maps download when needed.", (unsigned long)self->_entries.count]];
                 }
             }
             if (error && !transfer.cancelled) {
                 NSString *failure = [@"Map catalog unavailable: " stringByAppendingString:error.localizedDescription];
-                @synchronized(self) { self->_catalogFailed = YES; self->_failures[@"_catalog"] = failure; }
-                [self status:failure];
+                /* The maps of the first catalog do not depend on the second. */
+                if (transfer.ogmaps) NSLog(@"Community maps: .ogmap catalog: %@", error.localizedDescription);
+                else {
+                    @synchronized(self) { self->_catalogFailed = YES; self->_failures[@"_catalog"] = failure; }
+                    [self status:failure];
+                }
             }
+            if (more) [self startCatalog:YES];
         } else {
             self->_mapPending = NO;
             if (transfer.descriptor >= 0) {
@@ -1358,11 +1459,15 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
             if (!error && ![self->_entries[name][@"sha256"] isEqual:transfer.entry[@"sha256"]])
                 error = downloadError(@"The approved map revision changed during download. Retry with the current catalog.");
             if (!error && transfer.accepted && HaloVerifyDownloadedMap(transfer.partial, transfer.entry, self->_configuration, &error)) {
-                NSURL *destination = [self->_mapsDirectory URLByAppendingPathComponent:[transfer.entry[@"id"] stringByAppendingPathExtension:@"map"]];
+                NSURL *destination = [self->_mapsDirectory URLByAppendingPathComponent:mapFileName(transfer.entry)];
                 /* link is atomic and exclusive; unlike rename it cannot replace
-                   a file that appeared while the HTTP task was running. */
-                if (!link(transfer.partial.fileSystemRepresentation, destination.fileSystemRepresentation) ||
+                   a file that appeared while the HTTP task was running. Only an
+                   earlier edition of the same map gives way to a new one. */
+                if ((isEarlierEdition(destination, transfer.entry) &&
+                     !rename(transfer.partial.fileSystemRepresentation, destination.fileSystemRepresentation)) ||
+                    !link(transfer.partial.fileSystemRepresentation, destination.fileSystemRepresentation) ||
                     HaloVerifyDownloadedMap(destination, transfer.entry, self->_configuration, nil)) {
+                    [self->_updates removeObject:name];
                     @synchronized(self) { self->_states[name] = @(HALO_MAP_DOWNLOAD_READY); [self->_failures removeObjectForKey:name]; }
                     [self recordVerifiedFile:destination name:name entry:transfer.entry];
                     [self status:[NSString stringWithFormat:@"%@ is ready.", transfer.entry[@"id"]]];
@@ -1371,7 +1476,7 @@ static BOOL arsenalManifestMatches(NSDictionary *manifest, NSDictionary *entry) 
             if (transfer.partial) unlink(transfer.partial.fileSystemRepresentation);
             if (error && !transfer.cancelled) [self failMap:name message:error.localizedDescription];
         }
-        if (transfer.catalog && self->_refreshRequested && self.enabled && !self->_cancelled) {
+        if (transfer.catalog && !self->_catalogPending && self->_refreshRequested && self.enabled && !self->_cancelled) {
             self->_refreshRequested = NO;
             [self fetchCatalog];
         }

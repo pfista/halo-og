@@ -30,8 +30,8 @@ A complete extracted Xbox **maps** folder can go beside **halo** instead. It
 must include original `ui.map`. Existing original game data takes priority
 over importing an image and is not overwritten.
 
-All 40 community maps download in the background after compatible original
-data is ready, about **863 MiB** total. You can play stock maps meanwhile.
+All 120 community maps download in the background after compatible original
+data is ready, about **4.5 GB** total. You can play stock maps meanwhile.
 Watch the terminal for progress/errors and **restart after downloads finish**
 to refresh the map list. Downloads remain in the active **maps** folder for
 offline play. If you previously disabled them, close Halo and set

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -113,6 +114,16 @@ def read_log(folder):
                    (folder / "game.log", folder / "saves/halo.log") if path.exists())
 
 
+def install_catalog(prepared, name, library):
+    """What the app keeps after it downloaded a map of this catalog."""
+    catalog = json.loads((prepared / "catalog.json").read_text())
+    entry = next(item for item in catalog["maps"] if item["id"] == name)
+    url = json.loads((ROOT / "port/macos/map-downloads.json").read_text())["ogmap_catalog_url"]
+    (library / "maps").mkdir(parents=True)
+    (library / "ogmap-catalog.json").write_text(json.dumps({"catalog_url": url, "catalog": catalog}))
+    shutil.copyfile(prepared / entry["object_key"], library / "maps" / (name + ".ogmap"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("lan", "invite"), default="invite")
@@ -141,6 +152,9 @@ def main():
                         help="Use the app bundle's guest and native menus (requires --executable inside the app)")
     parser.add_argument("--download-client", action="store_true",
                         help="Give only the host --map-source; opt the isolated native client into configured HTTPS downloads")
+    parser.add_argument("--prepared-catalog", type=Path,
+                        help="With --download-client: a folder from tools/ogmap.py catalog, not public yet. The client gets "
+                             "this catalog and the map as downloaded earlier, and stays off the network")
     parser.add_argument("--host-address", help="A configured local IPv4 address, other than 127.0.0.1")
     parser.add_argument("--client-address", help="Another configured local IPv4 address")
     args = parser.parse_args()
@@ -160,6 +174,8 @@ def main():
         parser.error('--native-menu requires an executable inside the candidate app bundle')
     if args.download_client and (not args.native_menu or not map_source):
         parser.error('--download-client requires --native-menu and an explicit --map-source')
+    if args.prepared_catalog and not args.download_client:
+        parser.error('--prepared-catalog requires --download-client')
     if args.score < 0 or not re.fullmatch(r"[a-zA-Z0-9_ -]+(?:,[a-zA-Z0-9_ -]+)*", args.variants):
         parser.error("Use non-empty variant names and a nonnegative score")
     host_address = args.host_address
@@ -202,7 +218,9 @@ def main():
                                   args.client_map_source.resolve() if args.client_map_source and role == "client" else map_source,
                                   args.reference_profile, args.screenshot_every, args.coop_wipe, args.layout)
             if args.download_client and role == "client":
-                (folder / "saves/macos-settings.json").write_text(json.dumps({"community_downloads": True}))
+                (folder / "saves/macos-settings.json").write_text(json.dumps({"community_downloads": not args.prepared_catalog}))
+                if args.prepared_catalog:
+                    install_catalog(args.prepared_catalog, args.map.lower(), folder / "saves/Community Maps")
             executable, guest = args.executable, args.guest
             if role == "client":
                 executable, guest = args.client_executable or executable, args.client_guest or guest
@@ -279,7 +297,7 @@ def main():
         # Markers are made on each machine. Any difference would part the two games.
         checks["same_objectives_on_both"] = markers["host"] == markers["client"]
         if args.download_client:
-            managed = folders["client"] / "saves/Community Maps/maps" / (args.map.lower() + ".map")
+            managed = folders["client"] / "saves/Community Maps/maps" / (args.map.lower() + map_source.suffix.lower())
             checks["client_started_without_custom_map"] = not (folders["client"] / "data/maps" / (args.map + ".map")).exists()
             checks["client_download_matches_host"] = False
             if managed.is_file():

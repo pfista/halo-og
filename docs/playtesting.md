@@ -216,14 +216,16 @@ These physical checks confirm whether the reported gameplay symptoms are gone.
 
 ## Community maps
 
-First verify a stock-map match. The public collection contains **45 approved
-community maps** for original Xbox v5 NTSC data, about **1.1 GB** in total.
+First verify a stock-map match. The public collection contains **120 approved
+community maps** for original Xbox v5 NTSC data, about **4.5 GB** in total: 45
+from several authors and the 75 of the Digsite MP pack. Builds without `.ogmap`
+downloads get the first 45, about 1.1 GB.
 This includes PB community variants with their normal embedded Halo dependencies;
 original disc images, stock map files, campaign files, and `ui.map` are excluded.
 
-On **iPhone** builds with [Files import](setup-ios.md#3-import-and-play),
-choose **Download Maps** after import. Leave Halo OG open on Wi-Fi and reopen
-map selection to see installed maps. **Skip** leaves automatic downloads off.
+On **iPhone**, maps download by themselves after the
+[import](setup-ios.md#3-import-and-play). Leave Halo OG open on Wi-Fi and reopen
+map selection to see installed maps. **Settings → Apps → Halo OG** turns it off.
 
 The **test-v0.3.0-net11-gameplay1 Mac build** enables **Download approved community maps in the
 background** for fresh settings and queues all approved maps at launch

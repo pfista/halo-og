@@ -24,14 +24,21 @@ from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 if __package__:
+    from . import ogmap
     from .map_catalog import MAX_CATALOG_BYTES, MAX_MAPS, NTSC_BUILD, validate_map
 else:
+    import ogmap
     from map_catalog import MAX_CATALOG_BYTES, MAX_MAPS, NTSC_BUILD, validate_map
 
 
 DEFAULT_CONFIG = Path(__file__).with_name("map-publisher.json")
 ENTRY_FIELDS = {"id", "sha256", "file_bytes", "cache_version", "cache_build",
                 "scenario_type", "object_key", "prefetch"}
+# Released games refuse the first catalog if it has anything they do not know,
+# so .ogmap files have their own: tools/ogmap-publisher.json.
+MAP_CATALOG, OGMAP_CATALOG = "catalogs/testing/current.json", "catalogs/testing/ogmaps.json"
+OGMAP_FIELDS = {"id", "title", "pack", "sha256", "file_bytes", "map_sha256", "info_sha256", "reader",
+                "object_key", "replaces"}
 MAP_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,30}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 CREDENTIAL_FIFO_TIMEOUT = 15.0
@@ -166,8 +173,8 @@ def load_config(path=DEFAULT_CONFIG):
     if (url.scheme != "https" or not url.hostname or url.username or url.password
             or url.port is not None or url.path != "/" or url.query or url.fragment):
         raise PublishError("Publisher public URL must be an HTTPS origin ending in /")
-    if config["catalog_key"] != "catalogs/testing/current.json":
-        raise PublishError("This publisher is limited to the testing catalog")
+    if config["catalog_key"] not in (MAP_CATALOG, OGMAP_CATALOG):
+        raise PublishError("This publisher is limited to the testing catalogs")
     ids = config["allowed_map_ids"]
     if not isinstance(ids, list) or not ids or any(not isinstance(value, str) or not MAP_ID.fullmatch(value) for value in ids) or len(set(ids)) != len(ids):
         raise PublishError("Publisher map allowlist is invalid")
@@ -185,10 +192,11 @@ def validate_prepared(directory, config):
             or catalog["profile"] != "stock-xbox-ntsc" or not isinstance(catalog["maps"], list)
             or not 1 <= len(catalog["maps"]) <= MAX_MAPS):
         raise PublishError("Catalog has an unsupported schema or map count")
+    ogmaps = config["catalog_key"] == OGMAP_CATALOG
     ids, expected_files = set(), {"catalog.json"}
     expected_dirs = set()
     for entry in catalog["maps"]:
-        if not isinstance(entry, dict) or set(entry) != ENTRY_FIELDS:
+        if not isinstance(entry, dict) or set(entry) != (OGMAP_FIELDS if ogmaps else ENTRY_FIELDS):
             raise PublishError("Catalog map has unexpected fields")
         name, digest = entry["id"], entry["sha256"]
         if (not isinstance(name, str) or not MAP_ID.fullmatch(name) or name in ids
@@ -196,11 +204,15 @@ def validate_prepared(directory, config):
                 or not SHA256.fullmatch(digest)):
             raise PublishError("Catalog map identity is duplicate, invalid, or outside the publisher allowlist")
         ids.add(name)
-        key = f"maps/sha256/{digest}/{name}.map"
-        if (entry["object_key"] != key or type(entry["file_bytes"]) is not int
-                or type(entry["cache_version"]) is not int or entry["cache_version"] != 5
-                or entry["cache_build"] != NTSC_BUILD or type(entry["scenario_type"]) is not int
-                or entry["scenario_type"] != 1 or type(entry["prefetch"]) is not bool):
+        key = f"maps/sha256/{digest}/{name}." + ("ogmap" if ogmaps else "map")
+        if ogmaps:
+            valid = isinstance(entry["replaces"], list) and all(
+                isinstance(edition, str) and SHA256.fullmatch(edition) for edition in entry["replaces"])
+        else:
+            valid = (type(entry["cache_version"]) is int and entry["cache_version"] == 5
+                     and entry["cache_build"] == NTSC_BUILD and type(entry["scenario_type"]) is int
+                     and entry["scenario_type"] == 1 and type(entry["prefetch"]) is bool)
+        if entry["object_key"] != key or type(entry["file_bytes"]) is not int or not valid:
             raise PublishError("Catalog map metadata or immutable key is invalid")
         expected_files.add(key)
         parent = Path(key).parent
@@ -222,6 +234,10 @@ def validate_prepared(directory, config):
         raise PublishError("Prepared directory must contain exactly catalog.json and its declared map objects")
     for entry in catalog["maps"]:
         try:
+            if ogmaps:
+                if ogmap.catalog_entry(directory / entry["object_key"], entry["replaces"]) != entry:
+                    raise PublishError("Prepared map does not match its catalog entry")
+                continue
             header = validate_map(directory / entry["object_key"])
         except ValueError:
             raise PublishError("Prepared map does not satisfy the native Xbox cache checks") from None
@@ -427,10 +443,10 @@ def publish(prepared, config, r2, http, *, progress=print, objects_only=False,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepared", type=Path, required=True, help="Explicit directory produced by map_catalog.py")
+    parser.add_argument("--prepared", type=Path, required=True, help="Explicit directory produced by map_catalog.py, or by ogmap.py catalog")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="Nonsecret publisher configuration")
     parser.add_argument("--credential-file", type=Path, help="Existing mounted file containing a literal CLOUDFLARE_API_TOKEN assignment")
-    parser.add_argument("--publish", action="store_true", help="Upload and advance testing/current.json after verification")
+    parser.add_argument("--publish", action="store_true", help="Upload and advance the configuration's testing catalog after verification")
     parser.add_argument("--objects-only", action="store_true", help="With --publish, upload immutable objects while keeping the current catalog")
     parser.add_argument("--expect-catalog-sha256", help="Require the current R2 catalog to match the preparation snapshot before uploading")
     args = parser.parse_args()

@@ -47,6 +47,7 @@ int halo_arsenal_download_request(const char *logical_map, const char *base_sha2
 @end
 BOOL HaloDownloadConfigurationIsValid(NSDictionary *configuration);
 NSDictionary *HaloValidateMapCatalog(NSData *data, NSDictionary *configuration, NSError **error);
+NSDictionary *HaloValidateOgmapCatalog(NSData *data, NSDictionary *configuration, NSError **error);
 NSDictionary *HaloValidateArsenalCatalog(NSData *data, NSDictionary *configuration, NSError **error);
 BOOL HaloVerifyDownloadedMap(NSURL *file, NSDictionary *entry, NSDictionary *configuration, NSError **error);
 #endif

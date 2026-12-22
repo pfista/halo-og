@@ -26,10 +26,10 @@ MAX_MAPS = 115
 MAX_CATALOG_BYTES = 1048576
 
 
-def validate_map(path):
+def validate_map(path, suffix=".map"):
     path = Path(path)
-    if not path.is_file() or path.suffix.casefold() != ".map":
-        raise ValueError("Select an existing .map file: " + str(path))
+    if not path.is_file() or path.suffix.casefold() != suffix:
+        raise ValueError(f"Select an existing {suffix} file: {path}")
     size = path.stat().st_size
     if size < 2048 or size > MAX_CACHE_BYTES:
         raise ValueError("Map transfer size must be between 2048 bytes and 512 MiB: " + str(path))

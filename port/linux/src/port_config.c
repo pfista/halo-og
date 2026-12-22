@@ -355,7 +355,7 @@ static const struct config_setting config_settings[] =
 #if !defined(HALO_MACOS) && !defined(HALO_ANDROID)
 	{ "community_maps.auto_download", _config_boolean, "true", NULL, _environment_value, _platform_desktop,
 		"Download verified community maps from dl.oghalo.com in the background\n"
-		"after original NTSC Xbox data is available (about 863 MiB for all maps).\n"
+		"after original NTSC Xbox data is available (about 4.5 GB for all maps).\n"
 		"Restart after downloads complete to refresh the map list; false disables\n"
 		"network downloads while preserving already downloaded maps." },
 #endif

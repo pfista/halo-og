@@ -1,6 +1,11 @@
 /* Desktop full-map prefetch. Compiled with the host ABI, like posix_update.c;
    only scalar declarations cross into the game. Mac/Android use their own UI.
-   This downloads complete Xbox caches, not stripped community packages. */
+   This downloads complete Xbox caches, not stripped community packages.
+
+   There are two catalogs. The first lists .map files; released versions refuse
+   it whole if it says anything new, so it stays as it is. The second lists
+   .ogmap files and can grow: a reader skips fields it does not know, and maps
+   that need a later version of the game. */
 #include "community_maps_download.h"
 
 #if defined(HALO_ANDROID) || defined(HALO_MACOS)
@@ -26,6 +31,7 @@ int halo_arsenal_download_request(const char *logical_map,
 #include <string.h>
 #include "../include/halo_sha256.h"
 #include "../include/halo_port_capacity.h"
+#include "../include/halo_ogmap.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <aclapi.h>
@@ -46,6 +52,7 @@ extern const char *platform_data_root(void);
 extern void platform_log(const char *format, ...);
 
 #define CATALOG_URL "https://dl.oghalo.com/catalogs/testing/current.json"
+#define OGMAP_CATALOG_URL "https://dl.oghalo.com/catalogs/testing/ogmaps.json"
 #define OBJECT_ORIGIN "https://dl.oghalo.com/"
 #define NTSC_BUILD "01.10.12.2276"
 #define MAX_CATALOG_BYTES (1024u * 1024u)
@@ -53,9 +60,16 @@ extern void platform_log(const char *format, ...);
 #define MAX_TAG_BYTES (22u * 1024u * 1024u)
 #define MAX_MAPS 115
 #define MAX_BATCH_BYTES (2ULL * 1024 * 1024 * 1024)
+#define OGMAP_MAX_BATCH_BYTES (16ULL * 1024 * 1024 * 1024)
+#define MAX_EDITIONS 16
 #define PATH_BYTES 1024
 
-struct map_entry { char id[32], sha256[65], object_key[128]; unsigned long long bytes; };
+struct map_entry {
+    char id[32], sha256[65], object_key[128]; unsigned long long bytes;
+    /* Of an .ogmap: the SHA-256 in its footer, which tells its edition, and
+       those of the editions it takes the place of. Empty for a .map. */
+    char info_sha256[65], replaces[MAX_EDITIONS][65]; unsigned editions;
+};
 struct catalog { struct map_entry entries[MAX_MAPS]; unsigned count; };
 struct json { const unsigned char *p, *end; };
 static SDL_AtomicInt started;
@@ -127,6 +141,77 @@ static int json_boolean(struct json *j)
     if (j->end - j->p >= 5 && !memcmp(j->p, "false", 5)) { j->p += 5; return 1; }
     return 0;
 }
+/* Past any value, for a field from a later version of the .ogmap catalog. */
+static int skip_value(struct json *j, unsigned depth)
+{
+    unsigned char close;
+    whitespace(j);
+    if (j->p == j->end || depth > 8) return 0;
+    if (*j->p == '"') {
+        for (j->p++; j->p < j->end && *j->p != '"'; j->p++)
+            if (*j->p == '\\' && ++j->p == j->end) return 0;
+        return token(j, '"');
+    }
+    if (*j->p != '{' && *j->p != '[') {
+        const unsigned char *begin = j->p;
+        while (j->p < j->end && (isalnum(*j->p) || *j->p == '-' || *j->p == '+' || *j->p == '.')) j->p++;
+        return j->p > begin;
+    }
+    close = *j->p++ == '{' ? '}' : ']';
+    if (token(j, close)) return 1;
+    do {
+        if (close == '}' && (!skip_value(j, depth + 1) || !token(j, ':'))) return 0;
+        if (!skip_value(j, depth + 1)) return 0;
+    } while (token(j, ','));
+    return token(j, close);
+}
+static int is_sha256(const char *hex)
+{
+    if (strlen(hex) != 64) return 0;
+    for (; *hex; hex++) if (!((*hex >= '0' && *hex <= '9') || (*hex >= 'a' && *hex <= 'f'))) return 0;
+    return 1;
+}
+static int editions(struct json *j, struct map_entry *entry)
+{
+    char edition[65];
+    if (!token(j, '[')) return 0;
+    if (token(j, ']')) return 1;
+    do {
+        if (!string(j, edition, sizeof(edition)) || !is_sha256(edition)) return 0;
+        /* The latest are first; much older files stay as they are. */
+        if (entry->editions < MAX_EDITIONS) strcpy(entry->replaces[entry->editions++], edition);
+    } while (token(j, ','));
+    return token(j, ']');
+}
+/* 1 for a map to have, -1 for one that needs a later version, 0 if damaged. */
+static int ogmap_object(struct json *j, struct map_entry *entry)
+{
+    unsigned fields = 0;
+    char key[64], expected[128];
+    unsigned long long reader = 0;
+    memset(entry, 0, sizeof(*entry));
+    if (!token(j, '{')) return 0;
+    do {
+        unsigned bit = 0;
+        if (!string(j, key, sizeof(key)) || !token(j, ':')) return 0;
+        if (!strcmp(key, "id")) { bit = 1; if (!string(j, entry->id, sizeof(entry->id))) return 0; }
+        else if (!strcmp(key, "sha256")) { bit = 2; if (!string(j, entry->sha256, sizeof(entry->sha256))) return 0; }
+        else if (!strcmp(key, "object_key")) { bit = 4; if (!string(j, entry->object_key, sizeof(entry->object_key))) return 0; }
+        else if (!strcmp(key, "file_bytes")) { bit = 8; if (!integer(j, &entry->bytes)) return 0; }
+        else if (!strcmp(key, "info_sha256")) { bit = 16; if (!string(j, entry->info_sha256, sizeof(entry->info_sha256))) return 0; }
+        else if (!strcmp(key, "reader")) { bit = 32; if (!integer(j, &reader)) return 0; }
+        else if (!strcmp(key, "replaces")) { bit = 64; if (!editions(j, entry)) return 0; }
+        else if (!skip_value(j, 0)) return 0;
+        if (fields & bit) return 0;
+        fields |= bit;
+    } while (token(j, ','));
+    if (!token(j, '}') || (fields & 63) != 63 || !safe_id(entry->id) || reader < 2) return 0;
+    if (reader > OGMAP_SCHEMA) return -1;
+    if (entry->bytes < 2048 + OGMAP_FOOTER || entry->bytes > MAX_MAP_BYTES ||
+        !is_sha256(entry->sha256) || !is_sha256(entry->info_sha256)) return 0;
+    snprintf(expected, sizeof(expected), "maps/sha256/%s/%s.ogmap", entry->sha256, entry->id);
+    return !strcmp(expected, entry->object_key);
+}
 static int map_object(struct json *j, struct map_entry *entry)
 {
     unsigned fields = 0;
@@ -151,13 +236,11 @@ static int map_object(struct json *j, struct map_entry *entry)
         if (token(j, '}')) break;
         if (!token(j, ',')) return 0;
     }
-    if ((fields & 127) != 127 || !safe_id(entry->id) || strlen(entry->sha256) != 64) return 0;
-    for (unsigned i = 0; i < 64; i++)
-        if (!((entry->sha256[i] >= '0' && entry->sha256[i] <= '9') || (entry->sha256[i] >= 'a' && entry->sha256[i] <= 'f'))) return 0;
+    if ((fields & 127) != 127 || !safe_id(entry->id) || !is_sha256(entry->sha256)) return 0;
     snprintf(expected, sizeof(expected), "maps/sha256/%s/%s.map", entry->sha256, entry->id);
     return !strcmp(expected, entry->object_key);
 }
-static int parse_catalog(const unsigned char *data, size_t size, struct catalog *catalog)
+static int parse_catalog(const unsigned char *data, size_t size, struct catalog *catalog, int ogmaps)
 {
     struct json j = { data, data + size };
     unsigned fields = 0;
@@ -175,16 +258,20 @@ static int parse_catalog(const unsigned char *data, size_t size, struct catalog 
             if (!token(&j, '[')) return 0;
             if (!token(&j, ']')) for (;;) {
                 struct map_entry *entry;
+                int kept;
                 if (catalog->count == MAX_MAPS) return 0;
                 entry = &catalog->entries[catalog->count];
-                if (!map_object(&j, entry)) return 0;
-                for (unsigned i = 0; i < catalog->count; i++) if (!strcmp(catalog->entries[i].id, entry->id)) return 0;
-                if ((total += entry->bytes) > MAX_BATCH_BYTES) return 0;
-                catalog->count++;
+                if (!(kept = ogmaps ? ogmap_object(&j, entry) : map_object(&j, entry))) return 0;
+                if (kept > 0) {
+                    for (unsigned i = 0; i < catalog->count; i++) if (!strcmp(catalog->entries[i].id, entry->id)) return 0;
+                    if ((total += entry->bytes) > (ogmaps ? OGMAP_MAX_BATCH_BYTES : MAX_BATCH_BYTES)) return 0;
+                    catalog->count++;
+                }
                 if (token(&j, ']')) break;
                 if (!token(&j, ',')) return 0;
             }
-        } else return 0;
+        } else if (ogmaps) { if (!skip_value(&j, 0)) return 0; bit = 0; }
+        else return 0;
         if (fields & bit) return 0;
         fields |= bit;
         if (token(&j, '}')) break;
@@ -253,6 +340,8 @@ static int file_size(file_handle file, unsigned long long *size)
 { LARGE_INTEGER value; if (!GetFileSizeEx(file, &value) || value.QuadPart < 0) return 0; *size = value.QuadPart; return 1; }
 static int read_bytes(file_handle file, unsigned char *bytes, unsigned count)
 { DWORD received; return ReadFile(file, bytes, count, &received, NULL) ? (int)received : -1; }
+static int seek_to(file_handle file, unsigned long long offset)
+{ LARGE_INTEGER value; value.QuadPart = (LONGLONG)offset; return SetFilePointerEx(file, value, NULL, FILE_BEGIN) != 0; }
 static void file_close(file_handle file) { CloseHandle(file); }
 static int sync_file(const char *path)
 {
@@ -268,6 +357,13 @@ static int publish_file(const char *source, const char *target)
     /* Same-volume rename works on FAT/exFAT too. No REPLACE_EXISTING flag:
        a racing target always wins, even an exact matching file. */
     return wide_path(source, wide_source) && wide_path(target, wide_target) && MoveFileExW(wide_source, wide_target, 0);
+}
+/* Only for an earlier edition of the same .ogmap. */
+static int replace_file(const char *source, const char *target)
+{
+    wchar_t wide_source[PATH_BYTES], wide_target[PATH_BYTES];
+    return wide_path(source, wide_source) && wide_path(target, wide_target) &&
+        MoveFileExW(wide_source, wide_target, MOVEFILE_REPLACE_EXISTING);
 }
 #else
 typedef int file_handle;
@@ -291,6 +387,7 @@ static file_handle read_open(const char *path)
 static int file_size(file_handle file, unsigned long long *size)
 { struct stat info; if (fstat(file, &info) || info.st_size < 0) return 0; *size = (unsigned long long)info.st_size; return 1; }
 static int read_bytes(file_handle file, unsigned char *bytes, unsigned count) { return (int)read(file, bytes, count); }
+static int seek_to(file_handle file, unsigned long long offset) { return lseek(file, (off_t)offset, SEEK_SET) == (off_t)offset; }
 static void file_close(file_handle file) { close(file); }
 static int sync_file(const char *path)
 {
@@ -325,6 +422,8 @@ static int publish_file(const char *source, const char *target)
     }
     return 0;
 }
+/* Only for an earlier edition of the same .ogmap. */
+static int replace_file(const char *source, const char *target) { return rename(source, target) == 0; }
 #endif
 
 /* Existing directories may use the Xbox's case-insensitive spelling. Reject
@@ -524,8 +623,39 @@ done:
 #endif
     file_close(file); return okay;
 }
+/* What the footer of an .ogmap says its information is, in hex. 0 for a file
+   that is cut off or is something else. */
+static int ogmap_edition(const char *path, unsigned long long *size, char *hex)
+{
+    unsigned char footer[OGMAP_FOOTER]; unsigned long long map_size, info_size;
+    file_handle file = read_open(path); int okay;
+    if (file == BAD_FILE) return 0;
+    okay = file_size(file, size) && *size > OGMAP_FOOTER && seek_to(file, *size - OGMAP_FOOTER) &&
+        read_bytes(file, footer, sizeof(footer)) == (int)sizeof(footer);
+    file_close(file);
+    if (!okay || memcmp(footer + 40, "OGMP", 4)) return 0;
+    map_size = little32(footer + 32); info_size = little32(footer + 36);
+    if (info_size > OGMAP_INFO_LIMIT || map_size + info_size + OGMAP_FOOTER != *size) return 0;
+    for (unsigned i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", footer[i]);
+    return 1;
+}
+enum { OTHER_FILE, EARLIER_EDITION, INSTALLED };
+/* A .map is hashed each time. An .ogmap was when it came, and names its own
+   edition: reading gigabytes on every launch would tell nothing more. */
+static int installed_map(const char *path, const struct map_entry *entry)
+{
+    char edition[65]; unsigned long long size;
+    if (!entry->info_sha256[0]) return verify_payload(path, entry->id, entry->bytes, entry->sha256, 0) ? INSTALLED : OTHER_FILE;
+    if (!ogmap_edition(path, &size, edition)) return OTHER_FILE;
+    if (size == entry->bytes && !strcmp(edition, entry->info_sha256)) return INSTALLED;
+    for (unsigned i = 0; i < entry->editions; i++) if (!strcmp(edition, entry->replaces[i])) return EARLIER_EDITION;
+    return OTHER_FILE;
+}
 static int verify_map(const char *path, const struct map_entry *entry)
-{ return verify_payload(path, entry->id, entry->bytes, entry->sha256, 0); }
+{
+    return verify_payload(path, entry->id, entry->bytes, entry->sha256, 0) &&
+        (!entry->info_sha256[0] || installed_map(path, entry) == INSTALLED);
+}
 static void map_progress(void *context, unsigned long long received, unsigned long long total)
 {
     unsigned *last = context; unsigned percent = total ? (unsigned)(received * 100 / total) : 0;
@@ -544,12 +674,81 @@ static int object_url(char *out, size_t capacity, const char *key)
     out[length] = 0; return 1;
 }
 #include "community_arsenal_download.inc"
+static struct catalog *fetch_catalog(const char *url, const char *path, int ogmaps)
+{
+    char error[256] = ""; unsigned char *data = NULL, extra; unsigned long long size; size_t have = 0;
+    struct catalog *catalog = NULL; file_handle file; int okay = 0;
+    remove_file(path);
+    if (!update_download_limited(url, path, MAX_CATALOG_BYTES, NULL, NULL, error, sizeof(error))) {
+        platform_log("community maps: catalog download failed: %s (%s)", error, url); return NULL;
+    }
+    file = read_open(path);
+    if (file != BAD_FILE && file_size(file, &size) && size && size <= MAX_CATALOG_BYTES &&
+        (data = malloc((size_t)size)) && (catalog = malloc(sizeof(*catalog)))) {
+        while (have < size) {
+            int count = read_bytes(file, data + have, (unsigned)(size - have));
+            if (count <= 0) break;
+            have += (unsigned)count;
+        }
+        okay = have == size && read_bytes(file, &extra, 1) == 0 && parse_catalog(data, (size_t)size, catalog, ogmaps);
+    }
+    if (file != BAD_FILE) file_close(file);
+    free(data);
+    if (okay) return catalog;
+    free(catalog);
+    platform_log("community maps: catalog rejected (schema, profile, identity or byte limits); no maps downloaded from %s", url);
+    return NULL;
+}
+struct prefetch_result { unsigned completed, preserved, failed; };
+static void fetch_maps(const char *maps, const char *map_partial, const struct catalog *catalog,
+    const struct catalog *instead, struct prefetch_result *result)
+{
+    char error[256] = "";
+    for (unsigned i = 0; i < catalog->count; i++) {
+        const struct map_entry *entry = &catalog->entries[i];
+        char name[40], target[PATH_BYTES], url[256]; unsigned last = 0; int state = OTHER_FILE, existing;
+        for (existing = 0; instead && (unsigned)existing < instead->count; existing++)
+            if (!strcmp(instead->entries[existing].id, entry->id)) break;
+        if (instead && (unsigned)existing < instead->count) continue;
+        snprintf(name, sizeof(name), "%s.%s", entry->id, entry->info_sha256[0] ? "ogmap" : "map");
+        existing = find_child(maps, name, target, sizeof(target));
+        if (existing == 1 && (state = installed_map(target, entry)) != EARLIER_EDITION) {
+            if (state == INSTALLED) { result->completed++; platform_log("community maps: %s already verified (%u/%u)", entry->id, i + 1, catalog->count); }
+            else { result->preserved++; platform_log("community maps: %s exists with different bytes; preserved, no download", entry->id); }
+            continue;
+        }
+        if (existing < 0 || (!existing && !join_path(target, sizeof(target), maps, name)) || !object_url(url, sizeof(url), entry->object_key)) {
+            result->failed++; platform_log("community maps: unsafe or ambiguous destination for %s; preserved", entry->id); continue;
+        }
+        /* Never reuse an abandoned temporary file. Only our private directory
+           is cleaned; no data/stock/user file is passed to the transport. */
+        remove_file(map_partial);
+        platform_log("community maps: %s %s (%u/%u, %llu bytes)", existing ? "updating" : "downloading", entry->id, i + 1, catalog->count, entry->bytes);
+        if (!update_download_limited(url, map_partial, entry->bytes, map_progress, &last, error, sizeof(error))) {
+            result->failed++; platform_log("community maps: %s download failed: %s", entry->id, error); continue;
+        }
+        if (!verify_map(map_partial, entry) || !sync_file(map_partial)) {
+            result->failed++; platform_log("community maps: %s failed exact size/SHA-256/Xbox compatibility verification", entry->id); continue;
+        }
+        /* Recheck case aliases immediately before publication. A new map never
+           replaces a file; a new edition only takes an earlier one's place. */
+        existing = find_child(maps, name, target, sizeof(target));
+        if (existing == 1 ? installed_map(target, entry) != EARLIER_EDITION || !replace_file(map_partial, target) :
+            existing || !join_path(target, sizeof(target), maps, name) || !publish_file(map_partial, target)) {
+            char raced[PATH_BYTES]; int race = find_child(maps, name, raced, sizeof(raced));
+            state = race == 1 ? installed_map(raced, entry) : OTHER_FILE;
+            if (state == INSTALLED) result->completed++;
+            else if (state == EARLIER_EDITION) { result->failed++; platform_log("community maps: %s could not be updated; its earlier edition stays", entry->id); }
+            else if (race == 1) { result->preserved++; platform_log("community maps: %s destination changed; existing content preserved", entry->id); }
+            else { result->failed++; platform_log("community maps: %s could not be published safely; no existing verified destination", entry->id); }
+        } else { result->completed++; platform_log("community maps: %s verified and published", entry->id); }
+    }
+}
 static int prefetch(void *unused)
 {
-    char maps[PATH_BYTES], partial[PATH_BYTES], catalog_path[PATH_BYTES] = "", map_partial[PATH_BYTES] = "", error[256] = "";
-    struct catalog *catalog = NULL; unsigned char *data = NULL;
-    unsigned completed = 0, preserved = 0, failed = 0; unsigned long long size;
-    file_handle file = BAD_FILE; int own_partial = 0;
+    char maps[PATH_BYTES], partial[PATH_BYTES], catalog_path[PATH_BYTES] = "", map_partial[PATH_BYTES] = "";
+    struct catalog *catalog = NULL, *ogmaps = NULL; struct prefetch_result result = { 0, 0, 0 };
+    int own_partial = 0;
     (void)unused;
     const char *root = platform_data_root();
     if (!real_directory_chain(root) || find_child(root, "maps", maps, sizeof(maps)) != 1 || path_kind(maps) != 2 || !stock_profile(maps)) {
@@ -564,62 +763,17 @@ static int prefetch(void *unused)
         !join_path(map_partial, sizeof(map_partial), partial, "map.partial")) {
         platform_log("community maps: cannot create private temporary download directory"); goto done;
     }
-    platform_log("community maps: auto_download=true; checking %s (full caches, up to 2 GiB; original files preserved)", CATALOG_URL);
-    if (!update_download_limited(CATALOG_URL, catalog_path, MAX_CATALOG_BYTES, NULL, NULL, error, sizeof(error))) {
-        platform_log("community maps: catalog download failed: %s", error); goto done;
-    }
-    file = read_open(catalog_path);
-    if (file == BAD_FILE || !file_size(file, &size) || !size || size > MAX_CATALOG_BYTES) goto invalid;
-    data = malloc((size_t)size); catalog = malloc(sizeof(*catalog));
-    if (!data || !catalog) goto invalid;
-    size_t have = 0;
-    while (have < size) {
-        int count = read_bytes(file, data + have, (unsigned)(size - have));
-        if (count <= 0) goto invalid; have += (unsigned)count;
-    }
-    unsigned char extra;
-    if (read_bytes(file, &extra, 1) != 0 || !parse_catalog(data, (size_t)size, catalog)) goto invalid;
-    file_close(file); file = BAD_FILE;
-    for (unsigned i = 0; i < catalog->count; i++) {
-        const struct map_entry *entry = &catalog->entries[i];
-        char name[40], target[PATH_BYTES], url[256]; unsigned last = 0;
-        snprintf(name, sizeof(name), "%s.map", entry->id);
-        int existing = find_child(maps, name, target, sizeof(target));
-        if (existing == 1) {
-            if (verify_map(target, entry)) { completed++; platform_log("community maps: %s already verified (%u/%u)", entry->id, i + 1, catalog->count); }
-            else { preserved++; platform_log("community maps: %s exists with different bytes; preserved, no download", entry->id); }
-            continue;
-        }
-        if (existing < 0 || !join_path(target, sizeof(target), maps, name) || !object_url(url, sizeof(url), entry->object_key)) {
-            failed++; platform_log("community maps: unsafe or ambiguous destination for %s; preserved", entry->id); continue;
-        }
-        /* Never reuse an abandoned temporary file. Only our private directory
-           is cleaned; no data/stock/user file is passed to the transport. */
-        remove_file(map_partial);
-        platform_log("community maps: downloading %s (%u/%u, %llu bytes)", entry->id, i + 1, catalog->count, entry->bytes);
-        if (!update_download_limited(url, map_partial, entry->bytes, map_progress, &last, error, sizeof(error))) {
-            failed++; platform_log("community maps: %s download failed: %s", entry->id, error); continue;
-        }
-        if (!verify_map(map_partial, entry) || !sync_file(map_partial)) {
-            failed++; platform_log("community maps: %s failed exact size/SHA-256/Xbox compatibility verification", entry->id); continue;
-        }
-        /* Recheck case aliases immediately before exclusive publication. A
-           racing exact-name file also wins: publication never replaces it. */
-        existing = find_child(maps, name, target, sizeof(target));
-        if (existing || !join_path(target, sizeof(target), maps, name) || !publish_file(map_partial, target)) {
-            char raced[PATH_BYTES]; int race = find_child(maps, name, raced, sizeof(raced));
-            if (race == 1 && verify_map(raced, entry)) completed++;
-            else if (race == 1) { preserved++; platform_log("community maps: %s destination changed; existing content preserved", entry->id); }
-            else { failed++; platform_log("community maps: %s could not be published safely; no existing verified destination", entry->id); }
-        } else { completed++; platform_log("community maps: %s verified and published", entry->id); }
-    }
-    platform_log("community maps: finished; %u verified, %u existing files preserved, %u failed. Restart Halo OG to discover new maps.", completed, preserved, failed);
-    goto done;
-invalid:
-    platform_log("community maps: catalog rejected (schema, profile, identity or byte limits); no maps downloaded");
+    platform_log("community maps: auto_download=true; checking %s (full caches; original files preserved)", OBJECT_ORIGIN);
+    catalog = fetch_catalog(CATALOG_URL, catalog_path, 0);
+    ogmaps = fetch_catalog(OGMAP_CATALOG_URL, catalog_path, 1);
+    /* Of a map in both, the .ogmap. */
+    if (catalog) fetch_maps(maps, map_partial, catalog, ogmaps, &result);
+    if (ogmaps) fetch_maps(maps, map_partial, ogmaps, NULL, &result);
+    if (catalog || ogmaps)
+        platform_log("community maps: finished; %u verified, %u existing files preserved, %u failed. Restart Halo OG to discover new maps.",
+            result.completed, result.preserved, result.failed);
 done:
-    if (file != BAD_FILE) file_close(file);
-    free(data); free(catalog);
+    free(catalog); free(ogmaps);
     if (own_partial) {
         if (*catalog_path) remove_file(catalog_path);
         if (*map_partial) remove_file(map_partial);

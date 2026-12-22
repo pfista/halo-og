@@ -23,8 +23,8 @@ Already have extracted Xbox maps? Put the complete **maps** folder beside
 **halo.exe**. It must include original `ui.map`. Existing game data takes priority
 over disc import; existing maps are not overwritten.
 
-All 40 community maps download automatically in the background after compatible
-original data is available, about **863 MiB** total. Play stock maps while you
+All 120 community maps download automatically in the background after compatible
+original data is available, about **4.5 GB** total. Play stock maps while you
 wait, then **restart the game** to refresh the map list. Downloaded maps stay in
 the same **maps** folder and work offline. If downloads were previously disabled,
 quit the game and set `auto_download = true` in the existing `[community_maps]`

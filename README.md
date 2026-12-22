@@ -110,7 +110,7 @@ Audio and Video settings are available through in-game **Game Settings**.
 
 ## Community maps and competitive options
 
-The community collection contains **40 Xbox v5 NTSC maps**, about **863 MiB**.
+The community collection contains **120 Xbox v5 NTSC maps**, about **4.5 GB**.
 Mac, Windows, and Linux download the whole collection automatically in the
 background after compatible game data is selected. Existing saved opt-outs
 remain off: use Mac Settings or `community_maps.auto_download` in Windows/Linux

@@ -4,8 +4,9 @@ Halo OG imports community content into its Xbox-derived engine. The reviewed
 JukkisP H1 Performance Build 2.0 Public Beta 3 collection contains 40 maps;
 conversion targets Xbox NTSC v5 build `01.10.12.2276`. Follow the
 [fidelity policy](xbox-fidelity.md) and [player setup](playtesting.md#community-maps).
-The current download path supplies complete playable `.map` files; the local
-package-reconstruction experiment has been set aside.
+Downloads supply complete playable maps: the first 45 as `.map`, the 75 of the
+Digsite MP pack as `.ogmap`. The local package-reconstruction experiment has
+been set aside.
 
 ## One file per map: .ogmap
 
@@ -134,8 +135,9 @@ validation before it is packed and distributed. A layout belongs to the exact
 map it was made on: a different conversion is a different map, even under the
 same name. A layout cannot supply a weapon the map lacks.
 
-The [managed downloads](#managed-storage-and-downloads) still carry plain `.map`
-files.
+[Managed downloads](#managed-storage-and-downloads) carry both `.map` and
+`.ogmap` files; [publishing](map-publishing.md#ogmap-files) explains how a file
+gets there.
 
 ## Runtime support for compatible v5 maps
 
@@ -211,11 +213,24 @@ beside the executable. The older `test-v0.3.0-net11-dmg2` Mac build requires
 opt-in, and its Windows/Linux builds require manual community maps. Android
 still installs matching maps manually.
 
-The [iPhone importer](setup-ios.md#3-import-and-play) asks once after
-finding compatible data, including on upgrades. Choosing **Download Maps**
-enables automatic downloads over Wi-Fi while the app is open. The switch in
-**Settings → Apps → Halo OG** controls future transfers. The app stores
-verified maps in `Library/Application Support/Halo/Community Maps/maps/`.
+The iPhone app downloads them too, over Wi-Fi while it is open, without asking
+first. The switch in **Settings → Apps → Halo OG** turns that off; whoever
+chose **Skip** in an earlier version stays off. The app stores verified maps in
+`Library/Application Support/Halo/Community Maps/maps/`.
+
+There are two catalogs. `catalogs/testing/current.json` lists the `.map` files;
+released games refuse it whole if it says anything new, so its format stays as
+it is. `catalogs/testing/ogmaps.json` lists the `.ogmap` files and can grow:
+
+- Games skip entry fields they do not know, and maps whose `reader` is a later
+  schema than theirs. The fields there now keep their meaning.
+- `info_sha256`, the digest in the file's footer, names the edition of a map.
+  When the catalog has a new edition under the same name, games that have one
+  listed in `replaces` get it. On Mac and iPhone the old one plays until then.
+  Any other file of that name is the player's own and stays.
+- A map in both catalogs comes as its `.ogmap`. If one catalog cannot be read,
+  the maps of the other still come.
+- Mac and iPhone skip an `.ogmap` that is already in the game's own maps folder.
 
 Mac stores downloads in `Community Maps/maps/` above; Windows/Linux store them
 in the active game data root's `maps/` directory. Transfers run off the

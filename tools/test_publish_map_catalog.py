@@ -14,9 +14,10 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from tools import map_catalog
+from tools import map_catalog, ogmap
 from tools import publish_map_catalog as publisher
 from tools.test_map_catalog import synthetic_map
+from tools.test_ogmap import small_map
 
 
 class FakeHTTPS:
@@ -113,6 +114,33 @@ class PublisherTests(unittest.TestCase):
         self.assertLess(map_index, catalog_index)
         self.assertEqual(self.http.objects[self.catalog_key], self.prepared.catalog)
         self.assertIn("Published and verified", self.progress[-1])
+
+    def test_ogmaps_go_to_a_catalog_of_their_own(self):
+        source = self.root / "digsite_abyss.map"
+        source.write_bytes(small_map("digsite_abyss"))
+        packed = ogmap.pack(source, self.root / "digsite_abyss.ogmap", "Abyss", "Digsite MP")
+        config = publisher.load_config(publisher.DEFAULT_CONFIG.with_name("ogmap-publisher.json"))
+        self.assertEqual(config["catalog_key"], "catalogs/testing/ogmaps.json")
+        self.assertEqual({key: config[key] for key in config if key not in ("catalog_key", "allowed_map_ids")},
+                         {key: self.config[key] for key in config if key not in ("catalog_key", "allowed_map_ids")})
+        directory = self.root / "ogmaps"
+        entry = ogmap.prepare_catalog([packed], directory)[0]["digsite_abyss"]
+        self.prepared, self.config = publisher.validate_prepared(directory, config), config
+        self.http.objects[self.catalog_key] = b"the .map catalog"
+        self.publish()
+        self.assertEqual(self.http.objects[entry["object_key"]], packed.read_bytes())
+        self.assertEqual(self.http.objects["catalogs/testing/ogmaps.json"], (directory / "catalog.json").read_bytes())
+        self.assertEqual(self.http.objects[self.catalog_key], b"the .map catalog")
+
+        catalog = json.loads((directory / "catalog.json").read_text())
+        for changes in ({"info_sha256": "0" * 64}, {"map_sha256": "0" * 64}, {"reader": 9}, {"title": "Other"},
+                        {"replaces": ["bad"]}, {"replaces": None}, {"extra": 1}, {"id": "other"}):
+            with self.subTest(changes=changes):
+                (directory / "catalog.json").write_text(json.dumps({**catalog, "maps": [{**entry, **changes}]}))
+                with self.assertRaises(publisher.PublishError):
+                    publisher.validate_prepared(directory, config)
+        with self.assertRaises(publisher.PublishError):
+            publisher.validate_prepared(self.directory, config)
 
     def test_identical_existing_map_is_never_rewritten_and_catalog_uses_etag(self):
         self.http.objects[self.key] = self.data

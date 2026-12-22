@@ -225,8 +225,8 @@ the original files. Community downloads have their own Settings control and a
 verified library under `Community Maps/maps/`; user-supplied files take priority.
 See [managed storage and map downloads](community-maps.md#managed-storage-and-downloads) for the catalog,
 missing-map readiness flow and hosting configuration. The selected publisher
-is `https://dl.oghalo.com`. Fresh settings enable all 40 complete-map downloads
-(about 863 MiB); existing saved opt-outs remain off. Verified maps persist
+is `https://dl.oghalo.com`. Fresh settings enable all 120 complete-map downloads
+(about 4.5 GB); existing saved opt-outs remain off. Verified maps persist
 outside the app and remain usable offline. Hosted caches include their required
 embedded Halo dependencies; separate disc, stock, campaign and UI map files are
 not hosted. Local package reconstruction is set aside for this release path.
